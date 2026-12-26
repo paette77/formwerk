@@ -4,7 +4,7 @@ import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
 
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;

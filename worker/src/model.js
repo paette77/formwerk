@@ -257,6 +257,21 @@ export function loadRatio(trimpOf, date, firstDate) {
   return { ratio: Math.round(ratio * 100) / 100, high: ratio > 1.5 };
 }
 
+// Formkurve: Fitness = gleitendes Mittel der Tagesbelastung über 42 Tage, Ermüdung über 7 Tage.
+// Beide starten bei null: Die ersten Wochen nach dem ersten Datentag sind deshalb noch zu niedrig.
+export function formCurve(trimpOf, today, firstDate, show = 90) {
+  if (!firstDate || firstDate > today) return [];
+  const out = [];
+  let fit = 0, tired = 0;
+  for (let date = firstDate; date <= today; date = addDays(date, 1)) {
+    const load = trimpOf(date), form = fit - tired; // Frische zählt den Stand vom Vorabend
+    fit += (load - fit) / 42;
+    tired += (load - tired) / 7;
+    out.push({ date, fitness: round(fit), fatigue: round(tired), form: round(form), early: diffDays(date, firstDate) < 42 });
+  }
+  return out.slice(-show);
+}
+
 // ---------- Muskeln ----------
 export const TAU = {
   quads: 40, hams: 40, lowback: 40, glutes: 36, chest: 32, lats: 30, upperback: 30, fdelt: 26,
@@ -530,6 +545,7 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], checks = {},
     weight: weightTrend(days, weights, today),
     checkin: check,
     history,
+    form: formCurve(trimpOf, today, firstDate),
     calendar: calendar({ acts, sessions, today, tz }),
   };
 }

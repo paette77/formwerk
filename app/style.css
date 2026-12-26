@@ -129,6 +129,11 @@ summary { min-height: 44px; display: flex; align-items: center; justify-content:
 .day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .unit { display: grid; border-left: 4px solid var(--s); border-radius: 10px; background: var(--track); padding: 7px 9px; overflow-wrap: anywhere; }
 
+/* Formkurve */
+.f-fitness { --f: var(--accent); } .f-fatigue { --f: var(--rem); } .f-form { --f: var(--yellow); }
+.chart path.line.f-fitness, .chart path.line.f-fatigue, .chart path.line.f-form { stroke: var(--f); }
+.formnow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .formnow div { display: grid; } .formnow strong { font-size: 24px; } .formnow .key { background: var(--f); margin-right: 6px; }
+
 /* Ab hier PC: Leiste links, breite Ansichten */
 @media (min-width: 900px) {
   body { padding-left: 200px; }

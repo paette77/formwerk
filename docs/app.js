@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.1.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.2.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -143,6 +143,28 @@ function probe(e) {
   svg.closest('.card').querySelector('[data-info]').textContent = `${dayText(rows[best].date)}: ${num(v, c.d)}${c.unit ? ' ' + c.unit : ''}`;
 }
 
+// ---------- Formkurve ----------
+const FORM = [['fitness', 'Fitness'], ['fatigue', 'Ermüdung'], ['form', 'Frische']];
+const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + num(Math.abs(v));
+function formCard() {
+  const all = S.data.form;
+  if (!all?.length) return '';
+  const rows = all.slice(-Math.max(S.range, 30)), now = rows.at(-1);
+  const values = rows.flatMap(r => FORM.map(([k]) => r[k]));
+  const lo = Math.min(0, ...values), hi = Math.max(10, ...values), tall = matchMedia('(min-width: 900px)').matches ? 70 : 0, H = 170, B = 150 + tall;
+  // Am PC breiter zeichnen, sonst wird die Schrift mitvergrößert.
+  const W = matchMedia('(min-width: 900px)').matches ? 960 : CH.w;
+  const x = i => CH.l + 4 + i * (W - CH.l - CH.r - 8) / Math.max(1, rows.length - 1), y = n => B - (n - lo) / (hi - lo) * (B - CH.t);
+  const lines = FORM.map(([k]) => `<path class="line f-${k}" d="${rows.map((r, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(r[k]).toFixed(1)}`).join('')}"/>`).join('');
+  const grid = [...new Set([lo, 0, hi])].map(g => `<line class="grid" x1="${CH.l}" x2="${W - CH.r}" y1="${y(g)}" y2="${y(g)}"/><text x="${CH.l - 6}" y="${y(g) + 4}" text-anchor="end">${signed(g).replace('+', '')}</text>`).join('');
+  const summary = `Fitness ${num(now.fitness)}, Ermüdung ${num(now.fatigue)}, Frische ${signed(now.form)}`;
+  return card(`<div class="stack"><div class="row"><h2>Formkurve</h2><span class="soft small">${rows.length} Tage</span></div>
+    <div class="formnow">${FORM.map(([k, l]) => `<div class="f-${k}"><span class="soft small"><i class="key"></i>${l}</span><strong>${k === 'form' ? signed(now[k]) : num(now[k])}</strong></div>`).join('')}</div>
+    <svg viewBox="0 0 ${W} ${H + tall}" role="img" aria-label="Formkurve, ${rows.length} Tage. Heute: ${summary}">${grid}${lines}<text x="${CH.l}" y="${H + tall - 4}">${dayText(rows[0].date)}</text><text x="${W - CH.r}" y="${H + tall - 4}" text-anchor="end">${dayText(now.date)}</text></svg>
+    ${rows.some(r => r.early) ? '<p class="soft small">Die Kurve startet bei 0. In den ersten sechs Wochen nach deinem ersten Datentag ist sie noch zu niedrig.</p>' : ''}
+    <p class="soft small">Fitness: Belastung der letzten sechs Wochen. Ermüdung: der letzten 7 Tage. Frische: Fitness minus Ermüdung vom Vortag. Unter 0 ist im Aufbau normal.</p></div>`, 'wide chart');
+}
+
 // ---------- Bausteine ----------
 const card = (html, cls = '') => `<section class="card ${cls}">${html}</section>`;
 const bar = (pct, cls = '') => `<div class="bar"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div>`;
@@ -258,6 +280,7 @@ const views = {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner()
       + `<div class="seg" role="group" aria-label="Zeitraum">${[7, 30, 90].map(n => `<button data-range="${n}" aria-pressed="${S.range === n}">${n} Tage</button>`).join('')}</div>`
+      + formCard()
       + CHARTS.map(chart).join('')
       + card(`<details><summary>Werte als Tabelle</summary><div class="scroll" tabindex="0"><table><tr><th>Tag</th>${CHARTS.map(c => `<th>${c.label}</th>`).join('')}</tr>${rows.map(r => `<tr><td>${dayText(r.date)}</td>${CHARTS.map(c => `<td>${num(r[c.key], c.d)}</td>`).join('')}</tr>`).join('')}</table></div></details>`);
   },
@@ -287,6 +310,7 @@ const views = {
         <h3>Erholung</h3><p>Deine HRV zählt zur Hälfte, Ruhepuls und Schlaf je zu einem Viertel. Verglichen wird immer mit deinen eigenen letzten 30 Tagen, nie mit anderen Menschen. Ab 67 ist der Wert grün, unter 34 rot.</p>
         <h3>HRV</h3><p>So stark schwankt die Zeit zwischen zwei Herzschlägen im Schlaf. Höher als bei dir üblich heißt meist: gut erholt.</p>
         <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Dazu kommen Schritte über 3000. Das Verhältnis vergleicht die letzten 7 Tage mit den letzten 28.</p>
+        <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar.</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)

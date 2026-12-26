@@ -118,4 +118,11 @@ test('Kalender', () => {
   assert.deepEqual(w.days[0].units.map(u => u.sport), ['strength', 'swim']);
   assert.deepEqual([w.sums.swim, w.sums.run, w.sums.strength.n], [{ n: 1, dur: 3000, dist: 2400 }, { n: 1, dur: 1800, dist: 0 }, 1]);
 });
+test('Formkurve', () => {
+  const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);
+  eq(c.length, 90); eq(c.at(-1).date, T); eq(c.at(-1).fatigue, 100); eq(c.at(-1).fitness, 99); eq(c.at(-1).form, -1);
+  const d = M.formCurve(x => (x === first ? 420 : 0), M.addDays(first, 1), first);
+  assert.deepEqual(d.map(x => [x.fitness, x.fatigue, x.form, x.early]), [[10, 60, 0, true], [10, 51, -50, true]]);
+  assert.deepEqual(M.formCurve(() => 1, T, undefined), []);
+});
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);
