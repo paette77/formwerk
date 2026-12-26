@@ -123,6 +123,7 @@ export function normActivities(json) {
       id: String(e.activityId), date: m[1], time: m[2], name: String(pick(e, ['activityName']) || '').slice(0, 80),
       type: String(pick(e, ['activityType.typeKey', 'activityType']) || 'other').slice(0, 40),
       dur: Math.round(pos(num(e, ['duration'])) || 0), avgHr: pos(num(e, ['averageHR'])), maxHr: pos(num(e, ['maxHR'])), zones,
+      dist: Math.round(pos(num(e, ['distance'])) || 0), watts: Math.round(pos(num(e, ['avgPower', 'averagePower'])) || 0) || null,
     });
   }
   return out;

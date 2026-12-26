@@ -109,4 +109,13 @@ test('Schlafenszeit', () => {
   assert.deepEqual(M.bedtime(d, T, 8 * H, TZ), { bed: '22:15', wake: '06:30', weekend: false });
   eq(M.bedtime(d, '2026-03-13', 8 * H, TZ).bed, '00:15');
 });
+test('Sportarten', () => assert.deepEqual(['lap_swimming', 'open_water_swimming', 'virtual_ride', 'treadmill_running', 'strength_training', 'yoga'].map(M.sportOf), ['swim', 'swim', 'ride', 'run', 'strength', 'other']));
+test('Kalender', () => {
+  const acts = { '2026-03-09': [{ type: 'lap_swimming', time: '07:00', dur: 3000, dist: 2400 }], '2026-03-10': [{ type: 'running', time: '06:00', dur: 1800 }] };
+  const end = Date.UTC(2026, 2, 9, 18), sessions = [{ date: '2026-03-09', start: end - HMS, end, name: 'Rumpf' }];
+  const c = M.calendar({ acts, sessions, today: T, tz: TZ }), w = c.at(-1);
+  eq(c.length, 13); eq(w.monday, '2026-03-09'); eq(w.total, 8400);
+  assert.deepEqual(w.days[0].units.map(u => u.sport), ['strength', 'swim']);
+  assert.deepEqual([w.sums.swim, w.sums.run, w.sums.strength.n], [{ n: 1, dur: 3000, dist: 2400 }, { n: 1, dur: 1800, dist: 0 }, 1]);
+});
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

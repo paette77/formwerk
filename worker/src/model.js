@@ -216,6 +216,7 @@ export function trimp(act, hr = {}) {
 export function sportOf(type) {
   const t = String(type || '').toLowerCase();
   if (/strength|weight_training/.test(t)) return 'strength';
+  if (/swim/.test(t)) return 'swim';
   if (/cycling|biking|bike|bmx|ride/.test(t)) return 'ride';
   if (/running|run$/.test(t)) return 'run';
   if (/hiking|walking|mountaineering|rucking/.test(t)) return 'hike';
@@ -282,6 +283,7 @@ export const PAIN = {
   sonstiges: { label: 'Sonstiges', groups: [] },
 };
 const SPORT_STIM = {
+  swim: { lats: 1.2, upperback: 0.8, fdelt: 0.8, sdelt: 0.4, triceps: 0.8, chest: 0.5, abs: 0.4 },
   ride: { quads: 1.4, glutes: 0.8, calves: 0.5 },
   run: { calves: 1.2, hams: 0.8, quads: 0.8, glutes: 0.6 },
   hike: { quads: 0.6, calves: 0.6, glutes: 0.4 },
@@ -415,6 +417,31 @@ export function bedtime(days, date, need, tz) {
   return { bed: clock(wake - need / 60 - 15), wake: clock(wake), weekend: isWeekend(tomorrow) };
 }
 
+// ---------- Kalender ----------
+export const CALENDAR_WEEKS = 13;
+const SPORTS = ['swim', 'ride', 'run', 'strength', 'other'];
+// Wochen ab Montag, neueste zuletzt: Einheiten je Tag und Summen je Sportart.
+export function calendar({ acts = {}, sessions = [], today, tz }) {
+  const first = addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1));
+  return Array.from({ length: CALENDAR_WEEKS }, (_, w) => {
+    const monday = addDays(first, 7 * w);
+    const sums = Object.fromEntries(SPORTS.map(s => [s, { n: 0, dur: 0, dist: 0 }]));
+    const days = Array.from({ length: 7 }, (_, i) => {
+      const date = addDays(monday, i), list = date <= today ? acts[date] || [] : [];
+      const units = list.map(a => ({ sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null }));
+      // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
+      for (const s of sessions) {
+        if (s.date !== date || date > today || list.some(a => sportOf(a.type) === 'strength' && sameStrength(a, s, tz))) continue;
+        units.push({ sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
+      }
+      units.sort((a, b) => a.time.localeCompare(b.time));
+      for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
+      return { date, units };
+    });
+    return { monday, days, sums, total: days.flatMap(d => d.units).reduce((s, u) => s + u.dur, 0) };
+  });
+}
+
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500 };
 
@@ -503,5 +530,6 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], checks = {},
     weight: weightTrend(days, weights, today),
     checkin: check,
     history,
+    calendar: calendar({ acts, sessions, today, tz }),
   };
 }

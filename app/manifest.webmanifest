@@ -1,13 +1,12 @@
 {
   "name": "Formwerk",
   "short_name": "Formwerk",
-  "description": "Erholung und Krafttraining mit den Daten deiner Garmin-Uhr",
+  "description": "Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr",
   "lang": "de",
   "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
   "background_color": "#050913",
   "theme_color": "#050913",
   "icons": [

@@ -25,7 +25,7 @@ let problems = 0, checks = 0;
 const bad = (where, what) => { problems++; console.error(`FEHLER ${where}: ${what}`); };
 
 async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block' } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'de-DE', serviceWorkers });
+  const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: width < 900 ? 2 : 1, hasTouch: width < 900, isMobile: width < 900, locale: 'de-DE', serviceWorkers });
   const page = await ctx.newPage(), net = { down: false, fail: null };
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
@@ -99,7 +99,7 @@ const normal = async (opts = {}) => { const s = setup({ iso: ISO, garmin: { acts
 for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}`;
   await page.goto(HOME); await settle(page);
-  for (const tab of ['home', 'stats', 'sleep', 'more']) {
+  for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
     await page.click(`#tabs [data-tab=${tab}]`); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
     if (tab === 'stats') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${r}`); }
     if (tab === 'more') { await page.click('summary'); await inspect(page, `${tag}-more-offen`); }
@@ -108,6 +108,20 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   for (const [act, n] of [['why', 'warum'], ['check', 'check'], ['weight', 'gewicht']]) {
     await page.locator(`#main [data-act=${act}]`).first().click(); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster-${n}`); await page.click('#sheet [data-act=close]');
   }
+  await page.context().close();
+}
+
+// ---------- PC: Leiste links, Kalender als Woche ----------
+for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
+  const page = await open(await normal(), { width, theme }), tag = `${width}-${theme}`;
+  await page.goto(HOME); await settle(page);
+  await step('PC startet im Kalender', async () => { await has(page, /Diese Woche/); assert.equal(await page.locator('.day').count(), 7); });
+  await inspect(page, `${tag}-cal`);
+  await page.click('[data-week="1"]');
+  await step('Woche zurück', async () => { await has(page, /Summe der Woche/); assert.ok(await page.locator('.unit').count() > 0); });
+  await inspect(page, `${tag}-cal-davor`);
+  for (const tab of ['home', 'stats', 'sleep', 'more']) { await page.click(`#tabs [data-tab=${tab}]`); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`); }
+  await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
   await page.context().close();
 }
 

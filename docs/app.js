@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.0.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.1.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -27,6 +27,7 @@ const stamp = ms => {
 const SPOTS = { schulter: 'Schulter', ellbogen: 'Ellbogen', knie: 'Knie', ruecken: 'Rücken', sonstiges: 'Sonstiges' };
 const GROUPS = { brust: 'Brust', lat: 'Latissimus', trapez: 'Trapez', schultern: 'Schultern', bizeps: 'Bizeps', trizeps: 'Trizeps', griff: 'Unterarme', rumpf: 'Rumpf', vorn: 'Beine vorn', hinten: 'Po & Beinbeuger', waden: 'Waden' };
 const ICON = {
+  cal: '<path d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 11h16M8 3v5M16 3v5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', chart: '<path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.500 10.500z"/>', more: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
   reload: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -35,7 +36,7 @@ const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON
 
 // ---------- Zustand ----------
 const S = {
-  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: 'home', range: 30,
+  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, range: 30,
   loading: false, offline: false, auth: true, problem: null, run: 0,
 };
 try { S.data = JSON.parse(mem.get('last')); } catch { S.data = null; }
@@ -225,8 +226,33 @@ function weight() {
   return card(`<div class="row"><div><h2>Gewicht</h2><p class="big">${w.latest ? `${num(w.latest.kg, 1)} kg` : '–'}</p><p class="soft small">${w.latest ? `${dayText(w.latest.date)}${t !== null ? `, Woche ${t > 0 ? '+' : t < 0 ? '−' : ''}${num(Math.abs(t), 1)} %` : ''}` : 'Noch kein Eintrag'}</p></div><button class="link" data-act="weight">Eintragen</button></div>`);
 }
 
+// ---------- Kalender ----------
+const SPORTS = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', strength: 'Kraft', other: 'Sonstiges' };
+const km = (sport, m) => (!m ? '' : sport === 'swim' ? `${num(m)} m` : `${num(m / 1000, 1)} km`);
+function unit(u) {
+  const sport = SPORTS[u.sport] ? u.sport : 'other';
+  const info = [km(sport, u.dist), `${dur(u.dur)} h`, u.watts ? `${num(u.watts)} W` : '', u.avgHr ? `Puls ${num(u.avgHr)}` : ''].filter(Boolean).join(' · ');
+  return `<li class="unit s-${sport}"><b>${SPORTS[sport]}</b>${u.name && u.name !== SPORTS[sport] ? `<span class="small">${esc(u.name)}</span>` : ''}<span class="soft small">${info}</span></li>`;
+}
+function calendarView() {
+  const weeks = S.data.calendar;
+  if (!weeks?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
+  S.week = Math.max(0, Math.min(weeks.length - 1, S.week));
+  const w = weeks[weeks.length - 1 - S.week], today = S.data.today;
+  const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
+  const sums = Object.entries(SPORTS).filter(([k]) => k !== 'other' || w.sums[k].n).map(([k, label]) => {
+    const s = w.sums[k];
+    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist)].filter(Boolean).join(' · ')}</span></div>`;
+  }).join('');
+  const days = w.days.map(d => `<div class="day ${d.date === today ? 'today' : ''}"><h3>${dayText(d.date, { weekday: 'short', day: 'numeric' })}</h3>${d.units.length ? `<ul>${d.units.map(unit).join('')}</ul>` : d.date <= today ? '<p class="soft small">Keine Einheit</p>' : ''}</div>`).join('');
+  return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= weeks.length - 1)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week === 0)}</div>`
+    + card(`<div class="row"><h2>${S.week === 0 ? 'Diese Woche' : 'Summe der Woche'}</h2><span>${dur(w.total)} h</span></div><div class="sums">${sums}</div>`, 'wide')
+    + `<div class="week wide">${days}</div>`;
+}
+
 // ---------- Reiter ----------
 const views = {
+  cal() { return head('Kalender', stand()) + banner() + calendarView(); },
   home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + tiles() + week() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
@@ -269,10 +295,10 @@ const views = {
       + `<p class="soft small" style="text-align:center">Formwerk ${VERSION}, Server ${esc(st.version)}</p>`;
   },
 };
-const TABS = [['home', 'Übersicht', 'home'], ['stats', 'Analyse', 'chart'], ['sleep', 'Schlaf', 'moon'], ['more', 'Mehr', 'more']];
+const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stats', 'Analyse', 'chart'], ['sleep', 'Schlaf', 'moon'], ['more', 'Mehr', 'more']];
 
 function startView() {
-  return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>Formwerk</h1><p class="soft">Erholung und Krafttraining mit den Daten deiner Garmin-Uhr.</p></div>
+  return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>Formwerk</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     <form class="card stack" id="connect"><label class="field">Server-Adresse<input name="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="formwerk.name.workers.dev" value="${esc(S.url || '')}" required></label>
     <label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Verbinden</button></form>
     <p class="soft small">Beides bleibt nur auf diesem Gerät. Formwerk verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
@@ -286,7 +312,7 @@ function render() {
   const main = $('#main'), start = !S.url || !S.pass;
   if (start && $('#connect')) return; // Eingaben nicht überschreiben
   const open = [...main.querySelectorAll('details')].map(d => d.open);
-  main.className = start ? 'start' : '';
+  main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty');
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
   const nav = $('#tabs');
@@ -396,7 +422,7 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten, Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht und Ziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht und Ziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Sonst bekommt niemand etwas.</p>
@@ -449,6 +475,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
+  else if (d.week) { S.week += +d.week; render(); }
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
   else if (d.goal) changeGoal(d.goal, +d.d);

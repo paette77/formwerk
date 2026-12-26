@@ -91,7 +91,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8
 .field input { width: 100%; min-height: 50px; font-size: 17px; font-weight: 400; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--field); }
 .error { color: var(--red-t); font-weight: 550; } .error:empty { display: none; }
 .step { display: flex; align-items: center; gap: 10px; }
-.step button { width: 44px; height: 44px; border-radius: 13px; background: var(--track); font-size: 22px; line-height: 1; text-align: center; }
+.step button { flex: none; width: 44px; height: 44px; border-radius: 13px; background: var(--track); font-size: 22px; line-height: 1; text-align: center; }
 .step output { min-width: 58px; text-align: center; font-weight: 650; }
 
 .chart svg { display: block; width: 100%; height: auto; touch-action: pan-y; margin-top: 8px; }
@@ -118,4 +118,35 @@ summary { min-height: 44px; display: flex; align-items: center; justify-content:
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
 #pull { position: fixed; z-index: 4; top: calc(env(safe-area-inset-top) + 8px); left: 0; right: 0; display: grid; justify-items: center; opacity: 0; pointer-events: none; }
 #pull span { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--accent); }
+/* Kalender */
+.s-swim { --s: var(--light); } .s-ride { --s: var(--accent); } .s-run { --s: var(--yellow); } .s-strength { --s: var(--rem); } .s-other { --s: var(--soft); }
+.weeknav h2 { text-align: center; } .weeknav .icon { font-size: 24px; text-align: center; } .icon:disabled { opacity: .35; cursor: default; }
+.sums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.sum { display: grid; border-left: 4px solid var(--s); padding-left: 10px; } .sum strong { font-size: 20px; }
+.week { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.day { border: 1px solid var(--line); border-radius: 16px; padding: 12px; display: grid; gap: 8px; align-content: start; min-width: 0; }
+.day.today { border-color: var(--accent); }
+.day ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.unit { display: grid; border-left: 4px solid var(--s); border-radius: 10px; background: var(--track); padding: 7px 9px; overflow-wrap: anywhere; }
+
+/* Ab hier PC: Leiste links, breite Ansichten */
+@media (min-width: 900px) {
+  body { padding-left: 200px; }
+  main { max-width: 1240px; align-items: start; }
+  main.v-cal, main.v-home, main.v-stats, main.v-sleep, main.v-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main > .head, main > .banner, main > .seg, main > .wide { grid-column: 1 / -1; }
+  main.v-empty, main.start { max-width: 560px; }
+  .sums { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+  #tabs { top: 0; right: auto; width: 200px; flex-direction: column; justify-content: flex-start; gap: 4px; border-top: 0; border-right: 1px solid var(--line); padding: 20px 10px; }
+  #tabs button { flex: none; max-width: none; grid-auto-flow: column; justify-content: start; justify-items: start; align-items: center; gap: 12px; font-size: 15px; padding: 0 12px; }
+  #tabs [aria-current] { background: var(--track); }
+  #sheet { align-items: center; }
+  .panel { border-radius: 26px; max-height: calc(100% - 48px); }
+  #toast { bottom: 24px; }
+}
+/* Sieben Tage nebeneinander erst, wenn Platz für ganze Wörter ist */
+@media (min-width: 1180px) {
+  .week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+  .day { min-height: 260px; padding: 8px; }
+}
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
