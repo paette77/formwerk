@@ -1,0 +1,103 @@
+// Nachgebauter Speicher und nachgebautes Garmin – alle Werte erfunden.
+import worker, { Store } from '../src/index.js';
+import { addDays, diffDays, isWeekend, localToUtc } from '../src/model.js';
+
+export const TZ = 'Europe/Berlin';
+export const PASSWORD = 'nur-ein-test';
+
+export function fakeStorage() {
+  const map = new Map();
+  const cap = n => { if (n > 100) throw new Error('mehr als 100 Schlüssel'); };
+  return {
+    map,
+    async get(k) { return structuredClone(map.get(k)); },
+    async put(k, v) {
+      const e = typeof k === 'string' ? [[k, v]] : Object.entries(k);
+      cap(e.length); for (const [a, b] of e) map.set(a, structuredClone(b));
+    },
+    async delete(k) { const l = [k].flat(); cap(l.length); l.forEach(x => map.delete(x)); },
+    async deleteAll() { map.clear(); },
+    async list({ prefix = '', start, startAfter, limit = Infinity } = {}) {
+      const keys = [...map.keys()].filter(k => k.startsWith(prefix) && (!start || k >= start) && (!startAfter || k > startAfter)).sort().slice(0, limit);
+      return new Map(keys.map(k => [k, structuredClone(map.get(k))]));
+    },
+  };
+}
+
+const jwt = (n, exp) => `x.${btoa(JSON.stringify({ exp, n })).replace(/=/g, '')}.y`;
+
+// opts: today, nights, skip:Set(Tage ohne Nacht), day:(date,i)=>Zusatzfelder, acts:[…], fail:{Pfadteil:status}
+export function fakeGarmin(clock, opts) {
+  const g = { calls: [], tokens: 0, badTokens: new Set(), fail: {}, acts: [], skip: new Set(), nights: 120, day: () => ({}), delay: 0, ...opts };
+  const all = (a, b) => { const l = []; for (let d = a; d <= b; d = addDays(d, 1)) l.push(d); return l; };
+  const index = d => diffDays(g.today, d);
+  const has = d => index(d) >= 0 && index(d) < g.nights && !g.skip.has(d);
+  const wave = (d, amp) => Math.round(Math.sin(index(d) * 1.7) * amp);
+  const sleep = d => {
+    const total = 27600 + wave(d, 2400), end = Date.parse(`${d}T${isWeekend(d) ? '08:10' : '06:40'}:00Z`);
+    return {
+      calendarDate: d, sleepTimeSeconds: total, deepSleepSeconds: Math.round(total * 0.18), remSleepSeconds: Math.round(total * 0.22), lightSleepSeconds: Math.round(total * 0.6),
+      awakeSleepSeconds: 1200, sleepStartTimestampLocal: end - total * 1000 - 1200000, sleepEndTimestampLocal: end, sleepScores: { overall: { value: 78 + wave(d, 9) } }, ...g.day(d, index(d)).sleep,
+    };
+  };
+  g.fetch = async (url, { method, headers }) => {
+    const u = new URL(url), p = u.pathname + u.search;
+    g.calls.push(p);
+    if (g.delay) await new Promise(r => setTimeout(r, g.delay));
+    for (const [part, status] of Object.entries(g.fail)) if (p.includes(part)) return new Response('Fehler', { status });
+    if (p.includes('/token')) {
+      if (method !== 'POST' || !headers.Authorization.startsWith('ApiKey ')) return new Response('', { status: 400 });
+      g.tokens++;
+      return new Response(jwt(g.tokens, Math.floor(clock.now / 1000) + 86400));
+    }
+    const bearer = headers.Authorization.replace('Bearer ', '');
+    if (g.badTokens.has(bearer) || g.badTokens.has('*')) return new Response('', { status: 401 });
+    const q = u.searchParams;
+    const [a, b] = q.get('startDate') ? [q.get('startDate'), q.get('endDate')] : (p.match(/\d{4}-\d{2}-\d{2}/g) || []);
+    const nights = a ? all(a, b || a).filter(has) : [];
+    const hrv = d => ({ calendarDate: d, lastNightAvg: 58 + wave(d, 6), ...g.day(d, index(d)).hrv });
+    const J = x => new Response(JSON.stringify(x));
+    if (p.startsWith('/hrv-service/hrv/daily')) return J({ hrvSummaries: nights.map(hrv) });
+    if (p.startsWith('/hrv-service')) return has(a) ? J({ hrvSummary: hrv(a) }) : new Response(null, { status: 204 });
+    if (p.includes('dailySleepSummariesByDate')) return J(nights.map(sleep));
+    if (p.includes('dailySleep?')) { const d = q.get('date'); return J({ dailySleepDTO: has(d) ? sleep(d) : { calendarDate: d, sleepTimeSeconds: null } }); }
+    if (p.includes('dailysummaries')) return J({ summaries: all(a, b).filter(d => index(d) >= 0 && index(d) < g.nights).map(d => ({
+      calendarDate: d, heartRate: { restingValue: 51 + wave(d, 2) }, movement: { steps: { value: 7800 + wave(d, 2500) } },
+      stress: { avgLevel: 28 + wave(d, 6), uncategorizedDurationInMillis: 1200000 }, bodyBattery: { maxValue: 88 + wave(d, 6), minValue: 22, latestValue: 61 },
+      wellnessChronology: { endTimestampLocal: Date.parse(d + (index(d) ? 'T23:59:00Z' : 'T07:05:00Z')) }, ...g.day(d, index(d)).daily,
+    })) });
+    if (p.includes('bodyBattery/reports')) return J(nights.map(d => ({ date: d, bodyBatteryValuesArray: Array.from({ length: 200 }, (_, i) => [localToUtc(d, '00:00', TZ) + i * 432000, Math.round(55 + 33 * Math.sin(i / 45))]) })));
+    if (p.includes('activities/search')) return J(g.acts.filter(x => x.startTimeLocal.slice(0, 10) >= a && x.startTimeLocal.slice(0, 10) <= b));
+    if (p.includes('heartRateZones')) return J([{ sport: 'RUNNING', maxHeartRateUsed: 1 }, { sport: 'DEFAULT', maxHeartRateUsed: 188, restingHeartRateUsed: 50 }]);
+    if (p.includes('weight-service')) return J({ dailyWeightSummaries: nights.filter(d => index(d) % 3 === 0).map(d => ({ summaryDate: d, latestWeight: { weight: 80000 + wave(d, 600) } })) });
+    return J([]);
+  };
+  g.lastToken = () => jwt(g.tokens, Math.floor(clock.now / 1000) + 86400);
+  return g;
+}
+
+export const activity = (id, date, time, type, min, extra = {}) => ({
+  activityId: id, startTimeLocal: `${date} ${time}:00`, activityName: extra.name || type, activityType: { typeKey: type }, duration: min * 60, averageHR: 132, maxHR: 165,
+  hrTimeInZone_1: min * 12, hrTimeInZone_2: min * 24, hrTimeInZone_3: min * 18, hrTimeInZone_4: min * 6, hrTimeInZone_5: 0, ...extra,
+});
+
+export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = {}) {
+  const clock = { now: Date.parse(iso) };
+  const storage = fakeStorage();
+  const g = fakeGarmin(clock, { today: iso.slice(0, 10), ...garmin });
+  const seen = {};
+  const e = { APP_PASSWORD: PASSWORD, GARMIN_API_KEY: 'erfunden', ALLOWED_ORIGIN: 'https://app.test', TZ, ...env };
+  const store = new Store({ storage, id: { jurisdiction: 'eu' } }, e);
+  store.now = () => clock.now;
+  store.http = g.fetch;
+  e.STORE = { jurisdiction: j => { seen.jurisdiction = j; return { idFromName: n => n, get: () => store }; } };
+  const call = async (method, path, body, headers = {}) => {
+    const res = await worker.fetch(new Request('https://server.test' + path, {
+      method, headers: { Authorization: 'Bearer ' + PASSWORD, ...headers }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    }), e);
+    const text = await res.text();
+    let data = null; try { data = JSON.parse(text); } catch { /* kein JSON */ }
+    return { status: res.status, headers: res.headers, text, data };
+  };
+  return { clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
+}

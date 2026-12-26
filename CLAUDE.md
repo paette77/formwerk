@@ -1,0 +1,43 @@
+# Formwerk
+
+Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutzer hat keine Programmierkenntnisse: Schritte einfach und auf Deutsch erklären.
+
+## Aufbau
+- `worker/`: Server (Cloudflare Worker + Durable Object `Store` mit SQLite). Keine Bibliotheken.
+  - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
+  - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/`
+- `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. `docs/` ist eine genaue Kopie davon für GitHub Pages.
+- Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
+
+## Feste Regeln
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `settings`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
+- `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
+- Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
+- Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
+- DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern.
+- Bei jedem App-Update `VERSION` in `app/app.js` und `CACHE` in `app/sw.js` erhöhen, bei Server-Updates `VERSION` in `worker/src/index.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
+- Ändert sich das Auslesen der Garmin-Daten: `NORM_VERSION` in `worker/src/index.js` erhöhen, dann lädt der Server alles einmal neu.
+- `worker/src/index.js` darf nur `Store` und `default` exportieren, sonst startet Cloudflare nicht.
+- Der kostenlose Plan erlaubt 50 Anfragen nach außen je Aufruf. Der erste Abruf braucht rund 45.
+- `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
+- Keine medizinischen Aussagen oder Diagnosen.
+
+## Prüfen
+```
+cp -r app/. docs/
+cd worker
+node test/model.test.js
+node test/worker.test.js
+PLAYWRIGHT_DIR=<Ordner mit Playwright> node test/app.test.js <Ordner für Bilder>
+```
+Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `wrangler dev`.
+
+## Festlegungen, die im Auftrag offen waren
+- Das Belastungsverhältnis vergleicht TRIMP einschließlich heute und braucht mindestens 14 Tage Daten.
+- Krafteinheiten aus einer Trainings-App ohne passende Uhr-Aktivität zählen zur Belastung mit Minuten × 1,5.
+- HRV und Ruhepuls zählen erst ab je 5 Basis-Werten.
+- Wurde noch nie Kraft trainiert, zählt die Zeit seit dem ersten Datentag für „Wiedereinstieg“.
+- Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
+
+## Noch nicht gebaut, Aufbau dafür offen halten
+Mitteilungen (Web-Push), 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, Langzeit-Auswertungen, Wochenbericht, verschiebbare Kacheln.

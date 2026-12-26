@@ -1,0 +1,475 @@
+'use strict';
+// Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
+const VERSION = '1.0.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const PRE = 'formwerk_';
+
+// ---------- Kleine Helfer ----------
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mem = {
+  get(k) { try { return localStorage.getItem(PRE + k); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(PRE + k, v); } catch { /* Speicher voll oder gesperrt */ } },
+  del(k) { try { localStorage.removeItem(PRE + k); } catch { /* egal */ } },
+  // Nur eigene Einträge: Andere Seiten derselben Adresse teilen sich den Speicher.
+  wipe() { try { Object.keys(localStorage).filter(k => k.startsWith(PRE)).forEach(k => localStorage.removeItem(k)); } catch { /* egal */ } },
+};
+const num = (v, d = 0) => (v === null || v === undefined ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+const dur = sec => { if (!sec && sec !== 0) return '–'; const m = Math.round(sec / 60); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}`; };
+const tz = () => S.data?.status?.tz || 'Europe/Berlin';
+const isoToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: tz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now());
+const dayText = (iso, opt = { day: 'numeric', month: 'short' }) => new Date(iso + 'T12:00:00Z').toLocaleDateString('de-DE', { ...opt, timeZone: 'UTC' });
+const clock = (ms, zone = tz()) => new Date(ms).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit', timeZone: zone });
+const stamp = ms => {
+  const d = new Intl.DateTimeFormat('en-CA', { timeZone: tz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+  return d === isoToday() ? `${clock(ms)} Uhr` : `${dayText(d)}, ${clock(ms)} Uhr`;
+};
+
+const SPOTS = { schulter: 'Schulter', ellbogen: 'Ellbogen', knie: 'Knie', ruecken: 'Rücken', sonstiges: 'Sonstiges' };
+const GROUPS = { brust: 'Brust', lat: 'Latissimus', trapez: 'Trapez', schultern: 'Schultern', bizeps: 'Bizeps', trizeps: 'Trizeps', griff: 'Unterarme', rumpf: 'Rumpf', vorn: 'Beine vorn', hinten: 'Po & Beinbeuger', waden: 'Waden' };
+const ICON = {
+  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', chart: '<path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/>',
+  moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.500 10.500z"/>', more: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  reload: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
+};
+const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
+
+// ---------- Zustand ----------
+const S = {
+  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: 'home', range: 30,
+  loading: false, offline: false, auth: true, problem: null, run: 0,
+};
+try { S.data = JSON.parse(mem.get('last')); } catch { S.data = null; }
+
+function applyTheme() {
+  const want = mem.get('theme') || 'dark';
+  const light = want === 'light' || (want === 'auto' && matchMedia('(prefers-color-scheme: light)').matches);
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  $('meta[name=theme-color]').content = light ? '#eef2f9' : '#050913';
+}
+applyTheme();
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+
+// ---------- Server ----------
+async function api(method, path, body, { url = S.url, pass = S.pass } = {}) {
+  let res, data = null;
+  try {
+    res = await fetch(url + path, {
+      method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout?.(90000),
+      headers: { Authorization: 'Bearer ' + pass, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch { throw Object.assign(new Error('Keine Verbindung zum Server.'), { offline: true }); }
+  try { data = await res.json(); } catch { /* keine lesbare Antwort */ }
+  if (!res.ok || !data) throw Object.assign(new Error(data?.message || 'Der Server antwortet nicht richtig.'), { status: res.status });
+  return data;
+}
+function take(summary) { S.data = summary; mem.set('last', JSON.stringify(summary)); }
+
+async function load(force) {
+  if (!S.url || S.loading) return;
+  const run = S.run;
+  S.loading = true; render();
+  try {
+    const d = await api('GET', '/v1/summary' + (force ? '?force=1' : ''));
+    if (run !== S.run) return; // inzwischen getrennt oder gelöscht
+    take(d); S.offline = false; S.auth = true; S.problem = null;
+  } catch (e) {
+    if (run !== S.run) return;
+    S.offline = !!e.offline; S.auth = e.status !== 401; S.problem = e.offline || e.status === 401 ? null : e.message;
+  } finally { if (run === S.run) { S.loading = false; render(); } }
+}
+
+// ---------- Diagramme ----------
+// Zerlegt eine Reihe in zusammenhängende Stücke: Lücken bleiben Lücken.
+function pieces(values, x, y) {
+  let d = '', dots = '', open = false;
+  values.forEach((v, i) => {
+    if (v === null) { open = false; return; }
+    const alone = (i === 0 || values[i - 1] === null) && (i === values.length - 1 || values[i + 1] === null);
+    if (alone) dots += `<circle class="dot" cx="${x(i).toFixed(1)}" cy="${y(v).toFixed(1)}" r="2.500"/>`;
+    else d += `${open ? 'L' : 'M'}${x(i).toFixed(1)} ${y(v).toFixed(1)}`;
+    open = true;
+  });
+  return (d ? `<path class="line" d="${d}"/>` : '') + dots;
+}
+function spark(key) {
+  const v = S.data.history.slice(-14).map(h => h[key]), real = v.filter(n => n !== null);
+  if (real.length < 2) return '<svg class="spark" viewBox="0 0 120 34" aria-hidden="true"></svg>';
+  const lo = Math.min(...real), hi = Math.max(...real), span = hi - lo || 1;
+  return `<svg class="spark" viewBox="0 0 120 34" aria-hidden="true">${pieces(v, i => 3 + i * 114 / 13, n => 30 - (n - lo) / span * 26)}</svg>`;
+}
+const CHARTS = [
+  { key: 'recovery', label: 'Erholung', unit: '', d: 0, fix: [0, 100] }, { key: 'hrv', label: 'HRV', unit: 'ms', d: 0 }, { key: 'rhr', label: 'Ruhepuls', unit: 'Schläge', d: 0 },
+  { key: 'sleep', label: 'Schlaf', unit: 'h', d: 1 }, { key: 'load', label: 'Belastung', unit: '', d: 0, fix: [0, 100] }, { key: 'weight', label: 'Gewicht', unit: 'kg', d: 1 },
+];
+const CH = { w: 340, l: 34, r: 8, t: 8, b: 118, h: 138 };
+const chartX = n => i => CH.l + 4 + (n < 2 ? 0 : i * (CH.w - CH.l - CH.r - 8) / (n - 1));
+function scale(c, real) {
+  if (c.fix) return c.fix;
+  let lo = Math.min(...real), hi = Math.max(...real);
+  const pad = Math.max((hi - lo) * 0.12, c.d ? 0.5 : 2);
+  lo -= pad; hi += pad;
+  return c.d ? [lo, hi] : [Math.floor(lo), Math.ceil(hi)];
+}
+function chart(c) {
+  const rows = S.data.history.slice(-S.range), v = rows.map(h => h[c.key]), real = v.filter(n => n !== null);
+  const avg = real.length ? real.reduce((a, b) => a + b, 0) / real.length : null;
+  const info = avg === null ? 'Noch keine Werte' : `Schnitt ${num(avg, c.d)}${c.unit ? ' ' + c.unit : ''}`;
+  let svg = '';
+  if (real.length) {
+    const [lo, hi] = scale(c, real), y = n => CH.b - (n - lo) / (hi - lo) * (CH.b - CH.t), x = chartX(v.length);
+    svg = [lo, (lo + hi) / 2, hi].map(g => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(g)}" y2="${y(g)}"/><text x="${CH.l - 6}" y="${y(g) + 4}" text-anchor="end">${num(g, c.d)}</text>`).join('')
+      + pieces(v, x, y) + `<text x="${CH.l}" y="${CH.h - 4}">${dayText(rows[0].date)}</text><text x="${CH.w - CH.r}" y="${CH.h - 4}" text-anchor="end">${dayText(rows.at(-1).date)}</text><g class="mark"></g>`;
+    svg = `<svg viewBox="0 0 ${CH.w} ${CH.h}" data-chart="${c.key}" role="img" aria-label="${c.label}, ${S.range} Tage, ${info}">${svg}</svg>`;
+  }
+  return `<section class="card chart"><div class="row"><h2>${c.label}</h2><span class="soft small" data-info="${esc(info)}">${esc(info)}</span></div>${svg}</section>`;
+}
+function probe(e) {
+  const svg = e.target.closest?.('[data-chart]');
+  document.querySelectorAll('[data-chart]').forEach(o => {
+    if (o === svg) return;
+    o.querySelector('.mark').innerHTML = '';
+    const i = o.closest('.card').querySelector('[data-info]'); i.textContent = i.dataset.info;
+  });
+  if (!svg) return;
+  const c = CHARTS.find(k => k.key === svg.dataset.chart), rows = S.data.history.slice(-S.range), box = svg.getBoundingClientRect();
+  const x = chartX(rows.length), want = (e.clientX - box.left) / box.width * CH.w;
+  let best = -1;
+  rows.forEach((r, i) => { if (r[c.key] !== null && (best < 0 || Math.abs(x(i) - want) < Math.abs(x(best) - want))) best = i; });
+  if (best < 0) return;
+  const v = rows[best][c.key], [lo, hi] = scale(c, rows.map(r => r[c.key]).filter(n => n !== null)), y = CH.b - (v - lo) / (hi - lo) * (CH.b - CH.t);
+  svg.querySelector('.mark').innerHTML = `<line class="cross" x1="${x(best)}" x2="${x(best)}" y1="${CH.t}" y2="${CH.b}"/><circle class="hit" cx="${x(best)}" cy="${y}" r="5"/>`;
+  svg.closest('.card').querySelector('[data-info]').textContent = `${dayText(rows[best].date)}: ${num(v, c.d)}${c.unit ? ' ' + c.unit : ''}`;
+}
+
+// ---------- Bausteine ----------
+const card = (html, cls = '') => `<section class="card ${cls}">${html}</section>`;
+const bar = (pct, cls = '') => `<div class="bar"><i class="${cls}" style="width:${Math.max(0, Math.min(100, pct || 0))}%"></i></div>`;
+const head = (title, sub) => `<header class="head"><div><p class="soft small">${sub}</p><h1>${title}</h1></div><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>`;
+const stand = () => {
+  if (S.loading) return 'Wird aktualisiert …';
+  const t = S.data?.status.lastOk || S.data?.status.now;
+  return t ? `Stand ${stamp(t)}` : '';
+};
+
+function banner() {
+  const st = S.data?.status, e = st?.error;
+  const box = (cls, text, act, label) => `<div class="banner ${cls}" role="status"><p>${text}</p>${act ? `<button class="link" data-act="${act}">${label}</button>` : ''}</div>`;
+  if (!S.auth) return box('bad', 'Das Passwort stimmt nicht mehr. Deine gespeicherten Werte bleiben sichtbar.', 'reconnect', 'Passwort neu eingeben');
+  if (S.offline) return box('', `Offline.${S.data ? ` Du siehst die Werte von ${stamp(S.data.status.now)}.` : ''}`, 'reload', 'Noch einmal versuchen');
+  if (S.problem) return box('bad', esc(S.problem), 'reload', 'Noch einmal versuchen');
+  if (!st) return '';
+  if (!st.garminKey) return box('bad', 'Auf dem Server fehlt der Garmin-Schlüssel.', 'keyhelp', 'So trägst du ihn ein');
+  if (st.paused) return box('info', 'Alle Daten sind gelöscht. Der Garmin-Abruf ruht, bis du ihn wieder startest.', 'refetch', 'Garmin-Abruf starten');
+  if (e?.kind === 'key') return box('bad', 'Dein Garmin-Schlüssel ist abgelaufen oder ungültig.', 'keyhelp', 'So erneuerst du ihn');
+  if (e?.kind === 'rate') return box('', 'Garmin bremst gerade. Später geht es von selbst weiter.');
+  if (e?.kind === 'other') return box('', 'Garmin ist gerade nicht erreichbar. Du siehst die letzten Werte.');
+  if (st.stale) return box('', `Deine Uhr hat seit ${stamp(st.syncedUntil)} nichts übertragen. Öffne kurz Garmin Connect.`);
+  if (e?.kind === 'partial') return box('', `Garmin hat nicht alles geliefert. Es fehlt: ${esc([...new Set(e.sources.map(s => s.source))].join(', '))}.`);
+  return '';
+}
+
+const checkOpen = () => S.data.today !== isoToday() || !S.data.checkin;
+function checkText(c) {
+  const list = [];
+  if (c.sick) list.push('krank');
+  if (Object.keys(c.sore).length) list.push('Muskelkater');
+  if (Object.keys(c.pain).length) list.push('Schmerz');
+  if (c.feel !== 2) list.push(c.feel === 3 ? 'fit' : 'schlapp');
+  if (c.alc) list.push('Alkohol'); if (c.stress) list.push('Stress');
+  if (c.sleepEst) list.push(`Schlaf ${num(c.sleepEst.h, 1)} h`);
+  return list.join(', ') || 'Alles gut';
+}
+const checkCard = () => (checkOpen()
+  ? card(`<div class="stack"><div><h2>Morgen-Check</h2><p class="soft small">Wie fühlst du dich heute?</p></div><button class="btn main" data-act="allgood">Alles gut</button><button class="btn" data-act="check">Etwas angeben</button><p class="error" id="checkerr" role="alert"></p></div>`)
+  : '');
+const checkLine = () => (checkOpen() ? '' : card(`<div class="row"><p class="names"><span class="soft">Morgen-Check:</span> ${esc(checkText(S.data.checkin))}</p><button class="link" data-act="check">Ändern</button></div>`));
+
+function ring() {
+  const r = S.data.recovery, C = 2 * Math.PI * 88, has = r.score !== null;
+  const pills = [r.provisional && has ? 'vorläufig' : '', r.estimated ? 'geschätzt' : ''].filter(Boolean).map(p => `<span class="pill">${p}</span>`).join(' ');
+  const pct = has ? r.score : r.status === 'building' ? r.nights / 5 * 100 : 0;
+  const estimate = ['notWorn', 'notDetected'].includes(r.missing) || r.partial;
+  return `<section class="card ringbox ${r.color || ''}">
+    <button class="ring" data-act="why" aria-label="Erholung ${has ? r.score + ' von 100' : esc(r.title)}. Warum?">
+      <svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="88"/>${pct > 0 ? `<circle class="val" ${has ? '' : 'style="stroke:var(--accent)"'} cx="100" cy="100" r="88" stroke-dasharray="${(C * pct / 100).toFixed(1)} ${C.toFixed(1)}"/>` : ''}</svg>
+      <span class="mid"><b>${has ? r.score : '–'}</b><span class="soft small">Erholung</span></span>
+    </button>
+    <p class="big ${r.color ? 't-' + r.color : ''}">${esc(r.estimated ? { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[r.color] : r.title)}</p>
+    ${pills ? `<p>${pills}</p>` : ''}${r.text ? `<p class="soft small">${esc(r.text)}</p>` : ''}
+    ${estimate ? '<button class="link" data-act="check">Schlaf selbst angeben</button>' : ''}
+    ${r.parts.length || r.status === 'estimated' ? '<button class="link" data-act="why">Warum?</button>' : ''}
+  </section>`;
+}
+function advice() {
+  const r = S.data.recommendation;
+  const li = (label, list) => (list.length ? `<p class="small names"><span class="soft">${label}:</span> ${esc(list.join(', '))}</p>` : '');
+  return card(`<div class="stack"><div><p class="soft small">Heute</p><p class="big">${esc(r.title)}</p></div><p>${esc(r.text)}</p>${li('Gut', r.good)}${li('Schonen', r.tired)}${r.notes.slice(0, 2).map(n => `<p class="banner info">${esc(n)}</p>`).join('')}</div>`);
+}
+function tiles() {
+  const { sleep, vitals, load: l } = S.data;
+  const t = (tab, label, value, unit, sub, key) => `<button class="card tile" data-tab="${tab}"><span class="soft small">${label}</span><strong>${value}${value === '–' ? '' : `<small>${unit}</small>`}</strong><span class="soft small">${sub}</span>${spark(key)}</button>`;
+  const usual = v => (v ? `üblich ${v}` : 'noch keine Basis');
+  return `<div class="tiles">${t('sleep', 'Schlaf', dur(sleep.total), 'h', `Bedarf ${dur(sleep.need)} h`, 'sleep')}${t('stats', 'HRV', num(vitals.hrv.value), 'ms', usual(vitals.hrv.base), 'hrv')}
+    ${t('stats', 'Belastung', num(l.today), '', l.high ? 'mehr als gewohnt' : l.ratio ? `Verhältnis ${num(l.ratio, 1)}` : `gestern ${num(l.yesterday)}`, 'load')}${t('stats', 'Ruhepuls', num(vitals.rhr.value), '', usual(vitals.rhr.base), 'rhr')}</div>`;
+}
+function week() {
+  const w = S.data.week;
+  const line = (label, done, goal, text) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${bar(goal ? done / goal * 100 : 100)}</div>`;
+  return card(`<div class="stack"><h2>Diese Woche</h2>${line('Kraft', w.strength.done, w.strength.goal, `${w.strength.done} von ${w.strength.goal}`)}${line('Rad', w.ride.done, w.ride.goal, `${w.ride.done} von ${w.ride.goal}`)}${line('Schritte am Tag', w.steps.avg, w.steps.goal, `${num(w.steps.avg)} von ${num(w.steps.goal)}`)}</div>`);
+}
+const ready = h => (h >= 48 ? `bereit in ${Math.round(h / 24)} Tagen` : `bereit in ${h} h`);
+const muscles = () => card(`<div class="stack"><h2>Muskelgruppen</h2>${S.data.muscles.map(m => `<div class="item"><div class="row"><span>${esc(m.label)}</span><span class="soft small">${m.state === 'ready' ? (m.pain ? 'Schmerz' : 'erholt') : `${m.state === 'tired' ? 'ermüdet' : 'teilweise'}, ${ready(m.readyIn)}`}</span></div>${bar(Math.max(3, m.fatigue), m.state)}</div>`).join('')}<p class="soft small">Je länger der Balken, desto müder der Muskel.</p></div>`);
+function weight() {
+  const w = S.data.weight, t = w.trendPct;
+  return card(`<div class="row"><div><h2>Gewicht</h2><p class="big">${w.latest ? `${num(w.latest.kg, 1)} kg` : '–'}</p><p class="soft small">${w.latest ? `${dayText(w.latest.date)}${t !== null ? `, Woche ${t > 0 ? '+' : t < 0 ? '−' : ''}${num(Math.abs(t), 1)} %` : ''}` : 'Noch kein Eintrag'}</p></div><button class="link" data-act="weight">Eintragen</button></div>`);
+}
+
+// ---------- Reiter ----------
+const views = {
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + tiles() + week() + muscles() + weight() + checkLine(); },
+  stats() {
+    const rows = S.data.history.slice(-S.range).reverse();
+    return head('Analyse', stand()) + banner()
+      + `<div class="seg" role="group" aria-label="Zeitraum">${[7, 30, 90].map(n => `<button data-range="${n}" aria-pressed="${S.range === n}">${n} Tage</button>`).join('')}</div>`
+      + CHARTS.map(chart).join('')
+      + card(`<details><summary>Werte als Tabelle</summary><div class="scroll" tabindex="0"><table><tr><th>Tag</th>${CHARTS.map(c => `<th>${c.label}</th>`).join('')}</tr>${rows.map(r => `<tr><td>${dayText(r.date)}</td>${CHARTS.map(c => `<td>${num(r[c.key], c.d)}</td>`).join('')}</tr>`).join('')}</table></div></details>`);
+  },
+  sleep() {
+    const s = S.data.sleep, b = s.bedtime;
+    const why = { notSynced: 'Die letzte Nacht ist noch nicht da. Öffne kurz Garmin Connect.', notWorn: 'Die Uhr wurde nachts nicht getragen.', notDetected: 'Die Uhr hat keinen Schlaf erkannt.' }[s.missing];
+    const parts = [['Tief', s.deep, '--deep'], ['Leicht', s.light, '--light'], ['REM', s.rem, '--rem'], ['Wach', s.awake, '--awake']].filter(p => p[1] > 0);
+    const zone = s.local ? 'UTC' : tz();
+    const night = s.total ? card(`<div class="stack"><div class="row"><h2>Letzte Nacht</h2>${s.score ? `<span class="pill">Garmin-Wert ${num(s.score)}</span>` : ''}</div>
+      <div><p class="big">${dur(s.total)} h</p>${s.start && s.end ? `<p class="soft small">${clock(s.start, zone)} bis ${clock(s.end, zone)} Uhr</p>` : ''}</div>
+      ${s.partial ? '<p class="banner">Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.</p>' : ''}
+      ${parts.length ? `<div class="phases" aria-hidden="true">${parts.map(p => `<i style="flex:${p[1]};background:var(${p[2]})"></i>`).join('')}</div>${parts.map(p => `<div class="row"><span><i class="key" style="background:var(${p[2]})"></i>${p[0]}</span><span class="soft">${dur(p[1])} h</span></div>`).join('')}` : ''}</div>`)
+      : card(`<div class="stack"><h2>Letzte Nacht</h2><p class="soft">${why || 'Noch keine Nacht gemessen.'}</p>${['notWorn', 'notDetected'].includes(s.missing) ? '<button class="btn" data-act="check">Schlaf selbst angeben</button>' : ''}</div>`);
+    const diff = s.total ? s.total - s.need : null;
+    return head('Schlaf', stand()) + banner() + night
+      + card(`<div class="stack"><div class="row"><h2>Dein Bedarf</h2><span>${dur(s.need)} h</span></div>${s.total ? `${bar(s.share)}<p class="soft small">${diff >= -300 ? 'Bedarf erreicht.' : `${dur(-diff)} h zu wenig.`}</p>` : ''}</div>`)
+      + card(b ? `<p class="soft small">Heute ins Bett bis</p><p class="big">${b.bed} Uhr</p><p class="soft small">Du wachst ${b.weekend ? 'am Wochenende' : 'an Werktagen'} meist um ${b.wake} Uhr auf.</p>` : '<h2>Heute ins Bett bis</h2><p class="soft small">Diese Empfehlung gibt es ab 5 gemessenen Nächten.</p>')
+      + chart(CHARTS[3]);
+  },
+  more() {
+    const g = S.data.settings, st = S.data.status, theme = mem.get('theme') || 'dark';
+    const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
+    return head('Mehr', stand()) + banner()
+      + card(`<div class="stack"><h2>Ziele</h2>${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`)
+      + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
+      + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
+        <h3>Erholung</h3><p>Deine HRV zählt zur Hälfte, Ruhepuls und Schlaf je zu einem Viertel. Verglichen wird immer mit deinen eigenen letzten 30 Tagen, nie mit anderen Menschen. Ab 67 ist der Wert grün, unter 34 rot.</p>
+        <h3>HRV</h3><p>So stark schwankt die Zeit zwischen zwei Herzschlägen im Schlaf. Höher als bei dir üblich heißt meist: gut erholt.</p>
+        <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Dazu kommen Schritte über 3000. Das Verhältnis vergleicht die letzten 7 Tage mit den letzten 28.</p>
+        <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
+        <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
+        <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
+      + card(`<div class="stack"><h2>Datenschutz</h2><p class="soft small">Speicherort der Datenbank: ${st.region === 'eu' ? 'EU' : 'nicht bestätigt'}</p><button class="btn" data-act="privacy">Datenschutzhinweis</button><button class="btn" data-act="export">Daten exportieren</button><button class="btn t-red" data-act="wipe">Alles löschen</button></div>`)
+      + card(`<div class="stack"><h2>Verbindung</h2><p class="soft small names">${esc(S.url)}</p><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p><button class="btn" data-act="refetch">Garmin neu laden</button><button class="btn" data-act="disconnect">Von diesem Gerät trennen</button></div>`)
+      + `<p class="soft small" style="text-align:center">Formwerk ${VERSION}, Server ${esc(st.version)}</p>`;
+  },
+};
+const TABS = [['home', 'Übersicht', 'home'], ['stats', 'Analyse', 'chart'], ['sleep', 'Schlaf', 'moon'], ['more', 'Mehr', 'more']];
+
+function startView() {
+  return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>Formwerk</h1><p class="soft">Erholung und Krafttraining mit den Daten deiner Garmin-Uhr.</p></div>
+    <form class="card stack" id="connect"><label class="field">Server-Adresse<input name="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="formwerk.name.workers.dev" value="${esc(S.url || '')}" required></label>
+    <label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Verbinden</button></form>
+    <p class="soft small">Beides bleibt nur auf diesem Gerät. Formwerk verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
+}
+function emptyView() {
+  return head('Übersicht', '') + (S.loading
+    ? card('<div class="stack"><h2>Erste Daten werden geladen</h2><p class="soft">Beim ersten Mal kann das bis zu einer Minute dauern.</p></div>')
+    : banner() || card('<h2>Noch keine Daten</h2>'));
+}
+function render() {
+  const main = $('#main'), start = !S.url || !S.pass;
+  if (start && $('#connect')) return; // Eingaben nicht überschreiben
+  const open = [...main.querySelectorAll('details')].map(d => d.open);
+  main.className = start ? 'start' : '';
+  main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
+  main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  const nav = $('#tabs');
+  nav.hidden = start || !S.data;
+  nav.innerHTML = TABS.map(([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`).join('');
+}
+
+// ---------- Fenster von unten ----------
+let scrollPos = 0, opener = null;
+function openSheet(title, html) {
+  const el = $('#sheet');
+  $('#toast').classList.remove('on'); // darf keine Knöpfe verdecken
+  if (el.hidden) { scrollPos = scrollY; opener = document.activeElement; document.body.classList.add('locked'); document.body.style.top = -scrollPos + 'px'; }
+  el.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-labelledby="st" tabindex="-1"><header><h2 id="st">${title}</h2><button class="icon" data-act="close" aria-label="Schließen">${icon('close')}</button></header><div class="body">${html}</div></div>`;
+  el.hidden = false; $('#root').inert = true;
+  el.firstChild.focus({ preventScroll: true });
+}
+function closeSheet() {
+  const el = $('#sheet'); if (el.hidden) return;
+  el.hidden = true; el.innerHTML = ''; $('#root').inert = false;
+  document.body.classList.remove('locked'); document.body.style.top = ''; scrollTo(0, scrollPos);
+  if (opener?.isConnected) opener.focus({ preventScroll: true });
+}
+let toastTimer;
+function toast(text) { const t = $('#toast'); t.textContent = text; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 2600); }
+
+// Sperrt den Knopf, bis der Server geantwortet hat. Fehler bleiben sichtbar, Eingaben erhalten.
+async function submit(button, errorBox, work) {
+  const label = button.textContent; button.disabled = true; button.textContent = 'Einen Moment …';
+  if (errorBox) errorBox.textContent = '';
+  try { await work(); return true; } catch (e) {
+    const text = e.status === 401 ? 'Das Passwort stimmt nicht.' : e.message;
+    if (errorBox?.isConnected) errorBox.textContent = text; else toast(text);
+    return false;
+  } finally { button.disabled = false; button.textContent = label; }
+}
+const ERR = '<p class="error" role="alert"></p>';
+const sheetErr = () => $('#sheet .error');
+
+function checkSheet() {
+  const c = (!checkOpen() && S.data.checkin) || { sore: {}, pain: {}, feel: 2 };
+  const radio = (name, opts, cur) => `<div class="seg">${opts.map(([v, l, a]) => `<label ${a ? `aria-label="${a}"` : ''}><input type="radio" name="${name}" value="${v}" ${String(cur) === String(v) ? 'checked' : ''}>${l}</label>`).join('')}</div>`;
+  const chip = (name, label, on) => `<label class="chip"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}>${label}</label>`;
+  const { missing, partial } = S.data.recovery, est = c.sleepEst;
+  const own = S.data.today === isoToday() && (['notWorn', 'notDetected'].includes(missing) || partial || est);
+  openSheet('Morgen-Check', `<form id="check" class="stack" style="gap:22px">
+    ${own ? `<fieldset><legend>Wie lange hast du geschlafen?</legend><label class="field"><input name="h" type="text" inputmode="decimal" placeholder="z. B. 7,5 Stunden" aria-label="Stunden geschlafen" value="${est ? num(est.h, 1) : ''}"></label>${radio('q', [['schlecht', 'schlecht'], ['okay', 'okay'], ['gut', 'gut']], est?.q || 'okay')}</fieldset>` : ''}
+    <fieldset><legend>Wie fühlst du dich?</legend>${radio('feel', [[1, 'schlapp'], [2, 'normal'], [3, 'fit']], c.feel)}</fieldset>
+    <fieldset><legend>Trifft etwas zu?</legend><div class="chips">${chip('alc', 'Alkohol gestern', c.alc)}${chip('stress', 'Viel Stress', c.stress)}${chip('sick', 'Ich bin krank', c.sick)}</div></fieldset>
+    <fieldset><legend>Schmerzen?</legend><div class="chips">${Object.entries(SPOTS).map(([k, l]) => chip('pain_' + k, l, c.pain[k])).join('')}</div></fieldset>
+    <fieldset><legend>Muskelkater (0 = keiner, 5 = stark)</legend>${Object.entries(GROUPS).map(([k, l]) => `<div class="item" role="radiogroup" aria-label="${esc(l)}"><span class="small">${esc(l)}</span>${radio('sore_' + k, [0, 1, 2, 3, 4, 5].map(n => [n, n]), c.sore[k] || 0)}</div>`).join('')}</fieldset>
+    <div class="foot">${ERR}<button class="btn main">Speichern</button></div></form>`);
+}
+const decimal = v => { const t = String(v).trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
+async function sendCheck(body) { const r = await api('POST', '/v1/checkin', { date: isoToday(), ...body }); take(r.summary); render(); toast('Gespeichert'); }
+
+const forms = {
+  async connect(f, btn) {
+    let url = f.url.value.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
+    const box = f.querySelector('.error');
+    try { url = new URL(url).origin; } catch { box.textContent = 'Diese Adresse ist nicht gültig.'; return; }
+    if (!url.startsWith('https://')) { box.textContent = 'Die Adresse muss mit https:// beginnen.'; return; }
+    const pass = f.pass.value;
+    if (await submit(btn, box, async () => { const r = await api('GET', '/v1/ping', null, { url, pass }); if (r.app !== 'formwerk') throw new Error('Das ist kein Formwerk-Server.'); })) {
+      if (S.url && S.url !== url) { S.data = null; mem.del('last'); }
+      S.url = url; S.pass = pass; S.auth = true; S.run++; S.loading = false; mem.set('url', url); mem.set('pass', pass);
+      f.remove(); S.tab = 'home'; scrollTo(0, 0); load();
+    }
+  },
+  async check(f, btn) {
+    const d = new FormData(f), sore = {}, pain = {};
+    for (const [k, v] of d) { if (k.startsWith('sore_') && +v) sore[k.slice(5)] = +v; if (k.startsWith('pain_')) pain[k.slice(5)] = 3; }
+    let sleepEst = null;
+    if (d.get('h')?.trim()) {
+      const h = decimal(d.get('h'));
+      if (!(h >= 0 && h <= 16)) { sheetErr().textContent = 'Bitte die Stunden als Zahl angeben, zum Beispiel 7,5.'; return; }
+      sleepEst = { h, q: d.get('q') };
+    }
+    if (await submit(btn, sheetErr(), () => sendCheck({ sore, pain, feel: +d.get('feel'), alc: d.has('alc'), stress: d.has('stress'), sick: d.has('sick'), sleepEst }))) closeSheet();
+  },
+  async weight(f, btn) {
+    const kg = decimal(f.kg.value);
+    if (!(kg >= 25 && kg <= 300)) { sheetErr().textContent = 'Bitte ein Gewicht zwischen 25 und 300 kg eingeben.'; return; }
+    if (await submit(btn, sheetErr(), () => saveWeight(kg))) closeSheet();
+  },
+};
+async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
+
+// Alles von diesem Gerät entfernen (Server bleibt unberührt).
+function forget() { S.run++; mem.wipe(); Object.assign(S, { url: null, pass: null, data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+
+let goalTimer, goalSent = null;
+function changeGoal(key, d) {
+  const max = key === 'stepGoal' ? 50000 : 14, g = S.data.settings;
+  goalSent ??= { ...g };
+  g[key] = Math.max(0, Math.min(max, g[key] + d)); render();
+  document.querySelector(`[data-goal="${key}"][data-d="${d}"]`)?.focus({ preventScroll: true });
+  clearTimeout(goalTimer);
+  goalTimer = setTimeout(async () => {
+    const before = goalSent, want = { ...S.data.settings }; goalSent = null;
+    try { const r = await api('PUT', '/v1/settings', want); take(r.summary); toast('Gespeichert'); } catch (e) { if (S.data) S.data.settings = before; toast(`Nicht gespeichert. ${e.message}`); }
+    render();
+  }, 700);
+}
+
+const PRIVACY = `<div class="text">
+  <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
+  <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten, Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht und Ziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
+  <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
+  <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Sonst bekommt niemand etwas.</p>
+  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
+  <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
+  <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
+
+let exportFile = null;
+const actions = {
+  close: closeSheet, reload: () => load(true), check: checkSheet, reconnect: () => { S.pass = null; render(); },
+  allgood: b => submit(b, $('#checkerr'), () => sendCheck({ feel: 2 })),
+  why() {
+    const r = S.data.recovery, b = S.data.bodyBattery;
+    const parts = r.parts.map(p => `<div class="item"><div class="row"><h3>${esc(p.label)}</h3><span class="soft small">${p.points} Punkte, zählt ${p.weight} %</span></div>${bar(p.points)}<p class="small">${esc(p.text)}</p></div>`).join('');
+    const v = b.curve.map(p => p[1]);
+    const curve = v.length > 1 ? `<svg class="spark" style="width:100%;height:60px" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true">${pieces(v, i => 2 + i * 296 / (v.length - 1), n => 57 - n * 0.54)}</svg>` : '';
+    openSheet('Warum?', `${r.text || !parts ? `<p>${esc(r.text || r.title)}</p>` : ''}${parts ? `<p class="soft small">Der stärkste Einfluss steht oben.</p>${parts}` : ''}
+      ${b.high !== null || curve ? `<div class="item"><div class="row"><h3>Body Battery</h3><span class="soft small">hoch ${num(b.high)}, tief ${num(b.low)}</span></div>${curve}<p class="soft small">Nur zur Info. Sie zählt nicht zur Erholung.</p></div>` : ''}`);
+  },
+  weight() {
+    const w = S.data.weight.latest, today = w?.manual && w.date === isoToday();
+    openSheet('Gewicht heute', `<form id="weight" class="stack"><label class="field">Gewicht in kg<input name="kg" type="text" inputmode="decimal" autocomplete="off" placeholder="z. B. 80,5" value="${today ? num(w.kg, 1) : ''}"></label>${ERR}<button class="btn main">Speichern</button>${today ? '<button type="button" class="btn" data-act="weightdel">Eintrag löschen</button>' : ''}</form>`);
+  },
+  weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
+  privacy: () => openSheet('Datenschutz', PRIVACY),
+  keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt Formwerk, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
+  refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
+  export: b => submit(b, null, async () => {
+    const d = await api('GET', '/v1/export');
+    exportFile = new File([JSON.stringify(d, null, 2)], `formwerk-export-${isoToday()}.json`, { type: 'application/json' });
+    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
+  }),
+  async savefile() {
+    if (navigator.canShare?.({ files: [exportFile] })) {
+      try { await navigator.share({ files: [exportFile] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(exportFile); a.download = exportFile.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  },
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht und Ziele.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
+  wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
+  disconnect: () => openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
+  disconnect2: () => { exportFile = null; forget(); },
+};
+
+// ---------- Ereignisse ----------
+document.addEventListener('click', e => {
+  if (e.target.id === 'sheet') return closeSheet();
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  const d = b.dataset;
+  if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
+  else if (d.range) { S.range = +d.range; render(); }
+  else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
+  else if (d.goal) changeGoal(d.goal, +d.d);
+  else if (d.act) actions[d.act]?.(b);
+});
+document.addEventListener('submit', e => { e.preventDefault(); const b = e.target.querySelector('.btn.main'); if (!b.disabled) forms[e.target.id]?.(e.target, b); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('pointerdown', probe);
+document.addEventListener('pointermove', e => { if (e.target.closest?.('[data-chart]')) probe(e); });
+
+// Ziehen zum Aktualisieren
+let pullY = null, pullD = 0;
+const pullShow = d => { const p = $('#pull'); p.style.opacity = Math.min(1, d / 80); p.style.transform = `translateY(${Math.min(60, d / 2)}px) rotate(${d * 2}deg)`; };
+addEventListener('touchstart', e => { pullY = scrollY <= 0 && $('#sheet').hidden && S.data && e.touches.length === 1 ? e.touches[0].clientY : null; pullD = 0; }, { passive: true });
+addEventListener('touchmove', e => { if (pullY === null) return; pullD = scrollY > 0 ? 0 : Math.max(0, e.touches[0].clientY - pullY); if (pullD > 12) pullShow(pullD); }, { passive: true });
+for (const t of ['touchend', 'touchcancel']) addEventListener(t, () => { if (pullY !== null) { if (t === 'touchend' && pullD > 90) load(true); pullShow(0); } pullY = null; });
+
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (Date.now() - hiddenAt > 5000 && S.pass) load(); });
+addEventListener('online', () => { if (S.pass) load(); });
+
+render();
+if (S.pass) load();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Modus geht es auch */ });

@@ -1,0 +1,507 @@
+// Rechenmodell: nur reine Funktionen, kein Speicher, kein Netz.
+
+// ---------- Datum und Zeit ----------
+// Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
+const DAY = 86400000;
+const noon = date => Date.parse(date + 'T12:00:00Z');
+export const addDays = (date, n) => new Date(noon(date) + n * DAY).toISOString().slice(0, 10);
+export const diffDays = (a, b) => Math.round((noon(a) - noon(b)) / DAY);
+export const isWeekend = date => [0, 6].includes(new Date(noon(date)).getUTCDay());
+export const mondayOf = date => addDays(date, -((new Date(noon(date)).getUTCDay() + 6) % 7));
+
+const formats = new Map();
+function localParts(ms, tz) {
+  if (!formats.has(tz)) {
+    formats.set(tz, new Intl.DateTimeFormat('en-CA', {
+      timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    }));
+  }
+  const p = {};
+  for (const { type, value } of formats.get(tz).formatToParts(ms)) p[type] = value;
+  return p;
+}
+export function localDate(ms, tz) {
+  const p = localParts(ms, tz);
+  return `${p.year}-${p.month}-${p.day}`;
+}
+// Ortszeit, als wäre sie UTC (so liefert Garmin seine „Local“-Zeitstempel).
+export function utcToLocalMs(ms, tz) {
+  const p = localParts(ms, tz);
+  return Date.UTC(+p.year, p.month - 1, +p.day, +p.hour, +p.minute, +p.second);
+}
+export function localMsToUtc(localMs, tz) {
+  let utc = localMs - (utcToLocalMs(localMs, tz) - localMs);
+  return utc + (localMs - utcToLocalMs(utc, tz));
+}
+export const localToUtc = (date, time, tz) => localMsToUtc(Date.parse(`${date}T${time || '12:00'}:00Z`), tz);
+
+// ---------- Hilfen ----------
+const isNum = v => typeof v === 'number' && Number.isFinite(v);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+const round = Math.round;
+const round1 = v => Math.round(v * 10) / 10;
+const de = (v, digits = 1) => v.toFixed(digits).replace('.', ',');
+function sd(a, m = mean(a)) {
+  return a.length < 2 ? 0 : Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / (a.length - 1));
+}
+function median(a) {
+  const s = [...a].sort((x, y) => x - y), h = s.length >> 1;
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+}
+export const hoursText = sec => {
+  const min = round(sec / 60);
+  return `${Math.floor(min / 60)}:${String(min % 60).padStart(2, '0')} h`;
+};
+
+// ---------- Erholung ----------
+export const zPoints = z => 100 / (1 + Math.exp(-(0.9 + 1.2 * z)));
+export const colorOf = score => (score >= 67 ? 'green' : score >= 34 ? 'yellow' : 'red');
+
+export function baseStats(values, minSd, trimSd) {
+  if (!values.length) return null;
+  let list = values;
+  if (list.length >= 10) {
+    const m = mean(list), s = Math.max(sd(list, m), trimSd);
+    list = list.filter(v => Math.abs(v - m) <= 2.5 * s);
+  }
+  const m = mean(list);
+  return { mean: m, sd: Math.max(sd(list, m), minSd), n: values.length };
+}
+
+export function sleepQuality(sleep) {
+  if (isNum(sleep.score)) return sleep.score;
+  if ((isNum(sleep.deep) || isNum(sleep.rem)) && sleep.total > 0) {
+    return Math.min(100, ((sleep.deep || 0) + (sleep.rem || 0)) / sleep.total / 0.4 * 100);
+  }
+  return 70;
+}
+export const sleepPoints = (totalSec, needSec, quality) =>
+  100 * (0.65 * Math.min(1, totalSec / needSec) ** 1.5 + 0.35 * quality / 100);
+
+const hasSleep = d => !!(d && d.sleep && d.sleep.total > 0);
+const hasNight = d => !!d && (hasSleep(d) || isNum(d.hrv));
+
+// Basis = die 30 Tage vor dem Tag, ohne kranke Tage.
+export function baseline(days, date, checks = {}) {
+  const hrv = [], rhr = [], sleep = [];
+  let nights = 0;
+  for (let i = 1; i <= 30; i++) {
+    const key = addDays(date, -i), d = days[key];
+    if (!d || checks[key]?.sick) continue;
+    if (!hasNight(d)) continue;
+    nights++;
+    if (isNum(d.hrv)) hrv.push(Math.log(d.hrv));
+    if (isNum(d.rhr)) rhr.push(d.rhr); // zählt nur mit gemessener Nacht
+    if (hasSleep(d)) sleep.push(d.sleep.total);
+  }
+  const usual = sleep.length ? mean(sleep) : null;
+  return {
+    nights,
+    hrv: baseStats(hrv, 0.05, 0.08),
+    rhr: baseStats(rhr, 1.5, 1.5),
+    usualSleep: usual,
+    need: sleep.length < 5 ? 8 * 3600 : clamp(usual, 7 * 3600, 9 * 3600),
+  };
+}
+
+export const isPartialNight = (day, base) =>
+  hasSleep(day) && base.usualSleep > 0 && day.sleep.total < 0.8 * base.usualSleep && (day.noMeasureMin || 0) >= 90;
+
+const EST_QUALITY = { schlecht: 40, okay: 70, gut: 90 };
+export const estimatePoints = (est, need) => sleepPoints(est.h * 3600, need, EST_QUALITY[est.q] ?? 70);
+
+function measured(days, date, checks) {
+  const base = baseline(days, date, checks);
+  const day = days[date];
+  const out = { base, score: null, parts: [], partial: false };
+  if (base.nights < 5 || !hasNight(day)) return out;
+  const est = checks[date]?.sleepEst;
+  out.partial = isPartialNight(day, base);
+  const parts = [];
+
+  if (isNum(day.hrv) && base.hrv && base.hrv.n >= 5) {
+    const z = (Math.log(day.hrv) - base.hrv.mean) / base.hrv.sd;
+    const usual = Math.exp(base.hrv.mean);
+    const word = z > 0.5 ? 'höher als üblich, das ist gut' : z < -0.5 ? 'niedriger als üblich' : 'im üblichen Bereich';
+    parts.push({ key: 'hrv', label: 'HRV', weight: 50, points: zPoints(z), text: `${round(day.hrv)} ms, üblich sind ${round(usual)} ms – ${word}.` });
+  }
+  const hasHrv = parts.length > 0;
+  if (isNum(day.rhr) && base.rhr && base.rhr.n >= 5) {
+    const z = (base.rhr.mean - day.rhr) / base.rhr.sd;
+    const word = z > 0.5 ? 'niedriger als üblich, das ist gut' : z < -0.5 ? 'höher als üblich' : 'im üblichen Bereich';
+    parts.push({ key: 'rhr', label: 'Ruhepuls', weight: hasHrv ? 25 : 50, points: zPoints(z), text: `${round(day.rhr)} Schläge, üblich sind ${round(base.rhr.mean)} – ${word}.` });
+  }
+  const vital = parts.length > 0;
+  if (hasSleep(day) && !out.partial) {
+    const q = sleepQuality(day.sleep), share = day.sleep.total / base.need;
+    const word = share >= 0.95 ? 'genug geschlafen' : share >= 0.8 ? 'etwas kurz' : 'zu kurz';
+    parts.push({ key: 'sleep', label: 'Schlaf', weight: hasHrv ? 25 : 50, points: sleepPoints(day.sleep.total, base.need, q), text: `${hoursText(day.sleep.total)} von ${hoursText(base.need)} Bedarf, Qualität ${round(q)} – ${word}.` });
+  } else if (est) {
+    parts.push({ key: 'sleep', label: 'Schlaf (eigene Angabe)', weight: hasHrv ? 25 : 50, points: estimatePoints(est, base.need), text: `${de(est.h)} h, Gefühl ${est.q}.` });
+  }
+  if (!vital) return out; // nur Schlaf allein ergibt keinen Wert
+  const sum = parts.reduce((s, p) => s + p.weight, 0);
+  out.score = round(parts.reduce((s, p) => s + p.points * p.weight, 0) / sum);
+  out.parts = parts
+    .map(p => ({ ...p, points: round(p.points), weight: round(p.weight / sum * 100), effect: (p.points - zPoints(0)) * p.weight / sum }))
+    .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))
+    .map(({ effect, ...p }) => ({ ...p, direction: effect > 3 ? 'up' : effect < -3 ? 'down' : 'flat' }));
+  return out;
+}
+
+// Grund für eine fehlende Nacht. syncedUntil ist ein echter Zeitpunkt (UTC).
+export function missingReason(day, date, tz) {
+  const six = localToUtc(date, '06:00', tz);
+  if (!day || !(day.syncedUntil >= six)) return 'notSynced';
+  return (day.noMeasureMin || 0) >= 180 ? 'notWorn' : 'notDetected';
+}
+
+export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {}) {
+  const m = measured(days, date, checks);
+  const { base } = m;
+  const out = {
+    status: 'ok', score: null, color: null, title: '', text: '', provisional: false, estimated: false,
+    partial: m.partial, missing: null, nights: base.nights, parts: m.parts,
+  };
+  const anyDay = Object.values(days).some(hasNight);
+  if (!anyDay) return { ...out, status: 'nodata', title: 'Noch keine Daten', text: 'Sobald Garmin die ersten Nächte liefert, geht es hier los.' };
+  if (!hasNight(days[date])) out.missing = missingReason(days[date], date, tz);
+  if (base.nights < 5) {
+    return { ...out, status: 'building', title: 'Basis wird aufgebaut', text: `${base.nights} von 5 Nächten gesammelt. Danach gibt es den ersten Wert.` };
+  }
+  out.provisional = base.nights < 14;
+  if (m.score !== null) {
+    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: m.partial ? 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.' : '' };
+  }
+  if (!out.missing) return { ...out, status: 'insufficient', title: 'Zu wenig gemessen', text: 'Für heute fehlen HRV und Ruhepuls.' };
+  if (out.missing === 'notSynced') return { ...out, status: 'waiting', title: 'Warte auf die Nacht', text: 'Öffne kurz Garmin Connect, damit die Uhr ihre Daten überträgt.' };
+
+  const why = out.missing === 'notWorn' ? 'Die Uhr wurde nachts nicht getragen.' : 'Die Uhr hat keinen Schlaf erkannt.';
+  const last = [];
+  for (let i = 1; i <= 7 && last.length < 3; i++) {
+    const s = measured(days, addDays(date, -i), checks).score;
+    if (s !== null) last.push(s);
+  }
+  if (!last.length) return { ...out, status: 'missing', title: 'Keine Nacht gemessen', text: why };
+  let w = 0, sum = 0;
+  last.forEach((s, i) => { sum += s * (3 - i); w += 3 - i; });
+  let score = sum / w;
+  const est = checks[date]?.sleepEst;
+  if (est) score = 0.6 * score + 0.4 * estimatePoints(est, base.need);
+  score = round(score);
+  return {
+    ...out, status: 'estimated', estimated: true, score, color: colorOf(score), title: 'Geschätzt',
+    text: `${why} Der Wert ist aus den letzten Tagen${est ? ' und deiner Schlafangabe' : ''} geschätzt.`,
+  };
+}
+
+// ---------- Belastung ----------
+export const loadScore = trimp => 100 * (1 - Math.exp(-trimp / 220));
+export const stepsTrimp = steps => (isNum(steps) ? 1.2 * Math.max(0, steps - 3000) / 1000 : 0);
+
+export function trimp(act, hr = {}) {
+  const zones = act.zones || [];
+  if (zones.some(z => z > 0)) return zones.reduce((s, sec, i) => s + (sec || 0) / 60 * (i + 1), 0);
+  const min = (act.dur || 0) / 60;
+  const rest = hr.rest || 60, max = hr.max || 190;
+  if (act.avgHr > 0 && max > rest) {
+    const x = clamp((act.avgHr - rest) / (max - rest), 0, 1);
+    return min * x * 0.64 * Math.exp(1.92 * x);
+  }
+  return min * 1.5;
+}
+
+export function sportOf(type) {
+  const t = String(type || '').toLowerCase();
+  if (/strength|weight_training/.test(t)) return 'strength';
+  if (/cycling|biking|bike|bmx|ride/.test(t)) return 'ride';
+  if (/running|run$/.test(t)) return 'run';
+  if (/hiking|walking|mountaineering|rucking/.test(t)) return 'hike';
+  return 'other';
+}
+
+const actSpan = (a, tz) => {
+  const start = localToUtc(a.date, a.time, tz);
+  return { start, end: start + (a.dur || 0) * 1000 };
+};
+// Gehört eine Uhr-Einheit zu einer Einheit aus der Trainings-App? Gleicher Tag, höchstens 3 h Abstand.
+function sameStrength(act, session, tz) {
+  if (act.date !== session.date) return false;
+  const { start, end } = actSpan(act, tz);
+  return Math.max(session.start - end, start - session.end) <= 3 * 3600000;
+}
+
+export function dayTrimp(date, { days, acts, sessions, hr, tz }) {
+  const list = acts[date] || [];
+  let sum = stepsTrimp(days[date]?.steps);
+  for (const a of list) sum += trimp(a, hr);
+  for (const s of sessions) {
+    if (s.date !== date) continue;
+    if (list.some(a => sportOf(a.type) === 'strength' && sameStrength(a, s, tz))) continue;
+    sum += trimp({ dur: (s.end - s.start) / 1000 }); // ohne Puls
+  }
+  return sum;
+}
+
+export function loadRatio(trimpOf, date, firstDate) {
+  if (!firstDate) return { ratio: null, high: false };
+  const span = Math.min(28, diffDays(date, firstDate) + 1);
+  if (span < 14) return { ratio: null, high: false };
+  const avg = n => { let s = 0; for (let i = 0; i < n; i++) s += trimpOf(addDays(date, -i)); return s / n; };
+  const long = avg(span);
+  if (long <= 5) return { ratio: null, high: false };
+  const ratio = avg(7) / long;
+  return { ratio: Math.round(ratio * 100) / 100, high: ratio > 1.5 };
+}
+
+// ---------- Muskeln ----------
+export const TAU = {
+  quads: 40, hams: 40, lowback: 40, glutes: 36, chest: 32, lats: 30, upperback: 30, fdelt: 26,
+  sdelt: 24, rdelt: 24, biceps: 24, triceps: 24, calves: 22, forearms: 20, abs: 20, obliques: 20,
+};
+export const GROUPS = {
+  brust: { label: 'Brust', muscles: ['chest'] },
+  lat: { label: 'Latissimus', muscles: ['lats'] },
+  trapez: { label: 'Trapez', muscles: ['upperback'] },
+  schultern: { label: 'Schultern', muscles: ['fdelt', 'sdelt', 'rdelt'] },
+  bizeps: { label: 'Bizeps', muscles: ['biceps'] },
+  trizeps: { label: 'Trizeps', muscles: ['triceps'] },
+  griff: { label: 'Unterarme', muscles: ['forearms'] },
+  rumpf: { label: 'Rumpf', muscles: ['abs', 'obliques', 'lowback'] },
+  vorn: { label: 'Beine vorn', muscles: ['quads'] },
+  hinten: { label: 'Po & Beinbeuger', muscles: ['glutes', 'hams'] },
+  waden: { label: 'Waden', muscles: ['calves'] },
+};
+export const PAIN = {
+  schulter: { label: 'Schulter', groups: ['schultern', 'brust'] },
+  ellbogen: { label: 'Ellbogen', groups: ['bizeps', 'trizeps', 'griff'] },
+  knie: { label: 'Knie', groups: ['vorn'] },
+  ruecken: { label: 'Rücken', groups: ['lat', 'trapez', 'rumpf', 'hinten'] },
+  sonstiges: { label: 'Sonstiges', groups: [] },
+};
+const SPORT_STIM = {
+  ride: { quads: 1.4, glutes: 0.8, calves: 0.5 },
+  run: { calves: 1.2, hams: 0.8, quads: 0.8, glutes: 0.6 },
+  hike: { quads: 0.6, calves: 0.6, glutes: 0.4 },
+  strength: { chest: 2.2, lats: 2, upperback: 1.6, fdelt: 1.2, sdelt: 0.6, biceps: 1.2, triceps: 1.2, quads: 2.2, glutes: 1.8, hams: 1.2, abs: 1 },
+};
+const SORE_MIN = [0, 25, 35, 50, 70, 85];
+const PAIN_MIN = [0, 20, 35, 55, 70, 85];
+export const setStim = rir => (isNum(rir) ? [1.15, 0.95, 0.85, 0.7, 0.55][Math.max(0, Math.floor(rir))] ?? 0.4 : 0.8);
+
+export function muscleFatigue({ sessions = [], acts = {}, hr, tz, now }) {
+  const units = Object.fromEntries(Object.keys(TAU).map(m => [m, 0]));
+  const add = (muscle, stim, end) => {
+    if (!(muscle in TAU) || end > now) return;
+    units[muscle] += stim * Math.exp(-(now - end) / 3600000 / TAU[muscle]);
+  };
+  for (const s of sessions) {
+    for (const ex of s.exercises || []) {
+      const stim = (ex.sets || []).reduce((sum, set) => sum + setStim(set.rir), 0);
+      for (const m of ex.muscles?.primary || []) add(m, stim, s.end);
+      for (const m of ex.muscles?.secondary || []) add(m, stim / 2, s.end);
+    }
+  }
+  for (const a of Object.values(acts).flat()) {
+    const sport = sportOf(a.type), table = SPORT_STIM[sport];
+    if (!table || !(a.dur > 0)) continue;
+    if (sport === 'strength' && sessions.some(s => sameStrength(a, s, tz))) continue;
+    const factor = sport === 'strength' ? 1 : clamp(trimp(a, hr) / (a.dur / 60) / 2.5, 0.4, 1.4);
+    const { end } = actSpan(a, tz);
+    for (const [m, per60] of Object.entries(table)) add(m, per60 * a.dur / 3600 * factor, end);
+  }
+  return Object.fromEntries(Object.entries(units).map(([m, u]) => [m, u * 20])); // 5 volle Sätze = 100 %
+}
+
+export function muscleGroups(fatigue, check) {
+  return Object.entries(GROUPS).map(([id, g]) => {
+    let muscle = g.muscles[0];
+    for (const m of g.muscles) if (fatigue[m] > fatigue[muscle]) muscle = m;
+    let value = fatigue[muscle], from = 'training';
+    const sore = SORE_MIN[check?.sore?.[id] || 0];
+    let painLevel = 0;
+    for (const [spot, level] of Object.entries(check?.pain || {})) {
+      if (PAIN[spot]?.groups.includes(id)) painLevel = Math.max(painLevel, level);
+    }
+    const floor = Math.max(sore, PAIN_MIN[painLevel]);
+    if (floor > value) { value = floor; from = 'check'; }
+    const state = value >= 55 ? 'tired' : value >= 25 ? 'partly' : 'ready';
+    const tau = Math.max(...g.muscles.map(m => (m === muscle || from === 'check' ? TAU[m] : 0)));
+    return {
+      id, label: g.label, fatigue: Math.min(100, round(value)), state,
+      readyIn: value >= 25 ? Math.max(1, Math.ceil(tau * Math.log(value / 25))) : 0, pain: painLevel, from,
+    };
+  });
+}
+
+// ---------- Empfehlung ----------
+export function recommend(x) {
+  const { check = null, rec, groups, sleepShare, prevShares = [], ratioHigh, strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
+  const notes = [];
+  const good = groups.filter(g => g.state === 'ready' && g.pain < 2).map(g => g.label);
+  const tired = groups.filter(g => g.state === 'tired').map(g => g.label);
+  const done = (level, title, text) => ({ level, title, text, good, tired, notes, week });
+
+  if (recentPain.filter(p => p >= 2).length >= 3) notes.push('Schmerzen an mehreren Tagen: bitte abklären lassen.');
+  if (check?.sick) return done('pause', 'Krank – Pause', 'Heute kein Training. Erst wieder anfangen, wenn du dich gesund fühlst.');
+  if (Math.max(0, ...Object.values(check?.pain || {})) >= 4) return done('pause', 'Pause', 'Bei starken Schmerzen heute nicht trainieren.');
+  if (strengthToday) return done('done', 'Kraft erledigt', 'Für heute reicht es. Jetzt zählt die Erholung.');
+  if (rec.color === 'red') return done('pause', 'Pause', 'Dein Körper ist noch nicht erholt. Ein Spaziergang ist in Ordnung.');
+
+  let level = rec.color ? (rec.color === 'green' ? 'full' : 'light') : (isNum(sleepShare) && sleepShare >= 0.8 ? 'full' : 'light');
+  const lower = () => { level = level === 'full' ? 'light' : 'pause'; };
+  const reasons = [];
+  if (isNum(sleepShare) && sleepShare < 0.75) {
+    if (sleepShare < 0.6 || prevShares.some(s => isNum(s) && s < 0.75)) reasons.push('zu wenig Schlaf');
+    else notes.push('Kurze Nacht: heute früher ins Bett.');
+  }
+  if (ratioHigh) reasons.push('deutlich mehr Belastung als gewohnt');
+  if (reasons.length) lower();
+  const why = reasons.length ? ` Grund: ${reasons.join(' und ')}.` : '';
+
+  if (isNum(hoursSinceStrength) && hoursSinceStrength < 48 && tired.length >= 2) {
+    return done('pause', 'Kraft-Pause', 'Das letzte Training ist weniger als zwei Tage her und mehrere Muskeln sind noch müde.');
+  }
+  const comeback = level !== 'pause' && daysSinceStrength >= 10;
+  if (!comeback) {
+    if (check?.feel === 3 && level === 'light') level = 'full';
+    if (check?.feel === 1 && level === 'full') level = 'light';
+  }
+  if (check?.alc) notes.push('Alkohol gestern: heute nicht steigern.');
+  if (check?.stress) notes.push('Viel Stress: Pausen zwischen den Sätzen ruhig länger machen.');
+  if (comeback) return done('return', 'Wiedereinstieg', 'Die letzte Krafteinheit ist länger her. Mach etwa zwei Drittel der Sätze.');
+  if (level === 'pause') return done('pause', 'Pause', `Heute besser kein Krafttraining.${why}`);
+  if (level === 'full') return done('full', 'Kraft voll', check?.alc ? 'Trainiere wie geplant, aber ohne zu steigern.' : 'Trainiere wie geplant. Steigern ist erlaubt.');
+  return done('light', 'Kraft leicht', `Sätze wie geplant, aber nicht steigern.${why}`);
+}
+
+// ---------- Gewicht ----------
+export function weightTrend(days, manual, date) {
+  const get = d => manual[d]?.kg ?? days[d]?.gKg ?? null;
+  const week = off => {
+    const list = [];
+    for (let i = 0; i < 7; i++) { const v = get(addDays(date, -i - off)); if (v !== null) list.push(v); }
+    return list.length ? mean(list) : null;
+  };
+  let latest = null;
+  for (let i = 0; i < 90 && !latest; i++) {
+    const d = addDays(date, -i), kg = get(d);
+    if (kg !== null) latest = { date: d, kg: round1(kg), manual: !!manual[d] };
+  }
+  const now7 = week(0), prev7 = week(7);
+  return { latest, avg7: now7 === null ? null : round1(now7), trendPct: now7 && prev7 ? round1((now7 / prev7 - 1) * 100) : null };
+}
+
+// ---------- Schlafenszeit ----------
+const sleepMinute = (ms, local, tz) => {
+  const d = new Date(local ? ms : utcToLocalMs(ms, tz));
+  return d.getUTCHours() * 60 + d.getUTCMinutes();
+};
+const clock = min => { const m = ((round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+
+export function bedtime(days, date, need, tz) {
+  const all = [], same = [], tomorrow = addDays(date, 1);
+  for (let i = 0; i < 30; i++) {
+    const key = addDays(date, -i), s = days[key]?.sleep;
+    if (!s?.end || !(s.total > 0)) continue;
+    const min = sleepMinute(s.end, s.local, tz);
+    all.push(min);
+    if (isWeekend(key) === isWeekend(tomorrow)) same.push(min);
+  }
+  if (all.length < 5) return null;
+  const wake = median(same.length ? same : all);
+  return { bed: clock(wake - need / 60 - 15), wake: clock(wake), weekend: isWeekend(tomorrow) };
+}
+
+// ---------- Alles zusammen ----------
+export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500 };
+
+export function buildSummary({ days = {}, acts = {}, sessions = [], checks = {}, weights = {}, settings = {}, hr = {}, now, tz }) {
+  const today = localDate(now, tz);
+  const goals = { ...DEFAULT_SETTINGS, ...settings };
+  const check = checks[today] || null;
+  const rec = recovery(days, today, { checks, tz });
+  const base = baseline(days, today, checks);
+  const day = days[today] || {};
+  const ctx = { days, acts, sessions, hr, tz };
+
+  const trimps = {};
+  const trimpOf = d => (trimps[d] ??= dayTrimp(d, ctx));
+  const firstDate = [...Object.keys(days), ...Object.keys(acts)].sort()[0];
+  const { ratio, high } = loadRatio(trimpOf, today, firstDate);
+
+  const groups = muscleGroups(muscleFatigue({ sessions, acts, hr, tz, now }), check);
+
+  const strength = [
+    ...sessions.map(s => ({ date: s.date, end: s.end })),
+    ...Object.values(acts).flat().filter(a => sportOf(a.type) === 'strength').map(a => ({ date: a.date, end: actSpan(a, tz).end })),
+  ].filter(s => s.date <= today).sort((a, b) => b.end - a.end);
+  const strengthDates = new Set(strength.map(s => s.date));
+
+  const monday = mondayOf(today);
+  const inWeek = d => d >= monday && d <= today;
+  const rides = Object.entries(acts).filter(([d]) => inWeek(d)).flatMap(([, l]) => l).filter(a => sportOf(a.type) === 'ride' && a.dur >= 600);
+  const steps = [];
+  for (let i = 1; i <= 7; i++) { const v = days[addDays(today, -i)]?.steps; if (isNum(v)) steps.push(v); }
+  const week = {
+    strength: { done: [...strengthDates].filter(inWeek).length, goal: goals.strengthGoal },
+    ride: { done: rides.length, goal: goals.rideGoal },
+    steps: { avg: steps.length ? round(mean(steps)) : null, goal: goals.stepGoal },
+  };
+
+  const share = date => {
+    const d = days[date], est = checks[date]?.sleepEst, b = date === today ? base : baseline(days, date, checks);
+    if (hasSleep(d) && !isPartialNight(d, b)) return d.sleep.total / b.need;
+    return est ? est.h * 3600 / b.need : null;
+  };
+  const recentPain = [];
+  for (let i = 0; i < 5; i++) recentPain.push(Math.max(0, ...Object.values(checks[addDays(today, -i)]?.pain || {})));
+  const daysSince = strength.length ? diffDays(today, strength[0].date) : (firstDate ? diffDays(today, firstDate) : 0);
+
+  const recommendation = recommend({
+    check, rec, groups, sleepShare: share(today), prevShares: [share(addDays(today, -1)), share(addDays(today, -2))],
+    ratioHigh: high, strengthToday: strengthDates.has(today),
+    hoursSinceStrength: strength.length ? (now - strength[0].end) / 3600000 : null,
+    daysSinceStrength: daysSince, recentPain, week: week.strength,
+  });
+
+  const history = [];
+  for (let i = 89; i >= 0; i--) {
+    const date = addDays(today, -i), d = days[date];
+    const night = hasNight(d);
+    const known = !!d || !!acts[date] || sessions.some(s => s.date === date);
+    const kg = weights[date]?.kg ?? d?.gKg ?? null;
+    history.push({
+      date,
+      recovery: night ? measured(days, date, checks).score : null,
+      hrv: isNum(d?.hrv) ? round(d.hrv) : null,
+      rhr: night && isNum(d.rhr) ? round(d.rhr) : null,
+      sleep: hasSleep(d) ? Math.round(d.sleep.total / 36) / 100 : null,
+      load: known ? round(loadScore(trimpOf(date))) : null,
+      weight: kg === null ? null : round1(kg),
+    });
+  }
+
+  return {
+    today,
+    recovery: rec,
+    recommendation,
+    muscles: groups,
+    sleep: {
+      ...(day.sleep || {}), need: round(base.need), share: hasSleep(day) ? round(day.sleep.total / base.need * 100) : null,
+      partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, base.need, tz),
+    },
+    load: { today: round(loadScore(trimpOf(today))), yesterday: round(loadScore(trimpOf(addDays(today, -1)))), ratio, high, steps: day.steps ?? null },
+    bodyBattery: { high: day.bbHigh ?? null, low: day.bbLow ?? null, now: day.bbNow ?? null, curve: day.bbCurve || [] },
+    vitals: {
+      hrv: { value: isNum(day.hrv) ? round(day.hrv) : null, base: base.hrv ? round(Math.exp(base.hrv.mean)) : null },
+      rhr: { value: hasNight(day) && isNum(day.rhr) ? round(day.rhr) : null, base: base.rhr ? round(base.rhr.mean) : null },
+    },
+    week,
+    weight: weightTrend(days, weights, today),
+    checkin: check,
+    history,
+  };
+}

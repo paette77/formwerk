@@ -1,0 +1,18 @@
+{
+  "name": "formwerk",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  // Keine Protokolle bei Cloudflare speichern (Datenschutz).
+  "observability": { "enabled": false },
+  "vars": {
+    // Nur Protokoll + Host, ohne Pfad und ohne Schrägstrich am Ende, z. B. https://name.github.io
+    "ALLOWED_ORIGIN": "https://paette77.github.io",
+    "TZ": "Europe/Berlin"
+  },
+  // GARMIN_API_KEY und APP_PASSWORD gehören NICHT hierher, sondern als Secret ins Cloudflare-Dashboard.
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "triggers": { "crons": ["40 4,5 * * *"] }
+}

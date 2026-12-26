@@ -1,0 +1,112 @@
+// Start: node test/model.test.js  –  alle Daten sind erfunden.
+import assert from 'node:assert/strict';
+import * as M from '../src/model.js';
+
+let ok = 0;
+const test = (name, fn) => { try { fn(); ok++; } catch (e) { console.error(`FEHLER: ${name}\n  ${e.message}`); process.exitCode = 1; } };
+const eq = assert.equal, r = Math.round;
+const TZ = 'Europe/Berlin', T = '2026-03-10';
+const H = 3600, HMS = 3600000;
+const night = (hrv, rhr, h = 8, score = 80, extra = {}) => ({ hrv, rhr, sleep: { total: h * H, score }, ...extra });
+const history = (n = 20) => {
+  const d = {};
+  for (let i = 1; i <= n; i++) d[M.addDays(T, -i)] = i % 2 ? night(55, 50) : night(65, 54);
+  return d;
+};
+const rec = (today, n, checks) => M.recovery({ ...history(n), ...(today ? { [T]: today } : {}) }, T, { checks, tz: TZ });
+
+test('z in Punkte', () => assert.deepEqual([0, -1, -2, 1].map(z => r(M.zPoints(z))), [71, 43, 18, 89]));
+test('TRIMP in Belastung', () => assert.deepEqual([0, 50, 110, 220, 440].map(t => r(M.loadScore(t))), [0, 20, 39, 63, 86]));
+test('TRIMP Zonen', () => eq(M.trimp({ zones: [600, 1200, 1200, 600, 0] }), 150));
+test('TRIMP Puls', () => eq(M.trimp({ dur: 3600, avgHr: 130 }, { rest: 50, max: 190 }).toFixed(1), '65.7'));
+test('TRIMP ohne Puls', () => eq(M.trimp({ dur: 3600 }), 90));
+test('Schritte', () => { eq(M.stepsTrimp(10000).toFixed(1), '8.4'); eq(M.stepsTrimp(2000), 0); });
+
+test('Muskeln klingen ab', () => {
+  const end = Date.UTC(2026, 2, 9, 10);
+  const sessions = [{ date: '2026-03-09', start: end - HMS, end, exercises: [{ muscles: { primary: ['chest'], secondary: ['triceps'] }, sets: Array(5).fill({ rir: 1 }) }] }];
+  const at = h => { const f = M.muscleFatigue({ sessions, tz: TZ, now: end + h * HMS }); return [r(f.chest), r(f.triceps)]; };
+  assert.deepEqual(at(0), [95, 48]); assert.deepEqual(at(24), [45, 17]); assert.deepEqual(at(48), [21, 6]);
+  const g = M.muscleGroups(M.muscleFatigue({ sessions, tz: TZ, now: end }), null);
+  eq(g.find(x => x.id === 'brust').readyIn, Math.ceil(32 * Math.log(95 / 25)));
+});
+test('Reiz je Reserve', () => assert.deepEqual([0, 1, 2, 3, 4, 5, 9, null].map(M.setStim), [1.15, 0.95, 0.85, 0.7, 0.55, 0.4, 0.4, 0.8]));
+test('Muskelkater und Schmerz heben an', () => {
+  const f = M.muscleFatigue({ tz: TZ, now: 0 });
+  assert.deepEqual([1, 2, 3, 4, 5].map(s => M.muscleGroups(f, { sore: { brust: s } })[0].fatigue), [25, 35, 50, 70, 85]);
+  assert.deepEqual([1, 2, 3, 4, 5].map(s => M.muscleGroups(f, { pain: { knie: s } }).find(g => g.id === 'vorn').fatigue), [20, 35, 55, 70, 85]);
+});
+test('Uhr-Krafttraining nicht doppelt', () => {
+  const end = M.localToUtc(T, '11:00', TZ);
+  const acts = { [T]: [{ date: T, time: '10:00', type: 'strength_training', dur: 3600 }] };
+  const s = { date: T, start: end - HMS, end, exercises: [] };
+  eq(r(M.muscleFatigue({ acts, tz: TZ, now: end }).chest), 44);
+  eq(M.muscleFatigue({ acts, sessions: [s], tz: TZ, now: end }).chest, 0);
+  eq(r(M.muscleFatigue({ acts, sessions: [{ ...s, start: end + 4 * HMS, end: end + 5 * HMS }], tz: TZ, now: end }).chest), 44);
+});
+
+test('Erholung 77 grün', () => { const x = rec(night(60, 52)); eq(x.score, 77); eq(x.color, 'green'); eq(x.provisional, false); eq(x.parts.length, 3); });
+test('Erholung 29 rot', () => { const x = rec(night(50, 56, 6, 60)); eq(x.score, 29); eq(x.color, 'red'); });
+test('Erholung ohne HRV 82', () => eq(rec(night(null, 52)).score, 82));
+test('Basis im Aufbau', () => { const x = rec(night(60, 52), 4); eq(x.title, 'Basis wird aufgebaut'); eq(x.score, null); });
+test('vorläufig unter 14', () => { eq(rec(night(60, 52), 13).provisional, true); eq(rec(night(60, 52), 14).provisional, false); });
+test('nur Schlaf ergibt keinen Wert', () => eq(rec(night(null, null)).score, null));
+test('Ruhepuls ohne Nacht zählt nicht', () => {
+  const d = history(); d[M.addDays(T, -3)] = { rhr: 90 };
+  eq(M.baseline(d, T).nights, 19); assert.ok(M.baseline(d, T).rhr.mean < 55);
+});
+test('kranke Tage fehlen in der Basis', () => eq(M.baseline(history(), T, { [M.addDays(T, -2)]: { sick: true } }).nights, 19));
+test('Warte auf die Nacht', () => { eq(rec(null).status, 'waiting'); eq(rec({ steps: 100, syncedUntil: M.localToUtc(T, '05:00', TZ) }).status, 'waiting'); });
+test('nicht getragen / nicht erkannt, geschätzt', () => {
+  const at = M.localToUtc(T, '07:00', TZ);
+  const a = rec({ syncedUntil: at, noMeasureMin: 400 }), b = rec({ syncedUntil: at, noMeasureMin: 20 });
+  eq(a.missing, 'notWorn'); eq(b.missing, 'notDetected'); eq(a.estimated, true);
+  const c = rec({ syncedUntil: at, noMeasureMin: 400 }, 20, { [T]: { sleepEst: { h: 8, q: 'gut' } } });
+  eq(c.score, r(0.6 * a.score + 0.4 * (65 + 31.5)));
+});
+test('Teilnacht: Schlaf zählt nicht', () => { const x = rec(night(60, 52, 4, 80, { noMeasureMin: 120 })); eq(x.partial, true); eq(x.parts.length, 2); eq(x.score, 72); });
+test('Schlafbedarf begrenzt', () => {
+  const d = {}; for (let i = 1; i <= 6; i++) d[M.addDays(T, -i)] = night(60, 50, 5);
+  eq(M.baseline(d, T).need, 7 * H); delete d[M.addDays(T, -1)]; delete d[M.addDays(T, -2)]; eq(M.baseline(d, T).need, 8 * H);
+});
+
+const groups = M.muscleGroups(M.muscleFatigue({ tz: TZ, now: 0 }), null);
+const R = o => M.recommend({ rec: { color: 'green' }, groups, sleepShare: 1, daysSinceStrength: 3, hoursSinceStrength: 72, week: { done: 0, goal: 2 }, ...o });
+const yellow = { color: 'yellow' }, red = { color: 'red' };
+test('Empfehlung Reihenfolge', () => {
+  eq(R({ check: { sick: true }, strengthToday: true }).title, 'Krank – Pause');
+  eq(R({ check: { pain: { knie: 4 } } }).title, 'Pause');
+  eq(R({ strengthToday: true, rec: red }).title, 'Kraft erledigt');
+  eq(R({ rec: red, check: { feel: 3 } }).title, 'Pause');
+  eq(R({}).title, 'Kraft voll'); eq(R({ rec: yellow }).title, 'Kraft leicht');
+  eq(R({ rec: {}, sleepShare: 0.8 }).level, 'full'); eq(R({ rec: {}, sleepShare: 0.79 }).level, 'light');
+  eq(R({ sleepShare: 0.59 }).level, 'light'); eq(R({ sleepShare: 0.7, prevShares: [1, 0.7] }).level, 'light');
+  const one = R({ sleepShare: 0.7, prevShares: [1, 1] }); eq(one.level, 'full'); eq(one.notes.length, 1);
+  eq(R({ ratioHigh: true }).level, 'light'); eq(R({ ratioHigh: true, rec: yellow }).level, 'pause');
+  const tired = groups.map((g, i) => (i < 2 ? { ...g, state: 'tired' } : g));
+  eq(R({ hoursSinceStrength: 40, groups: tired }).title, 'Kraft-Pause'); eq(R({ hoursSinceStrength: 50, groups: tired }).title, 'Kraft voll');
+  eq(R({ daysSinceStrength: 10 }).title, 'Wiedereinstieg');
+  eq(R({ rec: yellow, check: { feel: 3 } }).level, 'full'); eq(R({ check: { feel: 1 } }).level, 'light');
+  assert.match(R({ recentPain: [3, 0, 2, 2, 0] }).notes[0], /abklären/); eq(R({ recentPain: [3, 0, 2, 1, 0] }).notes.length, 0);
+});
+test('Verhältnis', () => {
+  const f = d => (M.diffDays(T, d) < 7 ? 100 : 20);
+  eq(M.loadRatio(f, T, M.addDays(T, -60)).ratio, 2.5); eq(M.loadRatio(f, T, M.addDays(T, -60)).high, true);
+  eq(M.loadRatio(() => 4, T, M.addDays(T, -60)).ratio, null); eq(M.loadRatio(f, T, M.addDays(T, -5)).ratio, null);
+});
+test('Gewicht', () => {
+  const g = {}, w = {}; for (let i = 0; i < 14; i++) g[M.addDays(T, -i)] = { gKg: i < 7 ? 79.2 : 80 };
+  eq(M.weightTrend(g, w, T).trendPct, -1); w[T] = { kg: 70 }; eq(M.weightTrend(g, w, T).latest.kg, 70);
+});
+test('Sommerzeit', () => {
+  eq(M.addDays('2026-03-28', 1), '2026-03-29'); eq(M.addDays('2026-03-29', 1), '2026-03-30'); eq(M.addDays('2026-10-25', 1), '2026-10-26');
+  eq(M.localToUtc('2026-03-28', '12:00', TZ), Date.UTC(2026, 2, 28, 11)); eq(M.localToUtc('2026-03-29', '12:00', TZ), Date.UTC(2026, 2, 29, 10));
+  eq(M.localDate(Date.UTC(2026, 2, 29, 22, 30), TZ), '2026-03-30'); eq(M.localDate(Date.UTC(2026, 9, 25, 22, 30), TZ), '2026-10-25');
+});
+test('Woche beginnt montags', () => { eq(M.mondayOf('2026-03-15'), '2026-03-09'); eq(M.mondayOf('2026-03-09'), '2026-03-09'); });
+test('Schlafenszeit', () => {
+  const d = {}; for (let i = 1; i <= 14; i++) { const k = M.addDays(T, -i); d[k] = { sleep: { total: 8 * H, end: Date.parse(`${k}T${M.isWeekend(k) ? '08:30' : '06:30'}:00Z`), local: true } }; }
+  assert.deepEqual(M.bedtime(d, T, 8 * H, TZ), { bed: '22:15', wake: '06:30', weekend: false });
+  eq(M.bedtime(d, '2026-03-13', 8 * H, TZ).bed, '00:15');
+});
+console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

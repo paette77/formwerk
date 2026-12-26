@@ -1,0 +1,385 @@
+// Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
+import { addDays, buildSummary, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
+import { mergeDay } from './normalize.js';
+import { createClient, fetchRange, fetchRaw } from './garmin.js';
+import { page } from './page.js';
+
+const VERSION = '1.0.0';
+const NORM_VERSION = 1; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
+const MIN = 60000;
+const FIRST_DAYS = 120;
+const KEEP_SESSIONS = 400;
+
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+});
+const fail = (status, error, message) => json({ error, message }, status);
+class BadRequest extends Error {}
+
+// ---------- Worker ----------
+async function samePassword(given, expected) {
+  const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
+  const [a, b] = await Promise.all([hash(given), hash(expected)]);
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+// Der Speicher liegt fest in der EU. „eu“ nie ändern: sonst entsteht ein neuer, leerer Speicher.
+const storeOf = env => { const ns = env.STORE.jurisdiction('eu'); return ns.get(ns.idFromName('formwerk')); };
+
+async function api(request, env) {
+  if (!env.APP_PASSWORD) return fail(503, 'setup', 'Auf dem Server fehlt das Passwort (APP_PASSWORD).');
+  const given = (request.headers.get('Authorization') || '').replace(/^Bearer /, '');
+  if (!await samePassword(given, env.APP_PASSWORD)) {
+    await new Promise(r => setTimeout(r, 800));
+    return fail(401, 'auth', 'Das Passwort stimmt nicht.');
+  }
+  return storeOf(env).fetch(request);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/') return page();
+    if (!url.pathname.startsWith('/v1/')) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
+    const origin = request.headers.get('Origin');
+    const cors = origin && origin === env.ALLOWED_ORIGIN ? {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, POST, PUT',
+      'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+      'Access-Control-Max-Age': '86400',
+    } : {};
+    let res;
+    if (request.method === 'OPTIONS') res = new Response(null, { status: 204 });
+    else {
+      try { res = await api(request, env); } catch (e) { console.error(e?.stack); res = fail(500, 'server', 'Auf dem Server ist etwas schiefgegangen.'); }
+    }
+    const out = new Response(res.body, res);
+    out.headers.set('Cache-Control', 'no-store');
+    out.headers.set('Vary', 'Origin');
+    for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
+    return out;
+  },
+  async scheduled(event, env) {
+    await (await storeOf(env).fetch(new Request('https://intern/cron', { method: 'POST' }))).text();
+  },
+};
+
+// ---------- Eingaben prüfen ----------
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+const numIn = (v, lo, hi) => {
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
+};
+function goodDate(v, today) {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const ms = Date.parse(v + 'T12:00:00Z');
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === v && v >= '2000-01-01' && v <= today;
+}
+function dateArg(v, today) {
+  if (v === undefined || v === null || v === '') return today;
+  if (!goodDate(v, today)) throw new BadRequest('Das Datum ist ungültig oder liegt in der Zukunft.');
+  return v;
+}
+function levels(obj, allowed) {
+  const out = {};
+  for (const [k, v] of Object.entries(isObj(obj) ? obj : {})) {
+    const n = numIn(v, 1, 5);
+    if (Object.hasOwn(allowed, k) && n !== null) out[k] = Math.round(n);
+  }
+  return out;
+}
+function cleanCheck(b, date) {
+  const h = isObj(b.sleepEst) ? numIn(b.sleepEst.h, 0, 16) : null;
+  const q = b.sleepEst?.q;
+  return {
+    date, sore: levels(b.sore, GROUPS), pain: levels(b.pain, PAIN), feel: Math.round(numIn(b.feel, 1, 3) ?? 2),
+    alc: b.alc === true, stress: b.stress === true, sick: b.sick === true,
+    sleepEst: h === null ? null : { h, q: ['schlecht', 'okay', 'gut'].includes(q) ? q : 'okay' },
+  };
+}
+const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
+function cleanSession(s, now, today, tz) {
+  if (!isObj(s)) return null;
+  const id = text(s.id, 65);
+  if (!/^[\w.:-]{1,64}$/.test(id) || !goodDate(s.date, today) || s.date < addDays(today, -KEEP_SESSIONS)) return null;
+  const limit = now + 10 * MIN;
+  let start = numIn(s.start, 1, limit), end = numIn(s.end, 1, limit);
+  if (start === null && end === null) { start = localToUtc(s.date, '12:00', tz); end = start; }
+  start ??= end; end ??= start;
+  if (end < start || end - start > 24 * 60 * MIN) return null;
+  const muscles = v => [...new Set(list(v, 16).filter(m => typeof m === 'string' && Object.hasOwn(TAU, m)))];
+  return {
+    id, date: s.date, start, end, name: text(s.name, 80), sig: text(s.sig, 64),
+    exercises: list(s.exercises, 40).filter(isObj).map(e => {
+      const primary = muscles(e.muscles?.primary);
+      return {
+        id: text(e.id, 64), name: text(e.name, 80),
+        muscles: { primary, secondary: muscles(e.muscles?.secondary).filter(m => !primary.includes(m)) },
+        sets: list(e.sets, 40).filter(isObj).map(x => ({
+          reps: numIn(x.reps, 0, 1000), kg: numIn(x.kg, 0, 2000), sec: numIn(x.sec, 0, 36000), rir: numIn(x.rir, 0, 20),
+        })),
+      };
+    }),
+  };
+}
+
+// ---------- Durable Object ----------
+export class Store {
+  constructor(ctx, env) {
+    this.db = ctx.storage;
+    this.env = env;
+    this.region = ctx.id?.jurisdiction || null; // „eu“, wenn der Speicher wirklich in der EU liegt
+    this.tz = env.TZ || 'Europe/Berlin';
+    this.now = () => Date.now();
+    this.http = (...a) => fetch(...a);
+    this.running = null;
+    this.epoch = 0; // zählt beim Löschen hoch, damit ein laufender Abruf danach nichts mehr speichert
+  }
+  today() { return localDate(this.now(), this.tz); }
+
+  // Höchstens 100 Schlüssel je Aufruf.
+  async listAll(prefix, from = '') {
+    const out = {};
+    let opts = { prefix, limit: 100, ...(from ? { start: prefix + from } : {}) };
+    for (;;) {
+      const part = await this.db.list(opts);
+      let last = null;
+      for (const [k, v] of part) { out[k.slice(prefix.length)] = v; last = k; }
+      if (part.size < 100) return out;
+      opts = { prefix, limit: 100, startAfter: last };
+    }
+  }
+  async putAll(entries) {
+    const all = Object.entries(entries);
+    for (let i = 0; i < all.length; i += 100) await this.db.put(Object.fromEntries(all.slice(i, i + 100)));
+  }
+  async deleteKeys(keys) {
+    for (let i = 0; i < keys.length; i += 100) await this.db.delete(keys.slice(i, i + 100));
+  }
+  async meta() { return (await this.db.get('meta')) || {}; }
+
+  async fetch(request) {
+    const url = new URL(request.url);
+    try {
+      if (url.pathname === '/cron') { await this.refresh('cron'); return json({ ok: true }); }
+      const handler = this.routes[`${request.method} ${url.pathname}`];
+      if (!handler) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
+      let body = {};
+      if (request.method !== 'GET') {
+        const raw = await request.text();
+        if (raw.length > 2_000_000) return fail(413, 'toolarge', 'Das sind zu viele Daten auf einmal.');
+        try { body = raw ? JSON.parse(raw) : {}; } catch { throw new BadRequest('Die Daten sind nicht lesbar.'); }
+        if (!isObj(body)) throw new BadRequest('Die Daten sind nicht lesbar.');
+      }
+      return await handler.call(this, url.searchParams, body);
+    } catch (e) {
+      if (e instanceof BadRequest) return fail(400, 'invalid', e.message);
+      console.error(e?.stack); // nur der Programmfehler, keine Werte
+      return fail(500, 'server', 'Auf dem Server ist etwas schiefgegangen.');
+    }
+  }
+
+  routes = {
+    'GET /v1/ping': async () => {
+      const m = await this.meta();
+      return json({ ok: true, app: 'formwerk', version: VERSION, garminKey: !!this.env.GARMIN_API_KEY, lastOk: m.lastOk || null, error: m.error || null, paused: !!m.paused, region: this.region });
+    },
+    'GET /v1/summary': async q => {
+      await this.refresh(q.get('force') === '1' ? 'force' : 'open');
+      return json(await this.summary());
+    },
+    'GET /v1/today': async () => {
+      await this.refresh('open');
+      const s = await this.summary();
+      const { status, score, color, title, provisional, estimated } = s.recovery;
+      return json({ date: s.today, recovery: { status, score, color, title, provisional, estimated }, recommendation: s.recommendation, muscles: s.muscles });
+    },
+    'POST /v1/sessions': (q, b) => this.saveSessions(b),
+    'GET /v1/checkin': async q => {
+      const date = dateArg(q.get('date'), this.today());
+      return json({ date, checkin: (await this.db.get('c:' + date)) || null });
+    },
+    'POST /v1/checkin': async (q, b) => {
+      const date = dateArg(b.date, this.today());
+      const checkin = cleanCheck(b, date);
+      await this.db.put('c:' + date, checkin);
+      return json({ ok: true, checkin, summary: await this.summary() });
+    },
+    'GET /v1/weight': async () => json({ weights: Object.values(await this.listAll('w:')) }),
+    'POST /v1/weight': async (q, b) => {
+      const date = dateArg(b.date, this.today());
+      if (b.kg === null) await this.db.delete('w:' + date);
+      else {
+        const kg = numIn(b.kg, 25, 300);
+        if (kg === null) throw new BadRequest('Das Gewicht muss zwischen 25 und 300 kg liegen.');
+        await this.db.put('w:' + date, { date, kg: Math.round(kg * 10) / 10 });
+      }
+      return json({ ok: true, summary: await this.summary() });
+    },
+    'GET /v1/settings': async () => json({ settings: await this.settings() }),
+    'PUT /v1/settings': async (q, b) => {
+      const settings = await this.settings();
+      for (const [key, max] of [['strengthGoal', 14], ['rideGoal', 14], ['stepGoal', 50000]]) {
+        if (!(key in b)) continue;
+        const n = numIn(b[key], 0, max);
+        if (n === null) throw new BadRequest('Dieses Ziel ist nicht möglich.');
+        settings[key] = Math.round(n);
+      }
+      await this.db.put('settings', settings);
+      return json({ ok: true, settings, summary: await this.summary() });
+    },
+    'POST /v1/refetch': async () => {
+      if (!this.env.GARMIN_API_KEY) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
+      const m = await this.meta();
+      if (!m.paused && this.now() - (m.lastTry || 0) < 90000) return fail(429, 'wait', 'Gerade erst geladen. Bitte in zwei Minuten noch einmal.');
+      if (this.running) await this.running;
+      await this.db.put('meta', { ...await this.meta(), paused: false, normVersion: 0, fullTries: 0, lastTry: 0 });
+      await this.refresh('force');
+      return json({ ok: true, summary: await this.summary() });
+    },
+    'GET /v1/raw': async q => {
+      if (!this.env.GARMIN_API_KEY) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
+      const days = Math.round(numIn(q.get('days') ?? 7, 1, 28) ?? 7);
+      const to = this.today();
+      return json(await fetchRaw(this.client(), { from: addDays(to, 1 - days), to, tz: this.tz }));
+    },
+    'GET /v1/export': () => this.exportAll(),
+    'POST /v1/delete-all': (q, b) => this.deleteEverything(b),
+  };
+
+  async settings() { return { ...DEFAULT_SETTINGS, ...await this.db.get('settings') }; }
+
+  // ---------- Garmin ----------
+  client() {
+    const epoch = this.epoch;
+    return createClient({
+      apiKey: this.env.GARMIN_API_KEY, fetch: this.http, now: this.now,
+      store: {
+        get: () => this.db.get('garmin:token'),
+        set: async t => { if (epoch === this.epoch) await this.db.put('garmin:token', t); },
+      },
+    });
+  }
+
+  // why: 'open' beim Öffnen, 'force' beim Ziehen, 'cron' morgens. Nie zwei Abrufe gleichzeitig.
+  refresh(why) {
+    this.running ||= this.doRefresh(why).finally(() => { this.running = null; });
+    return this.running;
+  }
+  async doRefresh(why) {
+    if (!this.env.GARMIN_API_KEY) return;
+    const epoch = this.epoch, now = this.now(), today = this.today();
+    const meta = await this.meta();
+    if (meta.paused) return;
+    let wait = 30 * MIN;
+    if (why === 'force') wait = 1.5 * MIN;
+    else if (why === 'cron') wait = 20 * MIN;
+    else {
+      const d = await this.db.get('d:' + today);
+      if (!d?.sleep || !d?.hrv) wait = 3 * MIN;
+    }
+    if (now - (meta.lastTry || 0) < wait) return;
+
+    const full = meta.normVersion !== NORM_VERSION;
+    const span = full ? FIRST_DAYS : meta.wideDate !== today ? 7 : 3;
+    const from = addDays(today, 1 - span);
+    await this.db.put('meta', { ...meta, lastTry: now });
+    const res = await fetchRange(this.client(), { from, to: today, tz: this.tz, withZones: full || meta.zonesDate !== today });
+    if (epoch !== this.epoch) return; // inzwischen wurde alles gelöscht
+
+    const old = await this.listAll('d:', from);
+    const put = {};
+    for (const [date, d] of Object.entries(res.days)) put['d:' + date] = { ...mergeDay(old[date], d), date };
+    const oldActs = Object.keys(await this.listAll('a:', from));
+    const gone = [];
+    for (const { from: a, to: b, byDay } of res.activities) {
+      for (const [date, acts] of Object.entries(byDay)) if (date >= a && date <= b) put['a:' + date] = acts;
+      for (const date of oldActs) if (date >= a && date <= b && !byDay[date]) gone.push('a:' + date);
+    }
+    if (res.hr) put.hr = { ...await this.db.get('hr'), ...res.hr };
+
+    const next = { ...meta, lastTry: now };
+    if (res.success) {
+      next.lastOk = this.now();
+      if (span >= 7 && !res.errors.length) next.wideDate = today;
+      if (res.hr) next.zonesDate = today;
+    }
+    // Ein voller Abruf gilt als erledigt, wenn alles klappt – spätestens beim dritten Versuch mit Teil-Ausfällen.
+    if (full && res.success) {
+      next.fullTries = (meta.fullTries || 0) + 1;
+      if (!res.errors.length || next.fullTries >= 3) { next.normVersion = NORM_VERSION; next.fullTries = 0; next.wideDate = today; }
+    }
+    next.error = null;
+    if (res.errors.length) {
+      const rate = res.errors.some(e => e.kind === 'rate');
+      const kind = rate ? 'rate' : res.success ? 'partial' : res.errors[0].kind;
+      next.error = { kind, at: now, sources: res.errors.map(({ source, kind: k, message }) => ({ source, kind: k, message })).slice(0, 20) };
+    }
+    if (epoch !== this.epoch) return;
+    put.meta = next;
+    await this.putAll(put);
+    if (gone.length) await this.deleteKeys(gone);
+  }
+
+  // ---------- Ausgabe ----------
+  async summary() {
+    const now = this.now(), today = this.today(), from = addDays(today, -125);
+    const [days, acts, checks, weights, sess, settings, hr, meta] = await Promise.all([
+      this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
+      this.listAll('s:'), this.settings(), this.db.get('hr'), this.meta(),
+    ]);
+    const sessions = Object.values(sess).filter(s => s.date >= from);
+    const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
+    return {
+      ...buildSummary({ days, acts, sessions, checks, weights, settings, hr, now, tz: this.tz }),
+      settings,
+      status: {
+        now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, paused: !!meta.paused,
+        lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
+        syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
+      },
+    };
+  }
+
+  async saveSessions(b) {
+    const sent = b.sessions ?? [], del = b.deleted ?? [];
+    if (!Array.isArray(sent) || !Array.isArray(del)) throw new BadRequest('„sessions“ und „deleted“ müssen Listen sein.');
+    if (sent.length > 200 || del.length > 200) throw new BadRequest('Höchstens 200 Einheiten auf einmal.');
+    const now = this.now(), today = this.today();
+    const put = {}, rejected = [];
+    for (const s of sent) {
+      const c = cleanSession(s, now, today, this.tz);
+      if (c) put['s:' + c.id] = c; else rejected.push(text(s?.id, 64) || null);
+    }
+    await this.deleteKeys(del.filter(id => typeof id === 'string' && id.length <= 64).map(id => 's:' + id));
+    await this.putAll(put);
+    const all = Object.values(await this.listAll('s:'));
+    await this.deleteKeys(all.filter(s => s.date < addDays(today, -KEEP_SESSIONS)).map(s => 's:' + s.id));
+    const have = Object.fromEntries(all.filter(s => s.date >= addDays(today, -60)).map(s => [s.id, s.sig]));
+    return json({ ok: true, saved: Object.keys(put).length, rejected, have });
+  }
+
+  // ---------- Datenschutz ----------
+  async exportAll() {
+    const values = async prefix => Object.values(await this.listAll(prefix));
+    const activities = (await values('a:')).flat();
+    const { lastOk = null, paused = false } = await this.meta();
+    // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
+    return json({
+      app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
+      days: await values('d:'), activities, sessions: await values('s:'), checkins: await values('c:'), weights: await values('w:'),
+      settings: await this.settings(), heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+    });
+  }
+  async deleteEverything(b) {
+    if (b.confirm !== 'ALLES LÖSCHEN') throw new BadRequest('Die Bestätigung fehlt.');
+    this.epoch++;
+    await this.db.deleteAll();
+    // Danach ruht der Abruf, sonst wären die Daten beim nächsten Öffnen wieder da.
+    await this.db.put('meta', { paused: true });
+    return json({ ok: true });
+  }
+}

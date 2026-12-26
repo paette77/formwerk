@@ -1,0 +1,216 @@
+// App-Prüfung im echten Browser. Playwright gehört nicht zum Projekt, deshalb liegt es in einem eigenen Ordner:
+//   PLAYWRIGHT_DIR=<Ordner mit node_modules/playwright> node test/app.test.js [Ordner für Bilder]
+// Die Antworten kommen vom echten Server-Code mit nachgebautem Garmin (erfundene Werte).
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { extname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { activity, PASSWORD, setup } from './helpers.js';
+import { addDays, localToUtc } from '../src/model.js';
+
+const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
+const APP = fileURLToPath(new URL('../../app/', import.meta.url));
+const OUT = process.argv[2]; if (OUT) mkdirSync(OUT, { recursive: true });
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const web = createServer((q, r) => {
+  const p = q.url.split('?')[0].replace(/\/$/, '/index.html');
+  try { const f = readFileSync(join(APP, p)); r.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'text/plain' }); r.end(f); } catch { r.writeHead(404); r.end(); }
+});
+await new Promise(r => web.listen(0, '127.0.0.1', r));
+const HOME = `http://127.0.0.1:${web.address().port}/`, API = 'https://server.test', ISO = '2026-03-10T06:30:00Z', T = '2026-03-10';
+const browser = await chromium.launch();
+let problems = 0, checks = 0;
+const bad = (where, what) => { problems++; console.error(`FEHLER ${where}: ${what}`); };
+
+async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block' } = {}) {
+  const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: 'de-DE', serviceWorkers });
+  const page = await ctx.newPage(), net = { down: false, fail: null };
+  page.errors = [];
+  page.on('pageerror', e => page.errors.push(e.message));
+  page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) page.errors.push(m.text()); });
+  page.on('request', r => { if (!r.url().startsWith(HOME) && !r.url().startsWith(API) && !/^(data|blob):/.test(r.url())) page.errors.push('fremde Adresse: ' + r.url()); });
+  await page.route(API + '/**', async route => {
+    const q = route.request();
+    if (net.down) return route.abort();
+    if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT' } });
+    if (net.fail && q.method() === net.fail) return route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"error":"server","message":"Auf dem Server ist etwas schiefgegangen."}' });
+    const r = await server.call(q.method(), q.url().slice(API.length), q.postData() ?? undefined, { Authorization: q.headers().authorization });
+    return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: r.text });
+  });
+  await page.clock.setFixedTime(server.clock.now);
+  await page.addInitScript(([c, url, pass, theme, last]) => {
+    if (sessionStorage.getItem('da')) return; sessionStorage.setItem('da', '1');
+    localStorage.setItem('fremd', 'bleibt');
+    localStorage.setItem('formwerk_theme', theme);
+    if (c) { localStorage.setItem('formwerk_url', url); localStorage.setItem('formwerk_pass', pass); }
+    if (last) localStorage.setItem('formwerk_last', last);
+  }, [connected, API, PASSWORD, theme, last && JSON.stringify(last)]);
+  page.net = net;
+  return page;
+}
+const settle = async page => { await page.waitForFunction(() => !document.querySelector('.busy')); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(350); };
+
+async function inspect(page, name) {
+  checks++;
+  const found = await page.evaluate(() => {
+    const out = [], root = document.querySelector('#sheet:not([hidden]) .panel') || document.querySelector('#root');
+    if (document.documentElement.scrollWidth > innerWidth) out.push(`seitliches Scrollen (${document.documentElement.scrollWidth} px)`);
+    const texts = [];
+    for (const e of root.querySelectorAll('*')) {
+      const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
+      if (e.closest('details:not([open]) > :not(summary)') || e.closest('.scroll')) continue;
+      if (r.right > innerWidth + 1 || r.left < -1) out.push(`ragt heraus: ${e.tagName}.${e.className}`);
+      if (e.matches('button, .chip, .seg label, summary') && (r.height < 43.5 || r.width < 43.5)) out.push(`Tippfläche ${Math.round(r.width)}×${Math.round(r.height)}: ${e.textContent.trim() || e.getAttribute('aria-label')}`);
+      if (e.matches('input') && parseFloat(getComputedStyle(e).fontSize) < 16) out.push('Eingabefeld unter 16 px');
+      if (e.closest('#tabs, .foot, header') && !e.closest('.head')) continue;
+      for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) {
+        const g = document.createRange(); g.selectNodeContents(n);
+        for (const b of g.getClientRects()) texts.push([b, n.textContent.trim().slice(0, 30)]);
+      }
+    }
+    for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+      const [a, s] = texts[i], [b, t] = texts[j];
+      if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 2 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 5) out.push(`überlappt: „${s}“ und „${t}“`);
+    }
+    if (/undefined|NaN|\[object|null/.test(root.innerText)) out.push('Programmtext sichtbar: ' + root.innerText.match(/.{0,30}(undefined|NaN|\[object|null).{0,20}/)[0]);
+    return [...new Set(out)];
+  });
+  found.forEach(f => bad(name, f));
+  page.errors.splice(0).forEach(e => bad(name, 'Programmfehler: ' + e));
+  if (OUT) {
+    const sheet = await page.$('#sheet:not([hidden])');
+    await page.screenshot({ path: join(OUT, name + '.png'), fullPage: !sheet });
+  }
+}
+const step = async (name, fn) => { checks++; try { await fn(); } catch (e) { bad(name, e.message.split('\n').slice(0, 6).join(' ')); } };
+const text = page => page.locator('#main').innerText();
+const has = async (page, re) => assert.match(await text(page), re);
+
+const y = addDays(T, -1), end = localToUtc(y, '18:40', 'Europe/Berlin');
+const bench = { id: 'e1', date: y, start: end - 3600000, end, name: 'Oberkörper', sig: '1', exercises: [
+  { id: 'b', name: 'Bankdrücken', muscles: { primary: ['chest'], secondary: ['triceps', 'fdelt'] }, sets: Array(5).fill({ reps: 8, kg: 60, rir: 1 }) },
+  { id: 'r', name: 'Rudern', muscles: { primary: ['lats', 'upperback'], secondary: ['biceps'] }, sets: Array(4).fill({ reps: 10, kg: 50, rir: 2 }) }] };
+const acts = [activity(1, y, '07:00', 'road_biking', 65), activity(2, addDays(T, -3), '10:00', 'running', 40), activity(3, addDays(T, -9), '17:00', 'strength_training', 55), activity(4, addDays(T, -12), '10:00', 'gravel_cycling', 120)];
+const normal = async (opts = {}) => { const s = setup({ iso: ISO, garmin: { acts, ...opts.garmin }, env: opts.env }); await s.post('/v1/sessions', { sessions: [bench] }); return s; };
+
+// ---------- Alle Reiter, beide Breiten, hell und dunkel ----------
+for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
+  const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}`;
+  await page.goto(HOME); await settle(page);
+  for (const tab of ['home', 'stats', 'sleep', 'more']) {
+    await page.click(`#tabs [data-tab=${tab}]`); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
+    if (tab === 'stats') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${r}`); }
+    if (tab === 'more') { await page.click('summary'); await inspect(page, `${tag}-more-offen`); }
+  }
+  await page.click('#tabs [data-tab=home]');
+  for (const [act, n] of [['why', 'warum'], ['check', 'check'], ['weight', 'gewicht']]) {
+    await page.locator(`#main [data-act=${act}]`).first().click(); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster-${n}`); await page.click('#sheet [data-act=close]');
+  }
+  await page.context().close();
+}
+
+// ---------- Zustände ----------
+const noSync = (d, i) => (i === 0 ? { daily: { wellnessChronology: null } } : {});
+const skip = new Set([T]);
+const states = {
+  'keine-daten': [{ garmin: { nights: 0, acts: [] } }, /Noch keine Daten/],
+  aufbau: [{ garmin: { nights: 4, acts: [] } }, /Basis wird aufgebaut/],
+  vorlaeufig: [{ garmin: { nights: 9 } }, /vorläufig/],
+  'nacht-fehlt': [{ garmin: { skip, day: noSync } }, /Warte auf die Nacht/],
+  geschaetzt: [{ garmin: { skip } }, /geschätzt/],
+  teilnacht: [{ garmin: { day: (d, i) => (i ? {} : { sleep: { sleepTimeSeconds: 12000 }, daily: { stress: { avgLevel: 20, uncategorizedDurationInMillis: 9000000 } } }) } }, /nur einen Teil der Nacht/],
+  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /Wenig erholt/],
+  'schluessel-abgelaufen': [{ garmin: { fail: { '/token': 401 } } }, /abgelaufen oder ungültig/],
+  'schluessel-fehlt': [{ env: { GARMIN_API_KEY: '' } }, /fehlt der Garmin-Schlüssel/],
+  gebremst: [{ garmin: { fail: { '/hrv-service': 429 } } }, /Garmin bremst/],
+  teilausfall: [{ garmin: { fail: { bodyBattery: 500 } } }, /nicht alles geliefert/],
+  'uhr-alt': [{ garmin: { skip: new Set([T, y]), day: (d, i) => (i < 2 ? { daily: { wellnessChronology: null } } : {}) } }, /nichts übertragen/],
+};
+for (const [name, [opts, expected]] of Object.entries(states)) for (const theme of ['dark', 'light']) {
+  const page = await open(await normal(opts), { width: 375, theme });
+  await page.goto(HOME); await settle(page);
+  await step(name, () => has(page, expected)); await inspect(page, `zustand-${name}-${theme}`);
+  await page.click('#tabs [data-tab=sleep]'); await inspect(page, `zustand-${name}-${theme}-schlaf`);
+  if (name === 'schluessel-abgelaufen') { await page.click('[data-act=keyhelp]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-hilfe`); }
+  await page.context().close();
+}
+
+// ---------- Abläufe ----------
+{
+  const s = await normal(), page = await open(s, { connected: false, width: 375 });
+  await page.goto(HOME); await page.waitForTimeout(300); await inspect(page, 'start');
+  await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, 'datenschutz'); await page.click('#sheet [data-act=close]');
+  await page.fill('[name=url]', 'server.test/'); await page.fill('[name=pass]', 'falsch'); await page.click('#connect .btn');
+  await step('Verbinden mit falschem Passwort', async () => { await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); assert.equal(await page.inputValue('[name=url]'), 'server.test/'); });
+  await inspect(page, 'start-fehler');
+  await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
+  await step('Verbunden', () => has(page, /Gut erholt|Teilweise erholt|Wenig erholt/));
+
+  page.net.fail = 'POST'; await page.click('[data-act=allgood]');
+  await step('Alles gut: Fehler sichtbar', async () => { await page.waitForFunction(() => document.querySelector('#checkerr')?.textContent); assert.equal((await s.get('/v1/checkin')).data.checkin, null); });
+  await page.click('#main [data-act=check]'); await page.check('[name=pain_knie]'); await page.check('[name=sore_vorn][value="4"]'); await page.check('[name=feel][value="1"]');
+  await page.click('#check .btn.main');
+  await step('Morgen-Check: Eingabe bleibt bei Fehler', async () => { await page.waitForFunction(() => document.querySelector('#sheet .error')?.textContent); assert.ok(await page.isChecked('[name=pain_knie]')); });
+  await inspect(page, 'check-fehler');
+  page.net.fail = null; await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step('Morgen-Check gespeichert', async () => { await has(page, /Morgen-Check: Muskelkater, Schmerz, schlapp/); const c = (await s.get('/v1/checkin')).data.checkin; assert.deepEqual([c.pain, c.sore, c.feel], [{ knie: 3 }, { vorn: 4 }, 1]); await has(page, /Schonen:.*Beine vorn/); });
+  await inspect(page, 'nach-check');
+
+  await page.click('#main [data-act=weight]'); await page.fill('[name=kg]', '12'); await page.click('#weight .btn.main'); await step('Gewicht zu klein', async () => assert.match(await page.innerText('#sheet .error'), /25 und 300/));
+  await page.fill('[name=kg]', '81,4'); await page.click('#weight .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Gewicht mit Komma', () => has(page, /81,4 kg/));
+
+  await page.click('#tabs [data-tab=stats]'); await page.locator('[data-chart=hrv]').tap(); await step('Wert antippen', async () => assert.match(await text(page), /\d+\. \S+: \d+ ms/)); await inspect(page, 'diagramm-wert');
+  await page.click('#tabs [data-tab=more]'); await page.click('[data-goal=strengthGoal][data-d="1"]'); await page.waitForTimeout(1000);
+  await step('Ziel gespeichert', async () => assert.equal((await s.get('/v1/settings')).data.settings.strengthGoal, 3));
+  await page.click('[data-act=export]'); await page.waitForSelector('[data-act=savefile]'); await page.waitForTimeout(320); await inspect(page, 'export');
+  await step('Export-Datei', async () => {
+    await page.evaluate(() => { navigator.canShare = undefined; });
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-act=savefile]')]);
+    const d = JSON.parse(readFileSync(await dl.path(), 'utf8')); assert.equal(d.weights[0].kg, 81.4); assert.match(dl.suggestedFilename(), /^formwerk-export-2026-03-10\.json$/);
+  });
+  await page.click('#sheet [data-act=close]');
+  await page.click('[data-act=wipe]'); await page.waitForTimeout(320); await inspect(page, 'loeschen-1'); await page.click('[data-act=wipe2]'); await page.waitForTimeout(320); await inspect(page, 'loeschen-2');
+  page.net.fail = 'POST'; await page.click('[data-act=wipe3]'); await step('Löschen fehlgeschlagen: nichts ist weg', async () => { await page.waitForFunction(() => document.querySelector('#sheet .error')?.textContent); assert.ok(await page.evaluate(() => localStorage.getItem('formwerk_last'))); });
+  page.net.fail = null; await page.click('[data-act=wipe3]'); await page.waitForSelector('#connect');
+  await step('Alles gelöscht', async () => { assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['fremd']); assert.deepEqual([...s.storage.map.keys()], ['meta']); });
+  await page.fill('[name=url]', 'server.test'); await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
+  await step('Nach dem Löschen ruht der Abruf', () => has(page, /Garmin-Abruf ruht/)); await inspect(page, 'zustand-geloescht');
+  await page.click('#main .banner [data-act=refetch]'); await step('Neu gestartet', () => page.waitForFunction(() => !/ruht/.test(document.querySelector('#main').innerText))); await inspect(page, 'neu-gestartet');
+  await page.context().close();
+}
+{ // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
+  const s = await normal(), last = (await s.get('/v1/summary')).data;
+  s.clock.now += 26 * 3600000;
+  let page = await open(s, { width: 375, last }); page.net.down = true; await page.goto(HOME); await settle(page);
+  await step('Offline', async () => { await has(page, /Offline\. Du siehst die Werte von 10\. März/); await has(page, /Alles gut/); }); await inspect(page, 'zustand-offline'); await page.context().close();
+  page = await open(s, { width: 375 }); page.net.down = true; await page.goto(HOME); await settle(page); await step('Offline leer', () => has(page, /Offline/)); await inspect(page, 'zustand-offline-leer'); await page.context().close();
+  s.env.APP_PASSWORD = 'geaendert'; page = await open(s, { width: 375, last }); await page.goto(HOME); await settle(page);
+  await step('Passwort falsch', () => has(page, /Passwort stimmt nicht mehr/)); await inspect(page, 'zustand-passwort');
+  await page.click('[data-act=reconnect]'); await inspect(page, 'zustand-passwort-neu'); await page.context().close();
+}
+{ // Fremder Text darf nie als Programm laufen
+  const s = await normal(), last = (await s.get('/v1/summary')).data; last.recommendation.good = ['<img src=x onerror=alert(1)>']; last.recovery.parts[0].text = '<b>x</b>';
+  const page = await open(s, { last }); page.net.down = true; await page.goto(HOME); await settle(page);
+  await step('Texte escapen', async () => { assert.equal(await page.locator('#main img').count(), 0); await has(page, /<img src=x/); }); await page.context().close();
+}
+{ // Fenster: Seite dahinter bleibt stehen
+  const page = await open(await normal()); await page.goto(HOME); await settle(page);
+  await page.evaluate(() => scrollTo(0, 500)); await page.waitForTimeout(100); await page.evaluate(() => document.querySelector('#main [data-act=weight]').click()); await page.waitForTimeout(300);
+  await step('Fenster sperrt die Seite', async () => { assert.equal(await page.evaluate(() => document.body.classList.contains('locked')), true); await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => Math.round(scrollY)), 500); });
+  await page.context().close();
+}
+{ // Service Worker: App startet ohne Netz, Server-Antworten liegen nie im Cache
+  const page = await open(await normal(), { serviceWorkers: 'allow' }); await page.goto(HOME); await settle(page);
+  await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
+  await step('Offline-Start', async () => {
+    const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
+    assert.ok(keys.length >= 10); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
+  });
+  await page.context().close();
+}
+await browser.close(); web.close();
+console.log(`App: ${checks} Prüfungen, ${problems} Probleme`);
+process.exitCode = problems ? 1 : 0;
