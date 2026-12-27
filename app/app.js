@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.3.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.4.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -36,7 +36,7 @@ const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON
 
 // ---------- Zustand ----------
 const S = {
-  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, range: 30,
+  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, calMode: 'week', range: 30,
   loading: false, offline: false, auth: true, problem: null, run: 0,
 };
 try { S.data = JSON.parse(mem.get('last')); } catch { S.data = null; }
@@ -274,6 +274,52 @@ function findPlan(id) {
   }
   return null;
 }
+// ---------- Saison ----------
+const RACES = { sprint: ['Sprint', 7], olympic: ['Olympisch', 9], middle: ['Mitteldistanz', 12], long: ['Langdistanz', 16], other: ['Andere', 8] };
+const PHASES = { base: 'Grundlage', build: 'Aufbau', taper: 'Tapering', race: 'Wettkampfwoche' };
+const phaseName = w => (w.easy ? 'Entlastung' : PHASES[w.phase]);
+const hours = sec => `${num(sec / 3600, sec % 3600 ? 1 : 0)} h`;
+const daysTo = date => Math.round((Date.parse(date + 'T12:00:00Z') - Date.parse(S.data.today + 'T12:00:00Z')) / 864e5);
+const countdown = date => { const n = daysTo(date); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n > 0 ? `in ${n} Tagen` : 'vorbei'; };
+const mainRace = () => S.data.season?.races.find(r => r.id === S.data.season.main);
+function raceCard() {
+  const r = mainRace();
+  if (!r) return '';
+  const w = S.data.season.weeks.find(x => x.monday <= S.data.today && daysTo(x.monday) > -7);
+  return card(`<div class="stack"><p class="soft small">Nächster Wettkampf</p><p class="big names">${esc(r.name)}</p><p>${countdown(r.date)}${w ? `, diese Woche: ${phaseName(w)}, Ziel ${hours(w.target)}` : ''}</p></div>`);
+}
+function seasonView() {
+  const s = S.data.season;
+  if (!s) return card('<p class="soft">Der Saisonplan erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
+  const main = mainRace(), upcoming = s.races.filter(r => r.date >= S.data.today);
+  const races = upcoming.map(r => `<li><button class="unit ${r.id === s.main ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)}${r.id === s.main ? ' · Plan läuft darauf zu' : ''}</span></button></li>`).join('');
+  const top = Math.max(1, ...s.weeks.map(w => Math.max(w.target, w.done)));
+  const rows = s.weeks.map(w => {
+    const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
+    return `<li><button class="sweek ${current ? 'now' : ''}" data-target="${w.monday}"><span class="row"><span><b>${dayText(w.monday)}</b> <span class="soft small">${phaseName(w)}</span></span><span class="small">${w.monday <= S.data.today ? `${hours(w.done)} von ` : ''}${hours(w.target)}${w.own ? ' ✎' : ''}</span></span><span class="sbar" aria-hidden="true"><i class="goal" style="width:${w.target / top * 100}%"></i><i style="width:${w.done / top * 100}%"></i></span></button></li>`;
+  }).join('');
+  return card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt Formwerk Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide')
+    + (main ? card(`<div class="stack"><h2>Wochen bis ${esc(main.name)}</h2><p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).</p><ul class="units">${rows}</ul></div>`, 'wide names') : '');
+}
+function raceSheet(r = {}) {
+  const type = RACES[r.type] ? r.type : 'olympic';
+  openSheet(r.id ? 'Wettkampf ändern' : 'Wettkampf eintragen', `<form id="race" class="stack" data-id="${esc(r.id || '')}">
+    <label class="field">Name<input name="name" type="text" maxlength="80" autocomplete="off" value="${esc(r.name || '')}" required></label>
+    <label class="field">Tag<input name="date" type="date" value="${esc(r.date || '')}" required></label>
+    <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+    <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${num(r.peak ?? RACES[type][1], (r.peak ?? 0) % 1 ? 1 : 0)}"></label>
+    <div class="chips"><label class="chip"><input type="checkbox" name="main" ${r.main === false ? '' : 'checked'}>Hauptwettkampf</label></div>
+    <div class="foot">${ERR}<button class="btn main">Speichern</button>${r.id ? `<button type="button" class="btn t-red" data-act="racedel" data-id="${esc(r.id)}">Löschen</button>` : ''}</div></form>`);
+}
+function targetSheet(monday) {
+  const w = S.data.season.weeks.find(x => x.monday === monday);
+  if (!w) return;
+  openSheet(`Woche ab ${dayText(monday)}`, `<form id="target" class="stack" data-monday="${monday}"><p class="soft">${phaseName(w)}</p><label class="field">Ziel in Stunden<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${num(w.target / 3600, w.target % 3600 ? 1 : 0)}"></label>${ERR}<button class="btn main">Speichern</button>${w.own ? `<button type="button" class="btn" data-act="targetreset" data-monday="${monday}">Zurück zum Vorschlag</button>` : ''}</form>`);
+}
+async function post(path, body, message = 'Gespeichert') { const r = await api('POST', path, body); take(r.summary); render(); toast(message); }
+
+const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
+
 function calendarView() {
   const weeks = S.data.calendar;
   if (!weeks?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
@@ -287,14 +333,16 @@ function calendarView() {
     return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist), s.plan ? `geplant ${dur(s.plan)} h` : ''].filter(Boolean).join(' · ')}</span></div>`;
   }).join('');
   const days = w.days.map(d => {
-    const items = d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
+    const race = (S.data.season?.races || []).filter(r => r.date === d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
+    const items = race + d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
     const label = dayText(d.date, { weekday: 'short', day: 'numeric' });
     const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${label}">+</button>` : '';
     return `<div class="day ${d.date === today ? 'today' : ''}" data-date="${d.date}"><div class="row"><h3>${label}</h3>${add}</div>${items ? `<ul>${items}</ul>` : d.date <= today ? '<p class="soft small">Keine Einheit</p>' : ''}</div>`;
   }).join('');
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
+  const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div><div class="sums">${sums}</div>`, 'wide')
+    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>`, 'wide')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -327,8 +375,8 @@ async function movePlan(id, date) {
 
 // ---------- Reiter ----------
 const views = {
-  cal() { return head('Kalender', stand()) + banner() + calendarView(); },
-  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + todayPlan() + tiles() + week() + muscles() + weight() + checkLine(); },
+  cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : calendarView()); },
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner()
@@ -364,6 +412,7 @@ const views = {
         <h3>HRV</h3><p>So stark schwankt die Zeit zwischen zwei Herzschlägen im Schlaf. Höher als bei dir üblich heißt meist: gut erholt.</p>
         <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Dazu kommen Schritte über 3000. Das Verhältnis vergleicht die letzten 7 Tage mit den letzten 28.</p>
         <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar.</p>
+        <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Er ersetzt keinen Trainer.</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
@@ -471,6 +520,17 @@ const forms = {
     }
     if (await submit(btn, sheetErr(), () => sendCheck({ sore, pain, feel: +d.get('feel'), alc: d.has('alc'), stress: d.has('stress'), sick: d.has('sick'), sleepEst }))) closeSheet();
   },
+  async race(f, btn) {
+    const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
+    if (peak !== null && !(peak >= 1 && peak <= 40)) { sheetErr().textContent = 'Bitte zwischen 1 und 40 Stunden angeben.'; return; }
+    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, main: d.has('main') };
+    if (await submit(btn, sheetErr(), () => post('/v1/race', body))) closeSheet();
+  },
+  async target(f, btn) {
+    const h = decimal(f.hours.value);
+    if (!(h >= 0 && h <= 60)) { sheetErr().textContent = 'Bitte zwischen 0 und 60 Stunden angeben.'; return; }
+    if (await submit(btn, sheetErr(), () => post('/v1/week', { monday: f.dataset.monday, hours: h }))) closeSheet();
+  },
   async plan(f, btn) {
     const d = new FormData(f), sport = d.get('sport');
     const read = k => (d.get(k).trim() ? decimal(d.get(k)) : 0);
@@ -508,11 +568,11 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele und geplante Einheiten (mit Titel und Notiz). Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele geplante Einheiten (mit Titel und Notiz), Wettkämpfe und Wochenziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Sonst bekommt niemand etwas.</p>
-  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten und geplante Einheiten werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
+  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
 
@@ -534,13 +594,16 @@ const actions = {
   },
   weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
   plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
+  race: () => raceSheet(),
+  racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
+  targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
   privacy: () => openSheet('Datenschutz', PRIVACY),
   keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt Formwerk, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
   refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
   export: b => submit(b, null, async () => {
     const d = await api('GET', '/v1/export');
     exportFile = new File([JSON.stringify(d, null, 2)], `formwerk-export-${isoToday()}.json`, { type: 'application/json' });
-    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Geplante Einheiten', d.plans || []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
+    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Geplante Einheiten', d.plans || []], ['Wettkämpfe', d.races || []], ['Wochenziele', d.weekTargets || []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
   }),
   async savefile() {
     if (navigator.canShare?.({ files: [exportFile] })) {
@@ -549,7 +612,7 @@ const actions = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(exportFile); a.download = exportFile.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Ziele und geplante Einheiten.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Ziele, geplante Einheiten und Wettkämpfe.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
@@ -564,6 +627,9 @@ document.addEventListener('click', e => {
   if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
   else if (d.planNew) planSheet({ date: d.planNew });
   else if (d.plan) { const p = findPlan(d.plan); if (p) planSheet(p); }
+  else if (d.cal) { S.calMode = d.cal; render(); }
+  else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
+  else if (d.target) targetSheet(d.target);
   else if (d.week) { S.week += +d.week; render(); }
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
@@ -581,7 +647,8 @@ document.addEventListener('dragstart', e => { const b = e.target.closest?.('[dat
 document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[data-date]')) e.preventDefault(); });
 document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
 document.addEventListener('dragend', () => { dragId = null; });
-document.addEventListener('change', e => { if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
+document.addEventListener('change', e => {
+  if (e.target.name === 'type') { const f = e.target.form, v = f.peak.value.trim(); if (!v || Object.values(RACES).some(r => String(r[1]) === v)) f.peak.value = RACES[e.target.value][1]; } if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
 
 // Ziehen zum Aktualisieren
 let pullY = null, pullD = 0;

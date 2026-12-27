@@ -129,6 +129,20 @@ await test('Gewicht und Ziele', async () => {
   const r = await s.call('PUT', '/v1/settings', { strengthGoal: 3, fremd: 1 }); assert.deepEqual(r.data.settings, { strengthGoal: 3, rideGoal: 3, stepGoal: 7500 });
   eq((await s.call('PUT', '/v1/settings', { stepGoal: -1 })).status, 400);
 });
+await test('Saison: Wettkampf und Wochenziel', async () => {
+  const s = setup();
+  const body = { name: ' Stadtlauf ', date: addDays(T, 60), type: 'sprint' };
+  let r = await s.post('/v1/race', body); eq(r.status, 200);
+  const [race] = r.data.summary.season.races; assert.deepEqual([race.name, race.peak, race.main], ['Stadtlauf', 7, true]);
+  const monday = r.data.summary.season.weeks[1].monday;
+  r = await s.post('/v1/week', { monday, hours: 4.5 }); eq(r.data.summary.season.weeks[1].target, 16200);
+  r = await s.post('/v1/week', { monday, hours: null }); eq(r.data.summary.season.weeks[1].own, false);
+  for (const bad of [{ ...body, type: 'x' }, { ...body, name: '' }, { ...body, date: addDays(T, 500) }, { ...body, id: 'nein' }]) eq((await s.post('/v1/race', bad)).status, 400);
+  eq((await s.post('/v1/week', { monday: addDays(monday, 1), hours: 4 })).status, 400);
+  await s.post('/v1/week', { monday, hours: 6 });
+  const x = (await s.get('/v1/export')).data; eq(x.races.length, 1); eq(x.weekTargets.length, 1);
+  r = await s.post('/v1/race', { delete: race.id }); eq(r.data.summary.season.main, null);
+});
 await test('Planen: anlegen, verschieben, löschen', async () => {
   const s = setup();
   const later = addDays(T, 3), body = { date: later, sport: 'run', name: ' Dauerlauf ', note: 'locker', dur: 2700, dist: 8000, fremd: 1 };

@@ -160,6 +160,33 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 
+// ---------- Saison ----------
+for (const width of [375, 1280]) {
+  const page = await open(await normal(), { width, theme: width < 900 ? 'light' : 'dark' }), tag = `${width}-saison`;
+  await page.goto(HOME); await settle(page);
+  await page.click('#tabs [data-tab=cal]'); await page.click('[data-cal=season]');
+  await inspect(page, `${tag}-leer`);
+  await page.click('[data-act=race]'); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
+  await step('Wettkampf anlegen', async () => {
+    await page.click('#sheet .chip:has-text("Mitteldistanz")'); assert.equal(await page.inputValue('#sheet [name=peak]'), '12');
+    await page.fill('#sheet [name=name]', 'Seen-Triathlon'); await page.fill('#sheet [name=date]', addDays(T, 150));
+    await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    await has(page, /in 150 Tagen/); await has(page, /Tapering/); await has(page, /Grundlage/);
+  });
+  await inspect(page, `${tag}-plan`);
+  await step('Eigenes Wochenziel', async () => {
+    await page.locator('.sweek').nth(1).click(); await page.fill('#sheet [name=hours]', '6,5'); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    assert.match(await page.locator('.sweek').nth(1).innerText(), /6,5 h ✎/);
+  });
+  await page.click('[data-cal=week]');
+  await step('Ziel in der Woche', async () => { await has(page, /Wochenziel/); });
+  await inspect(page, `${tag}-woche`);
+  await page.click('#tabs [data-tab=home]');
+  await step('Wettkampf in der Übersicht', async () => { await has(page, /Seen-Triathlon/); });
+  await inspect(page, `${tag}-home`);
+  await page.context().close();
+}
+
 // ---------- Zustände ----------
 const noSync = (d, i) => (i === 0 ? { daily: { wellnessChronology: null } } : {});
 const skip = new Set([T]);

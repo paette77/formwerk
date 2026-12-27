@@ -1,5 +1,5 @@
 // Bei jedem Update hochzählen (zusammen mit VERSION in app.js).
-const CACHE = 'formwerk-v4';
+const CACHE = 'formwerk-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2'];
 
 self.addEventListener('install', e => {

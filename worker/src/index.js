@@ -1,10 +1,10 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, calendarSpan, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
+import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -108,6 +108,14 @@ function cleanPlan(b, today) {
     date: b.date, sport: b.sport, name: text(b.name, 80), note: text(b.note, 500),
     dur: Math.round(numIn(b.dur, 0, 86400) ?? 0), dist: Math.round(numIn(b.dist, 0, 1_000_000) ?? 0),
   };
+}
+function cleanRace(b, today) {
+  if (!goodDate(b.date, addDays(today, 400)) || b.date < addDays(today, -KEEP_SESSIONS)) throw new BadRequest('Dieses Datum ist nicht möglich.');
+  if (!Object.hasOwn(RACE_TYPES, b.type)) throw new BadRequest('Bitte eine Distanz wählen.');
+  const name = text(b.name, 80);
+  if (!name) throw new BadRequest('Bitte einen Namen angeben.');
+  const peak = numIn(b.peak, 1, 40) ?? RACE_TYPES[b.type].peak;
+  return { date: b.date, type: b.type, name, peak, main: b.main !== false };
 }
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 function cleanSession(s, now, today, tz) {
@@ -229,6 +237,8 @@ export class Store {
       return json({ ok: true, summary: await this.summary() });
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
+    'POST /v1/race': (q, b) => this.saveRace(b),
+    'POST /v1/week': (q, b) => this.saveWeek(b),
     'GET /v1/settings': async () => json({ settings: await this.settings() }),
     'PUT /v1/settings': async (q, b) => {
       const settings = await this.settings();
@@ -337,14 +347,14 @@ export class Store {
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -125);
-    const [days, acts, checks, weights, sess, plans, settings, hr, meta] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.settings(), this.db.get('hr'), this.meta(),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(),
     ]);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), checks, weights, settings, hr, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, now, tz: this.tz }),
       settings,
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, paused: !!meta.paused,
@@ -390,6 +400,44 @@ export class Store {
     return json({ ok: true, summary: await this.summary() });
   }
 
+  async saveRace(b) {
+    const today = this.today();
+    if (b.delete !== undefined) await this.db.delete('r:' + text(b.delete, 64));
+    else {
+      const race = cleanRace(b, today);
+      const id = text(b.id, 64);
+      const old = id ? await this.db.get('r:' + id) : null;
+      if (id && !old) throw new BadRequest('Diesen Wettkampf gibt es nicht mehr.');
+      if (!old && Object.keys(await this.listAll('r:')).length >= 50) throw new BadRequest('Es sind schon zu viele Wettkämpfe eingetragen.');
+      // Beginn und Ausgangsumfang werden einmal festgehalten, damit sich vergangene Wochenziele nicht verschieben.
+      let { start, base } = old || {};
+      if (!old) {
+        const from = addDays(today, -60);
+        const [acts, sess] = await Promise.all([this.listAll('a:', from), this.listAll('s:')]);
+        start = mondayOf(today);
+        base = startHours(calendar({ acts, sessions: Object.values(sess), today, tz: this.tz }), today);
+      }
+      const key = old ? id : crypto.randomUUID();
+      await this.db.put('r:' + key, { ...race, id: key, start, base });
+    }
+    return json({ ok: true, summary: await this.summary() });
+  }
+
+  // Eigenes Wochenziel; hours: null nimmt wieder den Vorschlag.
+  async saveWeek(b) {
+    const today = this.today();
+    if (!goodDate(b.monday, addDays(today, 400)) || mondayOf(b.monday) !== b.monday || b.monday < addDays(today, -KEEP_SESSIONS)) throw new BadRequest('Diese Woche ist nicht möglich.');
+    if (b.hours === null) await this.db.delete('v:' + b.monday);
+    else {
+      const hours = numIn(b.hours, 0, 60);
+      if (hours === null) throw new BadRequest('Bitte zwischen 0 und 60 Stunden angeben.');
+      await this.db.put('v:' + b.monday, { monday: b.monday, hours });
+    }
+    const old = Object.keys(await this.listAll('v:')).filter(d => d < addDays(today, -KEEP_SESSIONS));
+    await this.deleteKeys(old.map(d => 'v:' + d));
+    return json({ ok: true, summary: await this.summary() });
+  }
+
   // ---------- Datenschutz ----------
   async exportAll() {
     const values = async prefix => Object.values(await this.listAll(prefix));
@@ -398,7 +446,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), checkins: await values('c:'), weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
       settings: await this.settings(), heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
     });
   }

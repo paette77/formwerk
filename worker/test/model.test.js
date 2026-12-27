@@ -128,6 +128,18 @@ test('Geplant gegen trainiert', () => {
   assert.deepEqual([w.days[1].planned[0].missed, w.days[3].planned[0].missed], [false, false]);
   eq(w.sums.run.plan, 3600); eq(w.planTotal, 9000); eq(w.total, 4800);
 });
+test('Saisonplan', () => {
+  const race = (date, over = {}) => ({ id: 'r', date, type: 'olympic', name: 'Test', peak: 10, base: 5, start: '2026-03-09', main: true, ...over });
+  const cal = M.calendar({ today: T, tz: TZ });
+  const s = M.season({ races: [race('2026-07-05')], targets: { '2026-03-16': 3 }, cal, today: T });
+  eq(s.main, 'r'); eq(s.weeks.length, 17); eq(s.weeks.at(-1).phase, 'race'); eq(s.weeks.at(-2).phase, 'taper');
+  eq(s.weeks.filter(w => w.phase === 'build').length, 8); eq(s.weeks[0].target, 5 * 3600);
+  eq(s.weeks[1].target, 3 * 3600); eq(s.weeks[1].own, true);
+  assert.ok(s.weeks.some(w => w.easy)); assert.ok(s.weeks.every(w => w.target <= 10 * 3600));
+  eq(M.season({ races: [race('2026-01-01')], cal, today: T }).main, null);
+  eq(M.season({ races: [race('2026-03-14')], cal, today: T }).weeks.length, 1);
+  eq(M.startHours(cal, T), 0);
+});
 test('Formkurve', () => {
   const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);
   eq(c.length, 90); eq(c.at(-1).date, T); eq(c.at(-1).fatigue, 100); eq(c.at(-1).fitness, 99); eq(c.at(-1).form, -1);
