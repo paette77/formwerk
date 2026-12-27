@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activity, PASSWORD, setup } from './helpers.js';
+import { activity, fakeAI, PASSWORD, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
@@ -184,6 +184,36 @@ for (const width of [375, 1280]) {
   await page.click('#tabs [data-tab=home]');
   await step('Wettkampf in der Übersicht', async () => { await has(page, /Seen-Triathlon/); });
   await inspect(page, `${tag}-home`);
+  await page.context().close();
+}
+
+// ---------- KI-Plan ----------
+for (const width of [375, 1280]) {
+  const s = await normal(), tag = `${width}-ki`;
+  const page = await open(s, { width, theme: width < 900 ? 'dark' : 'light' });
+  await page.goto(HOME); await settle(page);
+  await page.click('#tabs [data-tab=cal]');
+  await page.click('[data-ai]'); await page.waitForTimeout(320);
+  await step('Ohne Schlüssel', async () => assert.match(await page.locator('#sheet').innerText(), /ANTHROPIC_API_KEY/));
+  await inspect(page, `${tag}-ohne-schluessel`);
+  await page.click('#sheet [data-act=close]');
+  const ai = fakeAI(s);
+  await page.click('[data-act=reload]'); await settle(page);
+  await page.click('[data-ai]'); await page.waitForTimeout(320);
+  await inspect(page, `${tag}-ziel`);
+  await step('Ziel eintragen', async () => {
+    await page.click('#sheet .chip:has-text("Zielzeit")'); await page.locator('#sheet fieldset').nth(1).locator('.chip:has-text("Schwimmen")').click();
+    assert.equal(await page.inputValue('#sheet [name=f_swim]'), '30'); assert.equal(await page.inputValue('#sheet [name=f_ride]'), '30');
+    await page.fill('#sheet [name=f_run]', '50'); await page.click('#sheet .btn.main'); assert.match(await page.locator('#sheet .error').innerText(), /100/);
+    await page.fill('#sheet [name=f_run]', '30'); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  });
+  await page.click('[data-ai]'); await page.waitForTimeout(320);
+  await inspect(page, `${tag}-erstellen`);
+  await step('Entwurf', async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [data-act=aiapply]'); assert.match(await page.locator('#sheet').innerText(), /Technik <b>/); });
+  await page.waitForTimeout(320); await inspect(page, `${tag}-entwurf`);
+  await step('Übernehmen', async () => { await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await has(page, /Dauerlauf/); });
+  await inspect(page, `${tag}-kalender`);
+  await page.click('[data-cal=season]'); await step('Ziel in der Saison', async () => has(page, /Schwimmen 30 %/)); await inspect(page, `${tag}-saison`);
   await page.context().close();
 }
 

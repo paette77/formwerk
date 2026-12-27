@@ -3,12 +3,14 @@ import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, st
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
+import { AI_SPORTS, AiError, AIMS, weekDraft } from './ai.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
+const AI_PER_DAY = 10; // Kostenbremse
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -116,6 +118,13 @@ function cleanRace(b, today) {
   if (!name) throw new BadRequest('Bitte einen Namen angeben.');
   const peak = numIn(b.peak, 1, 40) ?? RACE_TYPES[b.type].peak;
   return { date: b.date, type: b.type, name, peak, main: b.main !== false };
+}
+function cleanGoal(b) {
+  if (!Object.hasOwn(AIMS, b.aim)) throw new BadRequest('Bitte ein Ziel wählen.');
+  const focus = Object.fromEntries(AI_SPORTS.map(s => [s, Math.round(numIn(b.focus?.[s], 0, 100) ?? 0)]));
+  if (Object.values(focus).reduce((a, x) => a + x, 0) !== 100) throw new BadRequest('Die Schwerpunkte müssen zusammen 100 % ergeben.');
+  const sport = v => (AI_SPORTS.includes(v) ? v : '');
+  return { aim: b.aim, time: text(b.time, 40), weak: sport(b.weak), strong: sport(b.strong), focus, wishes: text(b.wishes, 500) };
 }
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 function cleanSession(s, now, today, tz) {
@@ -238,6 +247,12 @@ export class Store {
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
+    'PUT /v1/goal': async (q, b) => {
+      await this.db.put('goal', cleanGoal(b));
+      return json({ ok: true, summary: await this.summary() });
+    },
+    'POST /v1/ai-draft': (q, b) => this.aiDraft(b),
+    'POST /v1/ai-apply': (q, b) => this.aiApply(b),
     'POST /v1/week': (q, b) => this.saveWeek(b),
     'GET /v1/settings': async () => json({ settings: await this.settings() }),
     'PUT /v1/settings': async (q, b) => {
@@ -356,8 +371,9 @@ export class Store {
     return {
       ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, now, tz: this.tz }),
       settings,
+      goal: (await this.db.get('goal')) || null,
       status: {
-        now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, paused: !!meta.paused,
+        now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
@@ -438,6 +454,75 @@ export class Store {
     return json({ ok: true, summary: await this.summary() });
   }
 
+  // ---------- KI-Trainingsplan ----------
+  // Tage der Woche, die noch geplant werden können.
+  planDays(monday) {
+    const today = this.today(), { to } = calendarSpan(today);
+    if (!goodDate(monday, to) || mondayOf(monday) !== monday || addDays(monday, 6) < today) throw new BadRequest('Diese Woche lässt sich nicht planen.');
+    return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter(d => d >= today);
+  }
+
+  // Erzeugt nur einen Entwurf. Gespeichert wird erst beim Übernehmen.
+  async aiDraft(b) {
+    if (!this.env.ANTHROPIC_API_KEY) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    const dates = this.planDays(b.monday), today = this.today();
+    const hours = numIn(b.hours, 0.5, 40);
+    if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
+    const goal = await this.db.get('goal');
+    if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
+    const used = await this.db.get('ki');
+    const n = used?.date === today ? used.n : 0;
+    if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
+    await this.db.put('ki', { date: today, n: n + 1 });
+
+    const summary = await this.summary();
+    const week = summary.calendar.find(w => w.monday === b.monday);
+    const season = summary.season.weeks.find(w => w.monday === b.monday);
+    const race = summary.season.races.find(r => r.id === summary.season.main);
+    const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
+    const perSport = w => Object.fromEntries(AI_SPORTS.map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
+    const input = {
+      ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
+      schwerpunkte_prozent: goal.focus, 'wünsche': goal.wishes,
+      wettkampf: race ? { art: race.type, datum: race.date } : null,
+      phase: season ? (season.easy ? 'Entlastung' : season.phase) : null,
+      stunden_diese_woche: hours,
+      zu_planende_tage: dates.map(d => ({ datum: d, wochentag: new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' }) })),
+      diese_woche_schon_trainiert: perSport(week),
+      letzte_vier_wochen: past.map(perSport),
+    };
+    try {
+      const draft = await weekDraft({ apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, input, dates });
+      return json({ ok: true, summary: text(draft.summary, 600), units: this.cleanUnits(draft.units, dates) });
+    } catch (e) {
+      if (!(e instanceof AiError)) throw e;
+      console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
+      return fail(502, 'ai', e.message);
+    }
+  }
+
+  cleanUnits(units, dates) {
+    return list(units, 20).filter(u => isObj(u) && dates.includes(u.date) && AI_SPORTS.includes(u.sport)).map(u => ({
+      date: u.date, sport: u.sport, name: text(u.title ?? u.name, 80), note: text(u.note, 500),
+      dur: Math.round(numIn(u.minutes, 1, 1440) * 60 || numIn(u.dur, 0, 86400) || 0),
+      dist: Math.round(numIn(u.distance_m ?? u.dist, 0, 1_000_000) || 0),
+    })).sort((a, b) => a.date.localeCompare(b.date));
+  }
+
+  // Übernimmt den Entwurf. Frühere KI-Einheiten der Woche (ab heute) werden ersetzt, eigene bleiben.
+  async aiApply(b) {
+    const dates = this.planDays(b.monday);
+    const units = this.cleanUnits(b.units, dates);
+    if (!units.length) throw new BadRequest('Der Entwurf ist leer.');
+    const all = Object.values(await this.listAll('p:'));
+    if (all.length + units.length > 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');
+    await this.deleteKeys(all.filter(p => p.ai && dates.includes(p.date)).map(p => 'p:' + p.id));
+    const now = this.now(), put = {};
+    units.forEach((u, i) => { const id = crypto.randomUUID(); put['p:' + id] = { ...u, id, ai: true, created: now + i }; });
+    await this.putAll(put);
+    return json({ ok: true, summary: await this.summary() });
+  }
+
   // ---------- Datenschutz ----------
   async exportAll() {
     const values = async prefix => Object.values(await this.listAll(prefix));
@@ -447,7 +532,7 @@ export class Store {
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
-      settings: await this.settings(), heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+      settings: await this.settings(), goal: (await this.db.get('goal')) || null, aiRequests: (await this.db.get('ki')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
     });
   }
   async deleteEverything(b) {

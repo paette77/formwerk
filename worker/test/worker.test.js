@@ -1,7 +1,7 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { activity, setup } from './helpers.js';
+import { activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
@@ -142,6 +142,36 @@ await test('Saison: Wettkampf und Wochenziel', async () => {
   await s.post('/v1/week', { monday, hours: 6 });
   const x = (await s.get('/v1/export')).data; eq(x.races.length, 1); eq(x.weekTargets.length, 1);
   r = await s.post('/v1/race', { delete: race.id }); eq(r.data.summary.season.main, null);
+});
+await test('KI-Plan: Ziel, Entwurf, Übernehmen', async () => {
+  const s = setup(), monday = '2026-03-09';
+  const goal = { aim: 'time', time: 'unter 3 h', weak: 'swim', strong: 'ride', focus: { swim: 30, ride: 30, run: 30, strength: 10 }, wishes: 'kurz' };
+  eq((await s.post('/v1/ai-draft', { monday, hours: 6 })).status, 409);
+  const ai = fakeAI(s);
+  eq((await s.post('/v1/ai-draft', { monday, hours: 6 })).status, 400); // Ziel fehlt
+  eq((await s.call('PUT', '/v1/goal', { ...goal, focus: { swim: 90 } })).status, 400);
+  eq((await s.call('PUT', '/v1/goal', goal)).status, 200);
+  await s.post('/v1/checkin', { date: T, sick: true, feel: 1 });
+  let r = await s.post('/v1/ai-draft', { monday, hours: 6 }); eq(r.status, 200);
+  assert.deepEqual(r.data.units.map(u => [u.date, u.sport, u.dur, u.dist]), [[T, 'swim', 2700, 1800], ['2026-03-11', 'run', 2400, 0]]);
+  const { body, headers } = ai.calls[0];
+  eq(body.model, 'claude-opus-5-6'); eq(headers['x-api-key'], 'erfunden-ki');
+  // Keine Messwerte an die KI.
+  assert.doesNotMatch(body.messages[0].content, /hrv|rhr|puls|schlaf|gewicht|sick|krank|sleep|weight/i);
+  eq((await s.get('/v1/export')).data.plans.length, 0); // der Entwurf wird nicht gespeichert
+  await s.post('/v1/plan', { date: T, sport: 'ride', name: 'selbst', dur: 600 });
+  await s.post('/v1/ai-apply', { monday, units: r.data.units });
+  await s.post('/v1/ai-apply', { monday, units: r.data.units });
+  const x = (await s.get('/v1/export')).data;
+  assert.deepEqual(x.plans.map(p => p.name).sort(), ['Dauerlauf', 'Technik <b>', 'selbst']); eq(x.goal.aim, 'time'); eq(x.aiRequests.n, 1);
+  eq((await s.post('/v1/ai-draft', { monday: '2026-03-02', hours: 6 })).status, 400);
+  for (const [status, stop, error, text] of [[401, '', '', /Schlüssel/], [400, '', 'Your credit balance is too low', /Guthaben/], [529, '', '', /ausgelastet/], [200, 'refusal', '', /vollständigen/]]) {
+    Object.assign(ai, { status, stop, error });
+    const f = await s.post('/v1/ai-draft', { monday, hours: 6 }); eq(f.status, 502); assert.match(f.data.message, text);
+  }
+  Object.assign(ai, { status: 200, stop: 'end_turn' });
+  for (let i = 0; i < 5; i++) await s.post('/v1/ai-draft', { monday, hours: 6 });
+  eq((await s.post('/v1/ai-draft', { monday, hours: 6 })).status, 429);
 });
 await test('Planen: anlegen, verschieben, löschen', async () => {
   const s = setup();

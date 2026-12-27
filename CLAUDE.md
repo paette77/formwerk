@@ -10,9 +10,9 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `settings`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `settings`, `goal`, `ki`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
-- Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
+- Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
 - DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern.
 - Bei jedem App-Update `VERSION` in `app/app.js` und `CACHE` in `app/sw.js` erhöhen, bei Server-Updates `VERSION` in `worker/src/index.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
@@ -21,6 +21,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Der kostenlose Plan erlaubt 50 Anfragen nach außen je Aufruf. Der erste Abruf braucht rund 45.
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Keine medizinischen Aussagen oder Diagnosen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check) oder Namen schicken. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```

@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.4.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.5.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -51,11 +51,11 @@ applyTheme();
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
 
 // ---------- Server ----------
-async function api(method, path, body, { url = S.url, pass = S.pass } = {}) {
+async function api(method, path, body, { url = S.url, pass = S.pass, wait = 90000 } = {}) {
   let res, data = null;
   try {
     res = await fetch(url + path, {
-      method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout?.(90000),
+      method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout?.(wait),
       headers: { Authorization: 'Bearer ' + pass, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
@@ -298,7 +298,7 @@ function seasonView() {
     const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
     return `<li><button class="sweek ${current ? 'now' : ''}" data-target="${w.monday}"><span class="row"><span><b>${dayText(w.monday)}</b> <span class="soft small">${phaseName(w)}</span></span><span class="small">${w.monday <= S.data.today ? `${hours(w.done)} von ` : ''}${hours(w.target)}${w.own ? ' ✎' : ''}</span></span><span class="sbar" aria-hidden="true"><i class="goal" style="width:${w.target / top * 100}%"></i><i style="width:${w.done / top * 100}%"></i></span></button></li>`;
   }).join('');
-  return card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt Formwerk Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide')
+  return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt Formwerk Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide')
     + (main ? card(`<div class="stack"><h2>Wochen bis ${esc(main.name)}</h2><p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).</p><ul class="units">${rows}</ul></div>`, 'wide names') : '');
 }
 function raceSheet(r = {}) {
@@ -317,6 +317,49 @@ function targetSheet(monday) {
   openSheet(`Woche ab ${dayText(monday)}`, `<form id="target" class="stack" data-monday="${monday}"><p class="soft">${phaseName(w)}</p><label class="field">Ziel in Stunden<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${num(w.target / 3600, w.target % 3600 ? 1 : 0)}"></label>${ERR}<button class="btn main">Speichern</button>${w.own ? `<button type="button" class="btn" data-act="targetreset" data-monday="${monday}">Zurück zum Vorschlag</button>` : ''}</form>`);
 }
 async function post(path, body, message = 'Gespeichert') { const r = await api('POST', path, body); take(r.summary); render(); toast(message); }
+
+// ---------- KI-Trainingsplan ----------
+const AIMS = { finish: 'Gut ankommen', time: 'Zielzeit erreichen', improve: 'In einer Disziplin besser werden' };
+const TRI = ['swim', 'ride', 'run', 'strength'];
+// Vorschlag für die Schwerpunkte: die schwächste Sportart bekommt mehr, die stärkste weniger.
+function suggestFocus(weak, strong) {
+  const f = { swim: 20, ride: 40, run: 30, strength: 10 };
+  if (weak && weak !== strong) { const give = strong || TRI.filter(s => s !== weak).sort((a, b) => f[b] - f[a])[0]; f[weak] += 10; f[give] -= 10; }
+  return f;
+}
+const focusText = f => TRI.map(s => `${SPORTS[s]} ${f[s]} %`).join(' · ');
+let aiWeek = null, aiDraft = null;
+function goalCard() {
+  const g = S.data.goal;
+  return card(`<div class="stack"><h2>Ziel und Schwerpunkte</h2>${g ? `<p>${AIMS[g.aim] || ''}${g.time ? `: ${esc(g.time)}` : ''}</p><p class="soft small">${focusText(g.focus)}</p>` : '<p class="soft">Sag der KI, worauf du hinarbeitest.</p>'}<button class="btn" data-act="goal">${g ? 'Ändern' : 'Ziel eintragen'}</button></div>`, 'wide');
+}
+function goalSheet() {
+  const g = S.data.goal || { aim: 'finish', focus: suggestFocus('', '') };
+  const chips = (name, opts, cur) => `<div class="chips">${opts.map(([v, l]) => `<label class="chip"><input type="radio" name="${name}" value="${v}" ${v === cur ? 'checked' : ''}>${l}</label>`).join('')}</div>`;
+  const sports = [['', 'Keine'], ...TRI.slice(0, 3).map(s => [s, SPORTS[s]])];
+  openSheet('Dein Ziel', `<form id="goal" class="stack" style="gap:20px">
+    <fieldset><legend>Was willst du erreichen?</legend>${chips('aim', Object.entries(AIMS), g.aim)}</fieldset>
+    <label class="field">Zielzeit oder Zusatz (freiwillig)<input name="time" type="text" maxlength="40" autocomplete="off" placeholder="z. B. unter 3 Stunden" value="${esc(g.time || '')}"></label>
+    <fieldset><legend>Wo bist du am schwächsten?</legend>${chips('weak', sports, g.weak || '')}</fieldset>
+    <fieldset><legend>Wo bist du am stärksten?</legend>${chips('strong', sports, g.strong || '')}</fieldset>
+    <fieldset><legend>Schwerpunkte in Prozent (zusammen 100)</legend><div class="pair">${TRI.map(s => `<label class="field">${SPORTS[s]}<input name="f_${s}" type="text" inputmode="numeric" autocomplete="off" value="${g.focus[s]}"></label>`).join('')}</div></fieldset>
+    <label class="field">Wünsche (freiwillig)<textarea name="wishes" rows="3" maxlength="500" placeholder="z. B. dienstags nur 45 Minuten, kein Schwimmen am Montag">${esc(g.wishes || '')}</textarea></label>
+    <p class="soft small">Die Wünsche gehen an die KI. Schreib dort nichts über deine Gesundheit hinein.</p>
+    <div class="foot">${ERR}<button class="btn main">Speichern</button></div></form>`);
+}
+function aiSheet(monday) {
+  aiWeek = monday;
+  if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`);
+  if (!S.data.goal) return goalSheet();
+  const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
+  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}</p>
+    <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase und deine Trainingszeiten. Keine Messwerte wie HRV, Puls oder Schlaf.</p>${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+}
+function draftSheet() {
+  const rows = aiDraft.units.map(u => `<li class="unit s-${sportKey(u.sport)}">${lines(sportKey(u.sport), u.name, `${dayText(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${info(u.sport, u)}`, esc(u.note))}</li>`).join('');
+  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p><ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button><button class="btn" data-act="close">Verwerfen</button></div>`);
+}
 
 const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
 
@@ -342,7 +385,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>`, 'wide')
+    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}`, 'wide')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -520,6 +563,26 @@ const forms = {
     }
     if (await submit(btn, sheetErr(), () => sendCheck({ sore, pain, feel: +d.get('feel'), alc: d.has('alc'), stress: d.has('stress'), sick: d.has('sick'), sleepEst }))) closeSheet();
   },
+  async goal(f, btn) {
+    const d = new FormData(f), focus = Object.fromEntries(TRI.map(s => [s, Number(d.get('f_' + s).trim() || 0)]));
+    if (!Object.values(focus).every(v => Number.isInteger(v) && v >= 0) || TRI.reduce((a, s) => a + focus[s], 0) !== 100) { sheetErr().textContent = 'Die Schwerpunkte müssen ganze Zahlen sein und zusammen 100 ergeben.'; return; }
+    const body = { aim: d.get('aim'), time: d.get('time'), weak: d.get('weak'), strong: d.get('strong'), wishes: d.get('wishes'), focus };
+    if (await submit(btn, sheetErr(), async () => { const r = await api('PUT', '/v1/goal', body); take(r.summary); render(); toast('Gespeichert'); })) closeSheet();
+  },
+  async ai(f, btn) {
+    const hours = decimal(f.hours.value);
+    if (!(hours >= 0.5 && hours <= 40)) { sheetErr().textContent = 'Bitte zwischen 0,5 und 40 Stunden angeben.'; return; }
+    const box = sheetErr();
+    btn.disabled = true; btn.textContent = 'Die KI plant, bis zu zwei Minuten …'; box.textContent = '';
+    try {
+      const r = await api('POST', '/v1/ai-draft', { monday: aiWeek, hours }, { wait: 180000 });
+      if (!box.isConnected) return; // Fenster inzwischen geschlossen
+      aiDraft = { ...r, monday: aiWeek }; draftSheet();
+    } catch (e) {
+      if (box.isConnected) box.textContent = e.message; else toast(e.message);
+      btn.disabled = false; btn.textContent = 'Entwurf erstellen';
+    }
+  },
   async race(f, btn) {
     const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
     if (peak !== null && !(peak >= 1 && peak <= 40)) { sheetErr().textContent = 'Bitte zwischen 1 und 40 Stunden angeben.'; return; }
@@ -568,10 +631,11 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele geplante Einheiten (mit Titel und Notiz), Wettkämpfe und Wochenziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele geplante Einheiten (mit Titel und Notiz), Wettkämpfe und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
+  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
-  <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Sonst bekommt niemand etwas.</p>
+  <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
@@ -595,6 +659,8 @@ const actions = {
   weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
   plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   race: () => raceSheet(),
+  goal: goalSheet,
+  aiapply: async b => { if (await submit(b, sheetErr(), () => post('/v1/ai-apply', { monday: aiDraft.monday, units: aiDraft.units }, 'Übernommen'))) closeSheet(); },
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
   privacy: () => openSheet('Datenschutz', PRIVACY),
@@ -630,6 +696,7 @@ document.addEventListener('click', e => {
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);
+  else if (d.ai) aiSheet(d.ai);
   else if (d.week) { S.week += +d.week; render(); }
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
@@ -648,6 +715,7 @@ document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[
 document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
 document.addEventListener('dragend', () => { dragId = null; });
 document.addEventListener('change', e => {
+  if (e.target.name === 'weak' || e.target.name === 'strong') { const f = e.target.form, v = suggestFocus(f.weak.value, f.strong.value); TRI.forEach(s => { f['f_' + s].value = v[s]; }); }
   if (e.target.name === 'type') { const f = e.target.form, v = f.peak.value.trim(); if (!v || Object.values(RACES).some(r => String(r[1]) === v)) f.peak.value = RACES[e.target.value][1]; } if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
 
 // Ziehen zum Aktualisieren

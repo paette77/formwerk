@@ -101,3 +101,22 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
   };
   return { clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
 }
+
+// Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen.
+export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) {
+  s.env.ANTHROPIC_API_KEY = 'erfunden-ki';
+  const ai = { calls: [], status, stop, error }, garmin = s.store.http;
+  s.store.http = async (url, init) => {
+    if (!url.startsWith('https://api.anthropic.com/')) return garmin(url, init);
+    const body = JSON.parse(init.body);
+    ai.calls.push({ headers: init.headers, body });
+    if (ai.status !== 200) return new Response(JSON.stringify({ error: { message: ai.error } }), { status: ai.status });
+    const [a, b = a] = body.output_config.format.schema.properties.units.items.properties.date.enum;
+    const plan = { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: [
+      { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 1800, note: 'Locker einschwimmen, dann Technikübungen.' },
+      { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.' },
+      { date: '1999-01-01', sport: 'run', title: 'falsch', minutes: 40, distance_m: 0, note: '' }] };
+    return new Response(JSON.stringify({ stop_reason: ai.stop, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(plan) }] }));
+  };
+  return ai;
+}

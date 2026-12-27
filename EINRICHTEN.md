@@ -86,6 +86,19 @@ Steht irgendwo ein Strich, obwohl Garmin Connect einen Wert zeigt, oder ist ein 
 | „Warte auf die Nacht“ | Garmin Connect kurz öffnen, bis die Uhr übertragen hat. Dann in Formwerk nach unten ziehen. |
 | „Basis wird aufgebaut“ | Normal, bis 5 Nächte da sind. Bis 14 Nächte steht „vorläufig“ dabei. |
 
+## KI-Trainingsplan (freiwillig, kostet Geld)
+
+Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 US-Cent je Entwurf (geschätzt).
+
+1. Öffne **platform.claude.com** und lege ein Konto an. Es ist getrennt von einem Konto bei claude.ai.
+2. Lade unter **Billing** ein kleines Guthaben auf, zum Beispiel 5 US-Dollar. Schalte automatisches Aufladen nicht ein, dann kann nie mehr als das Guthaben weg sein.
+3. Erstelle unter **API keys** einen Schlüssel und kopiere ihn.
+4. Öffne **dash.cloudflare.com**, deinen Worker **formwerk**, **Einstellungen**, **Variablen und Geheimnisse**.
+5. Füge **ANTHROPIC_API_KEY** als **Secret** hinzu und speichere.
+6. In der App: **Kalender**, dann **KI-Plan für diese Woche**.
+
+Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
+
 ## Datenschutz
 
 - **Mitnehmen:** „Mehr“, dann „Daten exportieren“. Die Datei enthält Gesundheitsdaten, bewahre sie sicher auf.
