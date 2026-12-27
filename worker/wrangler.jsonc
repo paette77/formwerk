@@ -4,6 +4,8 @@
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
   "preview_urls": false,
+  // Die App selbst. Alles, was dort nicht liegt (/v1/…, /test), beantwortet src/index.js.
+  "assets": { "directory": "../app" },
   // Keine Protokolle bei Cloudflare speichern (Datenschutz).
   "observability": { "enabled": false },
   "vars": {

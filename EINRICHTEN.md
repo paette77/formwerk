@@ -8,7 +8,7 @@ Die Seiten von GitHub, Cloudflare und Garmin sind teils englisch und ändern sic
 
 ## 1. Dateien zu GitHub hochladen (am PC)
 
-GitHub bewahrt den Programmcode auf und zeigt später die App an.
+GitHub bewahrt den Programmcode auf. Cloudflare holt ihn sich von dort.
 
 1. Erstelle ein Konto auf `github.com`. Dein Benutzername wird Teil der App-Adresse.
 2. Tippe auf **New repository**. Name: `formwerk`. Wähle **Public** (nötig für die kostenlose App-Seite) und dann **Create repository**.
@@ -56,25 +56,30 @@ Speichere mit **Deploy**.
 
 ## 6. Testseite prüfen
 
-1. Öffne deine Server-Adresse in Safari.
+1. Öffne deine Server-Adresse mit `/test` am Ende in Safari.
 2. Gib das App-Passwort ein und tippe auf **7 Tage laden**.
 3. Vergleiche die Tabelle mit Garmin Connect: Stimmen HRV, Ruhepuls und Schlaf?
 
 Steht irgendwo ein Strich, obwohl Garmin Connect einen Wert zeigt, oder ist ein Abruf rot? Dann sag Claude, welcher Wert fehlt, und schick nur die **Feldnamen** aus den Rohdaten, zum Beispiel `lastNightAvg`. Die Zahlen sind Gesundheitsdaten und werden dafür nicht gebraucht.
 
-## 7. App-Seite einschalten
+## 7. App auf den Home-Bildschirm
 
-1. Öffne bei GitHub dein Projekt, dann **Settings** und **Pages**.
-2. Wähle bei **Source** „Deploy from a branch“, dann Branch **main** und Ordner **/docs**. Tippe auf **Save**.
-3. Nach ein bis zwei Minuten läuft die App unter `https://dein-github-name.github.io/formwerk/`.
-
-## 8. App auf den Home-Bildschirm
-
-1. Öffne diese Adresse in **Safari**.
+1. Öffne deine Server-Adresse in **Safari**, zum Beispiel `https://formwerk.dein-name.workers.dev`.
 2. Tippe auf das Teilen-Symbol und auf **Zum Home-Bildschirm**.
-3. Öffne Formwerk **über das neue Symbol** und gib erst dort Server-Adresse und App-Passwort ein.
+3. Öffne Formwerk **über das neue Symbol** und melde dich erst dort mit dem App-Passwort an.
 4. Beim ersten Mal lädt der Server 120 Tage. Das kann bis zu einer Minute dauern.
 5. Sieh unter **Mehr**, Abschnitt „Datenschutz“ nach. Dort muss stehen: **Speicherort der Datenbank: EU**.
+
+Das Passwort wird nicht gespeichert. Du bleibst angemeldet, solange du die App mindestens alle 60 Tage öffnest, höchstens ein Jahr.
+
+## Umzug von der GitHub-Adresse (ab Version 1.6.1)
+
+Früher lief die App unter `https://dein-github-name.github.io/formwerk/`. Dort liegt das Passwort lesbar im Browser. So wechselst du:
+
+1. Richte die App wie in Schritt 7 unter der Server-Adresse ein. Deine Daten sind sofort da, denn sie liegen auf dem Server.
+2. Öffne die alte App, dann **Mehr** und **Von diesem Gerät trennen**. Lösche danach das alte Symbol.
+3. Wiederhole das auf jedem Gerät.
+4. Ändere zum Schluss bei Cloudflare das `APP_PASSWORD` (Schritt 5). Danach meldest du dich überall einmal neu an. Eine verbundene Trainings-App braucht ebenfalls das neue Passwort.
 
 ## Wenn etwas nicht klappt
 
@@ -83,6 +88,7 @@ Steht irgendwo ein Strich, obwohl Garmin Connect einen Wert zeigt, oder ist ein 
 | „Keine Verbindung zum Server“ | Adresse prüfen. Meist ist der Platzhalter in `worker/wrangler.jsonc` noch da oder hat ein `/` zu viel. Nach einer Änderung baut Cloudflare den Server von selbst neu. |
 | „Auf dem Server fehlt das Passwort“ | Schritt 5 wiederholen, Name genau `APP_PASSWORD`. |
 | „Garmin-Schlüssel ist abgelaufen“ | Neuen Schlüssel erstellen (Schritt 3), bei Cloudflare ersetzen (Schritt 5), dann „Mehr“ und „Garmin neu laden“. |
+| „Zu viele falsche Passwörter“ | 15 Minuten warten. Bereits angemeldete Geräte sind nicht betroffen. |
 | „Warte auf die Nacht“ | Garmin Connect kurz öffnen, bis die Uhr übertragen hat. Dann in Formwerk nach unten ziehen. |
 | „Basis wird aufgebaut“ | Normal, bis 5 Nächte da sind. Bis 14 Nächte steht „vorläufig“ dabei. |
 
@@ -102,7 +108,8 @@ Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 ## Datenschutz
 
 - **Mitnehmen:** „Mehr“, dann „Daten exportieren“. Die Datei enthält Gesundheitsdaten, bewahre sie sicher auf.
-- **Löschen:** „Mehr“, dann „Alles löschen“. Das leert die Datenbank und dieses Gerät. Auf weiteren Geräten tippst du zusätzlich auf „Von diesem Gerät trennen“.
+- **Löschen:** „Mehr“, dann „Alles löschen“. Das leert die Datenbank und dieses Gerät. Alle Geräte werden dabei abgemeldet. Dort verschwinden die Werte, sobald Formwerk mit Internet geöffnet wird.
 - **Ganz aufhören:** nach dem Löschen auch den Garmin-Schlüssel bei Garmin entfernen und den Worker bei Cloudflare löschen.
 - Cloudflare kann technische Sicherungen noch bis zu 30 Tage aufbewahren.
-- Betreibst du unter demselben GitHub-Konto weitere Seiten, können diese technisch auf den Gerätespeicher von Formwerk zugreifen. Veröffentliche dort nur Seiten, denen du vertraust.
+- **Gerät verloren:** „Mehr“, dann „Alle Geräte abmelden“. Ändere danach `APP_PASSWORD` bei Cloudflare.
+- Nutzt du noch die alte GitHub-Adresse: Andere Seiten unter demselben GitHub-Konto können dort technisch auf den Gerätespeicher von Formwerk zugreifen. Wechsle deshalb zur Server-Adresse.

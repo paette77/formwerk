@@ -1,7 +1,10 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.6.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.6.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
+// Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
+// Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
+const OWN = !location.hostname.includes('github.io');
 
 // ---------- Kleine Helfer ----------
 const $ = s => document.querySelector(s);
@@ -36,10 +39,11 @@ const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON
 
 // ---------- Zustand ----------
 const S = {
-  url: mem.get('url'), pass: mem.get('pass'), data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, calMode: 'week', range: 30,
+  url: OWN ? location.origin : mem.get('url'), pass: OWN ? null : mem.get('pass'), login: OWN && mem.get('login') === '1', note: '', data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, calMode: 'week', range: 30,
   loading: false, offline: false, auth: true, problem: null, run: 0,
 };
 try { S.data = JSON.parse(mem.get('last')); } catch { S.data = null; }
+const signedIn = () => (OWN ? S.login : !!(S.url && S.pass)); // angemeldet oder verbunden
 
 function applyTheme() {
   const want = mem.get('theme') || 'dark';
@@ -55,19 +59,20 @@ async function api(method, path, body, { url = S.url, pass = S.pass, wait = 9000
   let res, data = null;
   try {
     res = await fetch(url + path, {
-      method, cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout?.(wait),
-      headers: { Authorization: 'Bearer ' + pass, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      method, cache: 'no-store', credentials: OWN ? 'same-origin' : 'omit', signal: AbortSignal.timeout?.(wait),
+      headers: { ...(OWN ? {} : { Authorization: 'Bearer ' + pass }), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch { throw Object.assign(new Error('Keine Verbindung zum Server.'), { offline: true }); }
   try { data = await res.json(); } catch { /* keine lesbare Antwort */ }
+  if (OWN && res.status === 401 && path !== '/v1/login' && S.login) { forget(true); S.note = data?.message || 'Bitte melde dich neu an.'; $('#connect')?.remove(); render(); }
   if (!res.ok || !data) throw Object.assign(new Error(data?.message || 'Der Server antwortet nicht richtig.'), { status: res.status });
   return data;
 }
 function take(summary) { S.data = summary; mem.set('last', JSON.stringify(summary)); }
 
 async function load(force) {
-  if (!S.url || S.loading) return;
+  if (!signedIn() || S.loading) return;
   const run = S.run;
   S.loading = true; render();
   try {
@@ -541,7 +546,7 @@ const views = {
   more() {
     const g = S.data.settings, st = S.data.status, theme = mem.get('theme') || 'dark';
     const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
-    return head('Mehr', stand()) + banner() + profileCard() + zonesCard()
+    return head('Mehr', stand()) + banner() + (!OWN && st.ownApp ? card('<div class="stack"><div><h2>Formwerk hat eine neue Adresse</h2><p class="soft">Dort ist deine Anmeldung besser geschützt.</p></div><button class="btn main" data-act="move">So wechselst du</button></div>') : '') + profileCard() + zonesCard()
       + card(`<div class="stack"><h2>Ziele</h2>${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`)
       + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
       + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
@@ -555,13 +560,17 @@ const views = {
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
       + card(`<div class="stack"><h2>Datenschutz</h2><p class="soft small">Speicherort der Datenbank: ${st.region === 'eu' ? 'EU' : 'nicht bestätigt'}</p><button class="btn" data-act="privacy">Datenschutzhinweis</button><button class="btn" data-act="export">Daten exportieren</button><button class="btn t-red" data-act="wipe">Alles löschen</button></div>`)
-      + card(`<div class="stack"><h2>Verbindung</h2><p class="soft small names">${esc(S.url)}</p><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p><button class="btn" data-act="refetch">Garmin neu laden</button><button class="btn" data-act="disconnect">Von diesem Gerät trennen</button></div>`)
+      + card(`<div class="stack"><h2>Verbindung</h2><p class="soft small names">${esc(S.url)}</p><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p><button class="btn" data-act="refetch">Garmin neu laden</button>${OWN ? `<p class="soft small">Angemeldete Geräte: ${num(st.logins)}</p><button class="btn" data-act="disconnect">Auf diesem Gerät abmelden</button><button class="btn" data-act="logoutall">Alle Geräte abmelden</button>` : '<button class="btn" data-act="disconnect">Von diesem Gerät trennen</button>'}</div>`)
       + `<p class="soft small" style="text-align:center">Formwerk ${VERSION}, Server ${esc(st.version)}</p>`;
   },
 };
 const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stats', 'Analyse', 'chart'], ['sleep', 'Schlaf', 'moon'], ['more', 'Mehr', 'more']];
 
 function startView() {
+  if (OWN) return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>Formwerk</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
+    ${S.note ? `<div class="banner info" role="status"><p>${esc(S.note)}</p></div>` : ''}
+    <form class="card stack" id="connect"><label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Anmelden</button></form>
+    <p class="soft small">Das Passwort wird nicht gespeichert. Du bleibst angemeldet, solange du Formwerk mindestens alle 60 Tage öffnest, höchstens ein Jahr. Formwerk verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
   return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>Formwerk</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     <form class="card stack" id="connect"><label class="field">Server-Adresse<input name="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="formwerk.name.workers.dev" value="${esc(S.url || '')}" required></label>
     <label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Verbinden</button></form>
@@ -573,7 +582,7 @@ function emptyView() {
     : banner() || card('<h2>Noch keine Daten</h2>'));
 }
 function render() {
-  const main = $('#main'), start = !S.url || !S.pass;
+  const main = $('#main'), start = !signedIn();
   if (start && $('#connect')) return; // Eingaben nicht überschreiben
   const open = [...main.querySelectorAll('details')].map(d => d.open);
   main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty');
@@ -608,7 +617,7 @@ async function submit(button, errorBox, work) {
   const label = button.textContent; button.disabled = true; button.textContent = 'Einen Moment …';
   if (errorBox) errorBox.textContent = '';
   try { await work(); return true; } catch (e) {
-    const text = e.status === 401 ? 'Das Passwort stimmt nicht.' : e.message;
+    const text = e.message;
     if (errorBox?.isConnected) errorBox.textContent = text; else toast(text);
     return false;
   } finally { button.disabled = false; button.textContent = label; }
@@ -635,6 +644,13 @@ async function sendCheck(body) { const r = await api('POST', '/v1/checkin', { da
 
 const forms = {
   async connect(f, btn) {
+    if (OWN) {
+      if (await submit(btn, f.querySelector('.error'), () => api('POST', '/v1/login', { password: f.pass.value }))) {
+        S.login = true; S.note = ''; S.auth = true; S.run++; S.loading = false; mem.set('login', '1');
+        f.remove(); S.tab = 'home'; scrollTo(0, 0); load();
+      }
+      return;
+    }
     let url = f.url.value.trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(url)) url = 'https://' + url;
     const box = f.querySelector('.error');
@@ -737,7 +753,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt).
-function forget() { S.run++; mem.wipe(); Object.assign(S, { url: null, pass: null, data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { const theme = mem.get('theme'); S.run++; mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -759,9 +775,9 @@ const PRIVACY = `<div class="text">
   <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name und nichts aus deinem Athletenprofil. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
-  <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
-  <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
-  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
+  <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
+  <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
+  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
 
@@ -805,11 +821,16 @@ const actions = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(exportFile); a.download = exportFile.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten und Wettkämpfe.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten und Wettkämpfe.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
-  disconnect: () => openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
-  disconnect2: () => { exportFile = null; forget(); },
+  disconnect: () => OWN ? openSheet('Abmelden?', `<p>Die Anmeldung und alle Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${ERR}<button class="btn main" data-act="logout">Abmelden</button><button class="btn" data-act="close">Abbrechen</button>`) : openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
+  disconnect2: () => forget(),
+  logout: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/logout', {}); forget(); toast('Abgemeldet'); }),
+  logoutall: () => openSheet('Alle Geräte abmelden?', `<p>Alle Geräte brauchen danach wieder das Passwort, auch dieses. Auf anderen Geräten verschwinden die gespeicherten Werte, sobald Formwerk dort mit Internet geöffnet wird.</p><p>Hast du ein Gerät verloren? Dann ändere danach auch das Passwort bei Cloudflare (<b>APP_PASSWORD</b>). Erst damit endet der Zugang über die bisherige GitHub-Adresse.</p>${ERR}<button class="btn danger" data-act="logoutall2">Alle Geräte abmelden</button><button class="btn" data-act="close">Abbrechen</button>`),
+  logoutall2: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/logout-all', {}); forget(); toast('Alle Geräte abgemeldet'); }),
+  move: () => openSheet('Zur neuen Adresse wechseln', `<div class="text"><p>Dort liegt dein Passwort nicht mehr im Browser. Deine Daten bleiben auf dem Server, du musst nichts übertragen.</p><ol><li>Kopiere die Adresse und öffne sie im Browser, am iPhone in Safari.</li><li>Füge Formwerk dort zum Home-Bildschirm hinzu.</li><li>Öffne das neue Symbol und melde dich mit deinem Passwort an.</li><li>Läuft alles, tippe hier unter „Mehr“ auf „Von diesem Gerät trennen“ und lösche das alte Symbol.</li></ol></div><p class="names"><b>${esc(S.url)}</b></p><button class="btn main" data-act="copyurl">Adresse kopieren</button><button class="btn" data-act="close">Schließen</button>`),
+  copyurl: async () => { try { await navigator.clipboard.writeText(S.url); toast('Adresse kopiert'); } catch { toast('Bitte die Adresse von Hand kopieren.'); } },
 };
 
 // ---------- Ereignisse ----------
@@ -854,9 +875,9 @@ addEventListener('touchmove', e => { if (pullY === null) return; pullD = scrollY
 for (const t of ['touchend', 'touchcancel']) addEventListener(t, () => { if (pullY !== null) { if (t === 'touchend' && pullD > 90) load(true); pullShow(0); } pullY = null; });
 
 let hiddenAt = 0;
-document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (Date.now() - hiddenAt > 5000 && S.pass) load(); });
-addEventListener('online', () => { if (S.pass) load(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenAt = Date.now(); else if (Date.now() - hiddenAt > 5000 && signedIn()) load(); });
+addEventListener('online', () => { if (signedIn()) load(); });
 
 render();
-if (S.pass) load();
+if (signedIn()) load();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Modus geht es auch */ });

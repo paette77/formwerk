@@ -1,7 +1,7 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { activity, setup, fakeAI } from './helpers.js';
+import { PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
@@ -27,6 +27,70 @@ await test('Anmeldung', async () => {
   eq(s.seen.jurisdiction, 'eu'); eq(p.data.region, 'eu');
   eq((await s.get('/v1/quatsch')).status, 404); eq((await s.get('/cron')).status, 404);
 });
+const SITE = 'https://server.test', DAY = 1440;
+const browser = s => {
+  const b = { cookie: '' };
+  b.call = async (method, path, body, headers = {}) => {
+    const r = await s.send(new Request(SITE + path, { method, headers: { ...(b.cookie && { Cookie: b.cookie }), ...(method !== 'GET' && { Origin: SITE }), ...headers }, body: body && JSON.stringify(body) }));
+    b.set = r.headers.get('Set-Cookie'); if (b.set) b.cookie = b.set.split(';')[0];
+    return { status: r.status, data: await r.json(), headers: r.headers };
+  };
+  b.login = (password = PASSWORD, headers) => b.call('POST', '/v1/login', { password }, headers);
+  return b;
+};
+await test('Anmeldung mit Cookie', async () => {
+  const s = setup(), b = browser(s);
+  eq((await b.call('GET', '/v1/ping')).status, 401);
+  eq((await b.login('falsch')).status, 401); eq(b.set, null);
+  eq((await b.login(PASSWORD, { Origin: 'https://boese.test' })).status, 403);
+  eq((await b.login(PASSWORD, { Origin: 'https://app.test' })).status, 403);
+  eq((await b.login(5)).status, 401);
+  const r = await b.login(); eq(r.status, 200);
+  assert.match(b.set, /^__Host-formwerk=[0-9a-f]{64}; Path=\/; Max-Age=5184000; Secure; HttpOnly; SameSite=Strict$/);
+  const token = b.cookie.split('=')[1]; assert.ok(!JSON.stringify(r.data).includes(token));
+  assert.ok(!JSON.stringify([...s.storage.map]).includes(token), 'Schlüssel darf nicht gespeichert sein'); assert.ok(!JSON.stringify([...s.storage.map]).includes(PASSWORD));
+  const sum = await b.call('GET', '/v1/summary'); eq(sum.status, 200); eq(sum.data.status.logins, 1); eq(sum.data.status.ownApp, true); eq(b.set, null);
+  // Schreiben nur von der eigenen Seite
+  eq((await b.call('POST', '/v1/checkin', { feel: 2 }, { Origin: 'https://boese.test' })).status, 403);
+  eq((await b.call('POST', '/v1/checkin', { feel: 2 }, { Origin: 'https://app.test' })).status, 403);
+  eq((await s.send(new Request(SITE + '/v1/delete-all', { method: 'POST', headers: { Cookie: b.cookie }, body: '{"confirm":"ALLES LÖSCHEN"}' }))).status, 403);
+  eq((await b.call('POST', '/v1/checkin', { feel: 2 })).status, 200);
+  // Ein falsches Passwort gewinnt nicht durch ein gültiges Cookie
+  eq((await b.call('GET', '/v1/ping', null, { Authorization: 'Bearer falsch' })).status, 401);
+  const x = (await b.call('GET', '/v1/export')).data; eq(x.logins.length, 1); assert.deepEqual(Object.keys(x.logins[0]).sort(), ['created', 'last', 'until']);
+  // Abmelden: Das alte Cookie gilt auch dann nicht mehr, wenn es jemand kopiert hat
+  const old = b.cookie; eq((await b.call('POST', '/v1/logout', {})).status, 200); assert.match(b.set, /Max-Age=0/);
+  b.cookie = old; eq((await b.call('GET', '/v1/ping')).status, 401);
+});
+await test('Anmeldung läuft ab und wird verlängert', async () => {
+  const s = setup(), b = browser(s); await b.login();
+  s.later(59 * DAY); eq((await b.call('GET', '/v1/ping')).status, 200); assert.match(b.set, /Max-Age=5184000/);
+  s.later(59 * DAY); eq((await b.call('GET', '/v1/ping')).status, 200);
+  s.later(61 * DAY); eq((await b.call('GET', '/v1/ping')).status, 401);
+  await b.login(); for (let i = 0; i < 7; i++) { s.later(50 * DAY); eq((await b.call('GET', '/v1/ping')).status, 200); }
+  assert.match(b.set, /Max-Age=1296000/); s.later(16 * DAY); eq((await b.call('GET', '/v1/ping')).status, 401); // höchstens ein Jahr
+  await b.login(); eq([...s.storage.map.keys()].filter(k => k.startsWith('l:')).length, 1); // Abgelaufenes ist aufgeräumt
+});
+await test('Alle Geräte abmelden, Passwort ändern, alles löschen', async () => {
+  const s = setup(), a = browser(s), b = browser(s); await a.login(); await b.login();
+  eq((await a.call('GET', '/v1/ping')).status, 200);
+  await a.call('POST', '/v1/logout-all', {}); eq((await b.call('GET', '/v1/ping')).status, 401);
+  eq((await s.get('/v1/ping')).status, 200); // Trainings-App mit Passwort bleibt verbunden
+  await a.login(); s.env.APP_PASSWORD = 'neues-passwort'; eq((await a.call('GET', '/v1/ping')).status, 401); s.env.APP_PASSWORD = PASSWORD;
+  await a.login(); await b.login(); eq((await a.call('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' })).status, 200); assert.match(a.set, /Max-Age=0/);
+  assert.deepEqual([...s.storage.map.keys()], ['meta']); eq((await b.call('GET', '/v1/ping')).status, 401);
+  for (let i = 0; i < 25; i++) { s.later(1); await b.login(); } eq([...s.storage.map.keys()].filter(k => k.startsWith('l:')).length, 20);
+});
+await test('Sperre nach zehn verschiedenen falschen Passwörtern', async () => {
+  const s = setup(), b = browser(s), c = browser(s); await c.login();
+  const wrong = p => s.call('GET', '/v1/ping', undefined, { Authorization: 'Bearer ' + p });
+  await Promise.all(Array.from({ length: 12 }, () => wrong('altes-geraet'))); eq((await s.get('/v1/ping')).status, 200); // immer dasselbe zählt einmal
+  await Promise.all(Array.from({ length: 9 }, (_, i) => wrong('x' + i)));
+  const r = await b.login(); eq(r.status, 429); assert.match(r.data.message, /15 Minuten/); eq((await s.get('/v1/ping')).status, 429);
+  eq((await c.call('GET', '/v1/ping')).status, 200); // angemeldete Geräte bleiben angemeldet
+  assert.ok(!JSON.stringify([...s.storage.map]).includes('altes-geraet'));
+  s.later(16); eq((await b.login()).status, 200);
+});
 await test('Cloudflare erlaubt in index.js nur Klassen und Handler als Export', async () => {
   assert.deepEqual(Object.keys(await import('../src/index.js')).sort(), ['Store', 'default']);
 });
@@ -36,7 +100,7 @@ await test('CORS und Kopfzeilen', async () => {
   eq(good.status, 204); eq(good.headers.get('Access-Control-Allow-Origin'), 'https://app.test');
   const bad = await s.call('GET', '/v1/ping', undefined, { Origin: 'https://boese.test' });
   eq(bad.headers.get('Access-Control-Allow-Origin'), null); eq(bad.headers.get('Cache-Control'), 'no-store');
-  assert.match((await s.get('/')).text, /Testseite/);
+  assert.match((await s.get('/test')).text, /Testseite/);
 });
 await test('Erster Abruf: 120 Tage, unter 50 Anfragen', async () => {
   const s = setup({ garmin: { nights: 200, acts: [activity(1, '2026-03-08', '10:00', 'road_biking', 60)] } });
@@ -269,6 +333,6 @@ await test('docs/ ist eine genaue Kopie von app/', () => {
   const a = files('app/'); assert.deepEqual(files('docs/').filter(f => f !== '.nojekyll'), a);
   for (const f of a) assert.ok(readFileSync(new URL('app/' + f, root)).equals(readFileSync(new URL('docs/' + f, root))), f + ' ist verschieden');
   // Die Offline-Liste muss jede Datei kennen.
-  const sw = readFileSync(new URL('app/sw.js', root), 'utf8'); for (const f of a) if (!/^(sw\.js|.*\.txt)$/.test(f)) assert.ok(sw.includes(f), f + ' fehlt in sw.js');
+  const sw = readFileSync(new URL('app/sw.js', root), 'utf8'); for (const f of a) if (!/^(sw\.js|_headers|.*\.txt)$/.test(f)) assert.ok(sw.includes(f), f + ' fehlt in sw.js');
 });
 console.log(`Server: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

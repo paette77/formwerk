@@ -2,17 +2,21 @@
 import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
+import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, text } from './input.js';
 import { cleanTimes, mergeProfile } from './profile.js';
 import { AI_SPORTS, AiError, AIMS, weekDraft } from './ai.js';
 
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
 const AI_PER_DAY = 10; // Kostenbremse
+const DAY = 1440 * MIN;
+const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
+const WRONG_MAX = 10, WRONG_WINDOW = 60 * MIN, LOCK = 15 * MIN; // Sperre nach zehn verschiedenen falschen Passwörtern
 
 const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
@@ -20,30 +24,18 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 const fail = (status, error, message) => json({ error, message }, status);
 
 // ---------- Worker ----------
-async function samePassword(given, expected) {
-  const hash = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)));
-  const [a, b] = await Promise.all([hash(given), hash(expected)]);
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
-  return diff === 0;
-}
 // Der Speicher liegt fest in der EU. „eu“ nie ändern: sonst entsteht ein neuer, leerer Speicher.
 const storeOf = env => { const ns = env.STORE.jurisdiction('eu'); return ns.get(ns.idFromName('formwerk')); };
 
 async function api(request, env) {
   if (!env.APP_PASSWORD) return fail(503, 'setup', 'Auf dem Server fehlt das Passwort (APP_PASSWORD).');
-  const given = (request.headers.get('Authorization') || '').replace(/^Bearer /, '');
-  if (!await samePassword(given, env.APP_PASSWORD)) {
-    await new Promise(r => setTimeout(r, 800));
-    return fail(401, 'auth', 'Das Passwort stimmt nicht.');
-  }
   return storeOf(env).fetch(request);
 }
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === '/') return page();
+    if (url.pathname === '/test') return page(); // „/“ und die übrigen App-Dateien liefert Cloudflare direkt aus (assets in wrangler.jsonc)
     if (!url.pathname.startsWith('/v1/')) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
     const origin = request.headers.get('Origin');
     const cors = origin && origin === env.ALLOWED_ORIGIN ? {
@@ -184,6 +176,20 @@ export class Store {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/cron') { await this.refresh('cron'); return json({ ok: true }); }
+      if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request, url);
+      const access = await this.access(request, url);
+      if (access.denied) return access.denied;
+      const res = await this.handle(request, url, access.key);
+      if (access.cookie && !res.headers.has('Set-Cookie')) res.headers.append('Set-Cookie', access.cookie);
+      return res;
+    } catch (e) {
+      if (e instanceof BadRequest) return fail(400, 'invalid', e.message);
+      console.error(e?.stack); // nur der Programmfehler, keine Werte
+      return fail(500, 'server', 'Auf dem Server ist etwas schiefgegangen.');
+    }
+  }
+  async handle(request, url, loginKey) {
+    try {
       const handler = this.routes[`${request.method} ${url.pathname}`];
       if (!handler) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
       let body = {};
@@ -193,7 +199,7 @@ export class Store {
         try { body = raw ? JSON.parse(raw) : {}; } catch { throw new BadRequest('Die Daten sind nicht lesbar.'); }
         if (!isObj(body)) throw new BadRequest('Die Daten sind nicht lesbar.');
       }
-      return await handler.call(this, url.searchParams, body);
+      return await handler.call(this, url.searchParams, body, loginKey);
     } catch (e) {
       if (e instanceof BadRequest) return fail(400, 'invalid', e.message);
       console.error(e?.stack); // nur der Programmfehler, keine Werte
@@ -201,7 +207,59 @@ export class Store {
     }
   }
 
+  // ---------- Anmeldung ----------
+  // null, wenn das Passwort stimmt, sonst die Fehlerantwort. Dasselbe falsche Passwort zählt nur einmal:
+  // Ein altes Gerät mit altem Passwort löst so keine Sperre aus.
+  async passwordError(given) {
+    const secret = this.env.APP_PASSWORD;
+    const [a, b] = await Promise.all([sign(secret, given), sign(secret, secret)]);
+    const now = this.now(), state = (await this.db.get('sperre')) || {};
+    if (state.until > now) return fail(429, 'locked', `Zu viele falsche Passwörter. Bitte in ${Math.ceil((state.until - now) / MIN)} Minuten noch einmal.`);
+    if (a === b) return null;
+    if (given) {
+      const wrong = (state.wrong || []).filter(w => w.at > now - WRONG_WINDOW), id = a.slice(0, 16);
+      if (!wrong.some(w => w.id === id)) wrong.push({ id, at: now });
+      await this.db.put('sperre', wrong.length >= WRONG_MAX ? { until: now + LOCK } : { wrong });
+    }
+    return this.denied('Das Passwort stimmt nicht.');
+  }
+  async denied(message) { await new Promise(r => setTimeout(r, 800)); return fail(401, 'auth', message); }
+
+  // Zugang mit Passwort (Trainings-App, Testseite, bisherige App) oder mit dem Anmeldeschlüssel im Cookie.
+  async access(request, url) {
+    const header = request.headers.get('Authorization');
+    if (header) return { denied: await this.passwordError(header.replace(/^Bearer /, '')) };
+    const token = readToken(request);
+    if (!token) return { denied: await this.denied('Bitte melde dich an.') };
+    if (request.method !== 'GET' && request.headers.get('Origin') !== url.origin) return { denied: fail(403, 'origin', 'Diese Anfrage kommt von einer fremden Seite.') };
+    const key = 'l:' + await sign(this.env.APP_PASSWORD, token), now = this.now(), login = await this.db.get(key);
+    if (!login || login.until <= now) return { denied: await this.denied('Du bist abgemeldet. Bitte melde dich neu an.') };
+    if (now - login.last < DAY) return { key };
+    const until = Math.min(now + LOGIN_DAYS * DAY, login.created + LOGIN_MAX_DAYS * DAY);
+    await this.db.put(key, { ...login, last: now, until });
+    return { key, cookie: setCookie(token, Math.floor((until - now) / 1000)) };
+  }
+  async logins() { const now = this.now(); return Object.entries(await this.listAll('l:')).filter(([, l]) => l.until > now).sort((a, b) => b[1].last - a[1].last); }
+  async login(request, url) {
+    if (request.headers.get('Origin') !== url.origin) return fail(403, 'origin', 'Anmelden geht nur in der App selbst.');
+    let given = '';
+    try { given = JSON.parse((await request.text()).slice(0, 2000)).password; } catch { /* bleibt leer */ }
+    const error = await this.passwordError(typeof given === 'string' ? given : '');
+    if (error) return error;
+    const token = newToken(), key = 'l:' + await sign(this.env.APP_PASSWORD, token), now = this.now();
+    // Abgelaufene Anmeldungen und die ältesten über der Höchstzahl aufräumen.
+    const keep = new Set((await this.logins()).slice(0, LOGINS - 1).map(([k]) => 'l:' + k));
+    await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k).filter(k => !keep.has(k)));
+    await this.db.put(key, { created: now, last: now, until: now + LOGIN_DAYS * DAY });
+    const res = json({ ok: true, app: 'formwerk', version: VERSION });
+    res.headers.append('Set-Cookie', setCookie(token, LOGIN_DAYS * 86400));
+    return res;
+  }
+  loggedOut() { const res = json({ ok: true }); res.headers.append('Set-Cookie', setCookie('', 0)); return res; }
+
   routes = {
+    'POST /v1/logout': async (q, b, key) => { if (key) await this.db.delete(key); return this.loggedOut(); },
+    'POST /v1/logout-all': async () => { await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k)); return this.loggedOut(); },
     'GET /v1/ping': async () => {
       const m = await this.meta();
       return json({ ok: true, app: 'formwerk', version: VERSION, garminKey: !!this.env.GARMIN_API_KEY, lastOk: m.lastOk || null, error: m.error || null, paused: !!m.paused, region: this.region });
@@ -376,6 +434,7 @@ export class Store {
       goal: (await this.db.get('goal')) || null,
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
+        ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
@@ -539,6 +598,7 @@ export class Store {
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
       settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+      logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
   }
   async deleteEverything(b) {
@@ -547,6 +607,6 @@ export class Store {
     await this.db.deleteAll();
     // Danach ruht der Abruf, sonst wären die Daten beim nächsten Öffnen wieder da.
     await this.db.put('meta', { paused: true });
-    return json({ ok: true });
+    return this.loggedOut();
   }
 }

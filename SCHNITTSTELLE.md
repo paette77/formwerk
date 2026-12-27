@@ -8,6 +8,8 @@ Jede Anfrage unter `/v1/` braucht diese Kopfzeile:
 Authorization: Bearer <APP_PASSWORD>
 ```
 
+Die App selbst nutzt unter der Server-Adresse stattdessen ein geschütztes Cookie (`POST /v1/login`, `/v1/logout`, `/v1/logout-all`). Das ist nur für die App gedacht. Nach zehn verschiedenen falschen Passwörtern innerhalb einer Stunde ist die Anmeldung 15 Minuten gesperrt (Fehler `locked`, Status 429).
+
 Antworten sind JSON. Fehler sehen so aus: `{"error": "auth", "message": "Das Passwort stimmt nicht."}`.
 Aus dem Browser ist nur die Adresse in `ALLOWED_ORIGIN` erlaubt. Liegt die Trainings-App auf derselben Adresse (gleiches GitHub-Konto), geht es ohne Änderung.
 

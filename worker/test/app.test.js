@@ -19,18 +19,19 @@ const web = createServer((q, r) => {
   try { const f = readFileSync(join(APP, p)); r.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'text/plain' }); r.end(f); } catch { r.writeHead(404); r.end(); }
 });
 await new Promise(r => web.listen(0, '127.0.0.1', r));
-const HOME = `http://127.0.0.1:${web.address().port}/`, API = 'https://server.test', ISO = '2026-03-10T06:30:00Z', T = '2026-03-10';
+// „github.io“ im Namen: So erkennt die App den bisherigen Weg mit Server-Adresse und Passwort.
+const HOME = `http://test.github.io.localhost:${web.address().port}/`, API = 'https://server.test', ISO = '2026-03-10T06:30:00Z', T = '2026-03-10';
 const browser = await chromium.launch();
 let problems = 0, checks = 0;
 const bad = (where, what) => { problems++; console.error(`FEHLER ${where}: ${what}`); };
 
-async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block' } = {}) {
+async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block', home = HOME } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: width < 900 ? 2 : 1, hasTouch: width < 900, isMobile: width < 900, locale: 'de-DE', serviceWorkers });
-  const page = await ctx.newPage(), net = { down: false, fail: null };
+  const page = await ctx.newPage(); page.setDefaultTimeout(8000); const net = { down: false, fail: null };
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) page.errors.push(m.text()); });
-  page.on('request', r => { if (!r.url().startsWith(HOME) && !r.url().startsWith(API) && !/^(data|blob):/.test(r.url())) page.errors.push('fremde Adresse: ' + r.url()); });
+  page.on('request', r => { if (!r.url().startsWith(home) && !r.url().startsWith(API) && !/^(data|blob):/.test(r.url())) page.errors.push('fremde Adresse: ' + r.url()); });
   await page.route(API + '/**', async route => {
     const q = route.request();
     if (net.down) return route.abort();
@@ -396,10 +397,61 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.ok(keys.length >= 10); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 9); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
   });
   await page.context().close();
+}
+{ // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeldung mit Cookie
+  const s = await normal(), rules = Object.fromEntries(readFileSync(join(APP, '_headers'), 'utf8').split('\n').slice(1).filter(Boolean).map(l => [l.split(':')[0].trim(), l.slice(l.indexOf(':') + 1).trim()]));
+  let down = false;
+  const own = createServer(async (q, r) => {
+    if (down) return q.destroy();
+    if (q.url.startsWith('/v1/')) {
+      const parts = []; for await (const c of q) parts.push(c);
+      const res = await s.send(new Request(`http://${q.headers.host}${q.url}`, { method: q.method, headers: Object.fromEntries(['cookie', 'origin', 'authorization', 'content-type'].filter(k => q.headers[k]).map(k => [k, q.headers[k]])), body: parts.length ? Buffer.concat(parts) : undefined }));
+      r.writeHead(res.status, Object.fromEntries(res.headers)); return r.end(await res.text());
+    }
+    if (q.url === '/index.html') { r.writeHead(307, { Location: '/' }); return r.end(); } // wie bei Cloudflare
+    const p = q.url.split('?')[0].replace(/\/$/, '/index.html');
+    try { const f = readFileSync(join(APP, p)); r.writeHead(200, { ...rules, 'Content-Type': MIME[extname(p)] || 'text/plain' }); r.end(f); } catch { r.writeHead(404); r.end(); }
+  });
+  await new Promise(r => own.listen(0, '127.0.0.1', r));
+  const home = `http://localhost:${own.address().port}/`, login = async (page, p = PASSWORD) => { await page.fill('[name=pass]', p); await page.click('#connect .btn'); };
+  const page = await open(s, { home, connected: false, width: 375, serviceWorkers: 'allow' }); await page.goto(home); await page.waitForSelector('#connect'); await page.waitForTimeout(300); await inspect(page, 'eigene-anmeldung');
+  await step('Eigene Adresse: falsches Passwort', async () => { assert.equal(await page.locator('[name=url]').count(), 0); await login(page, 'falsch'); await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); });
+  await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
+  await step('Eigene Adresse: Passwort und Schlüssel sind nicht lesbar', async () => {
+    const seen = await page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie])); assert.ok(!seen.includes(PASSWORD)); assert.ok(!seen.includes('__Host'));
+    const c = (await page.context().cookies()).find(x => x.name === '__Host-formwerk'); assert.ok(c.httpOnly && c.secure && c.sameSite === 'Strict'); assert.ok(!seen.includes(c.value));
+  });
+  await page.reload(); await settle(page); await step('Eigene Adresse: bleibt angemeldet', () => has(page, /Erholung/)); await inspect(page, 'eigene-uebersicht');
+  await page.click('#main [data-act=allgood]'); await step('Eigene Adresse: Speichern geht', async () => { await page.waitForFunction(() => /Gespeichert/.test(document.querySelector('#toast').textContent)); assert.equal((await s.get('/v1/checkin')).data.checkin.feel, 2); });
+  await page.click('#tabs [data-tab=more]'); await step('Eigene Adresse: Verbindung', async () => { await has(page, /Angemeldete Geräte: 1/); assert.ok(!/neue Adresse/.test(await page.innerText('#main'))); }); await inspect(page, 'eigene-mehr');
+  await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, 'eigene-datenschutz'); await page.click('#sheet [data-act=close]');
+  await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
+    await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
+    const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
+    assert.equal(keys.length, 9); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
+  });
+  await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
+  await page.click('[data-act=disconnect]'); await page.waitForTimeout(320); await inspect(page, 'eigene-abmelden');
+  down = true; await page.click('[data-act=logout]'); await step('Abmelden ohne Netz: Fehler sichtbar', () => page.waitForFunction(() => /Verbindung/.test(document.querySelector('#sheet .error')?.textContent))); down = false;
+  await page.click('[data-act=logout]'); await page.waitForSelector('#connect');
+  await step('Abgemeldet', async () => { assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), ['fremd']); assert.equal((await page.context().cookies()).length, 0); });
+  await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
+  // Von einem anderen Gerät abgemeldet: Hier verschwinden auch die gespeicherten Werte
+  await page.click('#tabs [data-tab=more]'); await page.click('[data-theme-set=light]'); await s.post('/v1/logout-all', {}); await page.reload(); await page.waitForSelector('#connect'); await page.waitForTimeout(1000);
+  await step('Fremd abgemeldet', async () => { await has(page, /Du bist abgemeldet/); assert.deepEqual((await page.evaluate(() => Object.keys(localStorage))).sort(), ['formwerk_theme', 'fremd']); assert.equal(await page.locator('.busy').count(), 0); }); await inspect(page, 'eigene-abgemeldet');
+  await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page); await page.click('#tabs [data-tab=more]');
+  await page.click('[data-act=logoutall]'); await page.waitForTimeout(320); await inspect(page, 'eigene-alle-abmelden'); await page.click('[data-act=logoutall2]'); await page.waitForSelector('#connect');
+  await step('Alle abgemeldet', async () => assert.equal([...s.storage.map.keys()].filter(k => k.startsWith('l:')).length, 0));
+  assert.deepEqual(page.errors, []); await page.context().close(); own.closeAllConnections(); own.close();
+}
+{ // Hinweis auf die neue Adresse in der bisherigen App
+  const page = await open(await normal(), { width: 375 }); await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=more]'); await inspect(page, 'umzug-karte');
+  await page.click('[data-act=move]'); await page.waitForTimeout(320); await step('Neue Adresse', async () => assert.match(await page.innerText('#sheet'), /https:\/\/server\.test/)); await inspect(page, 'umzug'); await page.context().close();
 }
 await browser.close(); web.close();
 console.log(`App: ${checks} Prüfungen, ${problems} Probleme`);

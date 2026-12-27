@@ -1,4 +1,4 @@
-// Testseite unter „/“: zeigt, was Garmin liefert und was die App daraus liest.
+// Testseite unter „/test“: zeigt, was Garmin liefert und was die App daraus liest.
 const HTML = `<!doctype html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex"><title>Formwerk – Testseite</title>

@@ -99,7 +99,8 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
     let data = null; try { data = JSON.parse(text); } catch { /* kein JSON */ }
     return { status: res.status, headers: res.headers, text, data };
   };
-  return { clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
+  const send = request => worker.fetch(request, e); // ganze Anfrage, z. B. mit Cookie statt Passwort
+  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
 }
 
 // Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen.
