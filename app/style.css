@@ -119,7 +119,7 @@ summary { min-height: 44px; display: flex; align-items: center; justify-content:
 #pull { position: fixed; z-index: 4; top: calc(env(safe-area-inset-top) + 8px); left: 0; right: 0; display: grid; justify-items: center; opacity: 0; pointer-events: none; }
 #pull span { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--track); border-top-color: var(--accent); }
 /* Kalender */
-.s-swim { --s: var(--light); } .s-ride { --s: var(--accent); } .s-run { --s: var(--yellow); } .s-strength { --s: var(--rem); } .s-other { --s: var(--soft); }
+.s-swim { --s: var(--light); } .s-ride { --s: var(--accent); } .s-run { --s: var(--yellow); } .s-multi { --s: var(--green); } .s-strength { --s: var(--rem); } .s-other { --s: var(--soft); }
 .weeknav h2 { text-align: center; } .weeknav .icon { font-size: 24px; text-align: center; } .icon:disabled { opacity: .35; cursor: default; }
 .sums { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .sum { display: grid; border-left: 4px solid var(--s); padding-left: 10px; } .sum strong { font-size: 20px; }

@@ -112,7 +112,7 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
     ai.calls.push({ headers: init.headers, body });
     if (ai.status !== 200) return new Response(JSON.stringify({ error: { message: ai.error } }), { status: ai.status });
     const [a, b = a] = body.output_config.format.schema.properties.units.items.properties.date.enum;
-    const plan = { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: [
+    const plan = { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
       { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 1800, note: 'Locker einschwimmen, dann Technikübungen.' },
       { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.' },
       { date: '1999-01-01', sport: 'run', title: 'falsch', minutes: 40, distance_m: 0, note: '' }] };

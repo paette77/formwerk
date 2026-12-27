@@ -47,6 +47,15 @@ test('Uhr-Krafttraining nicht doppelt', () => {
 
 test('Erholung 77 grün', () => { const x = rec(night(60, 52)); eq(x.score, 77); eq(x.color, 'green'); eq(x.provisional, false); eq(x.parts.length, 3); });
 test('Erholung 29 rot', () => { const x = rec(night(50, 56, 6, 60)); eq(x.score, 29); eq(x.color, 'red'); });
+test('Einzelner HRV-Wert führt nie zu Rot', () => {
+  const only = [{ hrv: 35, rhr: 52 }, { hrv: 35 }, { hrv: 35, sleep: { total: 8 * H, score: 80 } }];
+  for (const day of only) { const x = rec(day); eq(x.score, 34); eq(x.color, 'yellow'); assert.match(x.text, /nur die HRV/); assert.ok(x.parts.every(p => !('low' in p))); }
+  // Allein führt sie auch nicht zur Trainingsabsage.
+  eq(M.recommend({ rec: rec({ hrv: 35 }), groups: M.muscleGroups(M.muscleFatigue({ tz: TZ, now: 0 }), null), sleepShare: 1, daysSinceStrength: 3, hoursSinceStrength: 72, week: {} }).title, 'Kraft leicht');
+  // Mit einem zweiten auffälligen Wert bleibt es rot.
+  for (const day of [{ hrv: 35, rhr: 60 }, { hrv: 35, sleep: { total: 5 * H, score: 80 } }]) { const x = rec(day); eq(x.color, 'red'); eq(x.text, ''); }
+  eq(rec({ hrv: 35 }, 20, { [T]: { sleepEst: { h: 5, q: 'schlecht' } } }).color, 'red');
+});
 test('Erholung ohne HRV 82', () => eq(rec(night(null, 52)).score, 82));
 test('Basis im Aufbau', () => { const x = rec(night(60, 52), 4); eq(x.title, 'Basis wird aufgebaut'); eq(x.score, null); });
 test('vorläufig unter 14', () => { eq(rec(night(60, 52), 13).provisional, true); eq(rec(night(60, 52), 14).provisional, false); });
@@ -109,7 +118,7 @@ test('Schlafenszeit', () => {
   assert.deepEqual(M.bedtime(d, T, 8 * H, TZ), { bed: '22:15', wake: '06:30', weekend: false });
   eq(M.bedtime(d, '2026-03-13', 8 * H, TZ).bed, '00:15');
 });
-test('Sportarten', () => assert.deepEqual(['lap_swimming', 'open_water_swimming', 'virtual_ride', 'treadmill_running', 'strength_training', 'yoga'].map(M.sportOf), ['swim', 'swim', 'ride', 'run', 'strength', 'other']));
+test('Sportarten', () => assert.deepEqual(['lap_swimming', 'open_water_swimming', 'virtual_ride', 'treadmill_running', 'strength_training', 'yoga', 'multi_sport'].map(M.sportOf), ['swim', 'swim', 'ride', 'run', 'strength', 'other', 'multi']));
 test('Kalender', () => {
   const acts = { '2026-03-09': [{ type: 'lap_swimming', time: '07:00', dur: 3000, dist: 2400 }], '2026-03-10': [{ type: 'running', time: '06:00', dur: 1800 }] };
   const end = Date.UTC(2026, 2, 9, 18), sessions = [{ date: '2026-03-09', start: end - HMS, end, name: 'Rumpf' }];
@@ -127,6 +136,25 @@ test('Geplant gegen trainiert', () => {
   assert.deepEqual(w.days[0].planned.map(p => [p.id, p.missed]), [['b', true]]);
   assert.deepEqual([w.days[1].planned[0].missed, w.days[3].planned[0].missed], [false, false]);
   eq(w.sums.run.plan, 3600); eq(w.planTotal, 9000); eq(w.total, 4800);
+});
+test('Zwei Pläne einer Sportart: Dauer oder Distanz entscheidet', () => {
+  const D = '2026-03-09', run = (time, dur, dist = 0) => ({ type: 'running', time, dur, dist });
+  const match = (acts, plans) => {
+    const day = M.calendar({ acts: { [D]: acts }, plans: plans.map((p, i) => ({ id: 'abc'[i], date: D, sport: 'run', dur: 0, dist: 0, created: i, ...p })), today: T, tz: TZ })[12].days[0];
+    return [day.units.map(u => u.plan?.id ?? null), day.planned.map(p => p.id)];
+  };
+  assert.deepEqual(match([run('07:00', 1800), run('17:00', 5400)], [{ dur: 1800 }, { dur: 5400 }]), [['a', 'b'], []]);
+  assert.deepEqual(match([run('07:00', 1800), run('17:00', 5400)], [{ dur: 5400 }, { dur: 1800 }]), [['b', 'a'], []]);
+  assert.deepEqual(match([run('07:00', 1800, 5000), run('17:00', 5400, 15000)], [{ dist: 5000 }, { dist: 15000 }]), [['a', 'b'], []]);
+  assert.deepEqual(match([run('07:00', 1800), run('17:00', 5400)], [{ dur: 1500 }]), [['a', null], []]);
+  assert.deepEqual(match([run('07:00', 1800), run('17:00', 5400)], [{}]), [[null, 'a'], []]);
+  assert.deepEqual(match([run('17:00', 5000)], [{ dur: 1800 }, { dur: 5400 }]), [['b'], ['a']]);
+});
+test('Multisport: eigene Summe, Plan und Muskeln', () => {
+  const acts = { '2026-03-09': [{ type: 'multi_sport', date: '2026-03-09', time: '07:00', dur: 7200, dist: 40000 }] };
+  const w = M.calendar({ acts, plans: [{ id: 'a', date: '2026-03-09', sport: 'multi', dur: 7000, dist: 0 }], today: T, tz: TZ })[12];
+  assert.deepEqual(w.sums.multi, { n: 1, dur: 7200, dist: 40000, plan: 7000 }); eq(w.sums.other.n, 0); eq(w.days[0].units[0].plan.id, 'a');
+  assert.ok(M.muscleFatigue({ acts, tz: TZ, now: M.localToUtc('2026-03-09', '09:30', TZ) }).quads > 20);
 });
 test('Saisonplan', () => {
   const race = (date, over = {}) => ({ id: 'r', date, type: 'olympic', name: 'Test', peak: 10, base: 5, start: '2026-03-09', main: true, ...over });

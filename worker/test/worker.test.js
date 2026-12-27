@@ -162,15 +162,19 @@ await test('KI-Plan: Ziel, Entwurf, Übernehmen', async () => {
   await s.post('/v1/plan', { date: T, sport: 'ride', name: 'selbst', dur: 600 });
   await s.post('/v1/ai-apply', { monday, units: r.data.units });
   await s.post('/v1/ai-apply', { monday, units: r.data.units });
+  // Eigene Einheiten kennt die KI, aber ohne Titel; frühere KI-Einheiten nicht, sie werden ersetzt.
+  await s.post('/v1/ai-draft', { monday, hours: 6 });
+  const sent = ai.calls.at(-1).body.messages[0].content;
+  assert.deepEqual(JSON.parse(sent).bereits_geplant, [{ datum: T, sportart: 'ride', minuten: 10, meter: 0 }]); assert.doesNotMatch(sent, /selbst/);
   const x = (await s.get('/v1/export')).data;
-  assert.deepEqual(x.plans.map(p => p.name).sort(), ['Dauerlauf', 'Technik <b>', 'selbst']); eq(x.goal.aim, 'time'); eq(x.aiRequests.n, 1);
+  assert.deepEqual(x.plans.map(p => p.name).sort(), ['Dauerlauf', 'Technik <b>', 'selbst']); eq(x.goal.aim, 'time'); eq(x.aiRequests.n, 2);
   eq((await s.post('/v1/ai-draft', { monday: '2026-03-02', hours: 6 })).status, 400);
   for (const [status, stop, error, text] of [[401, '', '', /Schlüssel/], [400, '', 'Your credit balance is too low', /Guthaben/], [529, '', '', /ausgelastet/], [200, 'refusal', '', /vollständigen/]]) {
     Object.assign(ai, { status, stop, error });
     const f = await s.post('/v1/ai-draft', { monday, hours: 6 }); eq(f.status, 502); assert.match(f.data.message, text);
   }
   Object.assign(ai, { status: 200, stop: 'end_turn' });
-  for (let i = 0; i < 5; i++) await s.post('/v1/ai-draft', { monday, hours: 6 });
+  for (let i = 0; i < 4; i++) await s.post('/v1/ai-draft', { monday, hours: 6 });
   eq((await s.post('/v1/ai-draft', { monday, hours: 6 })).status, 429);
 });
 await test('Planen: anlegen, verschieben, löschen', async () => {

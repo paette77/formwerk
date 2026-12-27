@@ -5,7 +5,7 @@ import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
 import { AI_SPORTS, AiError, AIMS, weekDraft } from './ai.js';
 
-const VERSION = '1.5.0';
+const VERSION = '1.5.1';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -480,7 +480,7 @@ export class Store {
     const season = summary.season.weeks.find(w => w.monday === b.monday);
     const race = summary.season.races.find(r => r.id === summary.season.main);
     const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
-    const perSport = w => Object.fromEntries(AI_SPORTS.map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
+    const perSport = w => Object.fromEntries([...AI_SPORTS, ...(w.sums.multi.n ? ['multi'] : [])].map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
       schwerpunkte_prozent: goal.focus, 'wünsche': goal.wishes,
@@ -489,6 +489,8 @@ export class Store {
       stunden_diese_woche: hours,
       zu_planende_tage: dates.map(d => ({ datum: d, wochentag: new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' }) })),
       diese_woche_schon_trainiert: perSport(week),
+      // Selbst geplante Einheiten bleiben beim Übernehmen stehen. Titel und Notizen werden nicht gesendet.
+      bereits_geplant: week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai).map(p => ({ datum: d.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist }))),
       letzte_vier_wochen: past.map(perSport),
     };
     try {

@@ -57,7 +57,8 @@ export const hoursText = sec => {
 
 // ---------- Erholung ----------
 export const zPoints = z => 100 / (1 + Math.exp(-(0.9 + 1.2 * z)));
-export const colorOf = score => (score >= 67 ? 'green' : score >= 34 ? 'yellow' : 'red');
+const YELLOW_FROM = 34;
+export const colorOf = score => (score >= 67 ? 'green' : score >= YELLOW_FROM ? 'yellow' : 'red');
 
 export function baseStats(values, minSd, trimSd) {
   if (!values.length) return null;
@@ -115,7 +116,7 @@ export const estimatePoints = (est, need) => sleepPoints(est.h * 3600, need, EST
 function measured(days, date, checks) {
   const base = baseline(days, date, checks);
   const day = days[date];
-  const out = { base, score: null, parts: [], partial: false };
+  const out = { base, score: null, parts: [], partial: false, onlyHrv: false };
   if (base.nights < 5 || !hasNight(day)) return out;
   const est = checks[date]?.sleepEst;
   out.partial = isPartialNight(day, base);
@@ -125,29 +126,31 @@ function measured(days, date, checks) {
     const z = (Math.log(day.hrv) - base.hrv.mean) / base.hrv.sd;
     const usual = Math.exp(base.hrv.mean);
     const word = z > 0.5 ? 'höher als üblich, das ist gut' : z < -0.5 ? 'niedriger als üblich' : 'im üblichen Bereich';
-    parts.push({ key: 'hrv', label: 'HRV', weight: 50, points: zPoints(z), text: `${round(day.hrv)} ms, üblich sind ${round(usual)} ms – ${word}.` });
+    parts.push({ key: 'hrv', label: 'HRV', weight: 50, points: zPoints(z), low: z < -0.5, text: `${round(day.hrv)} ms, üblich sind ${round(usual)} ms – ${word}.` });
   }
   const hasHrv = parts.length > 0;
   if (isNum(day.rhr) && base.rhr && base.rhr.n >= 5) {
     const z = (base.rhr.mean - day.rhr) / base.rhr.sd;
     const word = z > 0.5 ? 'niedriger als üblich, das ist gut' : z < -0.5 ? 'höher als üblich' : 'im üblichen Bereich';
-    parts.push({ key: 'rhr', label: 'Ruhepuls', weight: hasHrv ? 25 : 50, points: zPoints(z), text: `${round(day.rhr)} Schläge, üblich sind ${round(base.rhr.mean)} – ${word}.` });
+    parts.push({ key: 'rhr', label: 'Ruhepuls', weight: hasHrv ? 25 : 50, points: zPoints(z), low: z < -0.5, text: `${round(day.rhr)} Schläge, üblich sind ${round(base.rhr.mean)} – ${word}.` });
   }
   const vital = parts.length > 0;
   if (hasSleep(day) && !out.partial) {
     const q = sleepQuality(day.sleep), share = day.sleep.total / base.need;
     const word = share >= 0.95 ? 'genug geschlafen' : share >= 0.8 ? 'etwas kurz' : 'zu kurz';
-    parts.push({ key: 'sleep', label: 'Schlaf', weight: hasHrv ? 25 : 50, points: sleepPoints(day.sleep.total, base.need, q), text: `${hoursText(day.sleep.total)} von ${hoursText(base.need)} Bedarf, Qualität ${round(q)} – ${word}.` });
+    parts.push({ key: 'sleep', label: 'Schlaf', weight: hasHrv ? 25 : 50, points: sleepPoints(day.sleep.total, base.need, q), low: share < 0.8 || q < 50, text: `${hoursText(day.sleep.total)} von ${hoursText(base.need)} Bedarf, Qualität ${round(q)} – ${word}.` });
   } else if (est) {
-    parts.push({ key: 'sleep', label: 'Schlaf (eigene Angabe)', weight: hasHrv ? 25 : 50, points: estimatePoints(est, base.need), text: `${de(est.h)} h, Gefühl ${est.q}.` });
+    parts.push({ key: 'sleep', label: 'Schlaf (eigene Angabe)', weight: hasHrv ? 25 : 50, points: estimatePoints(est, base.need), low: est.h * 3600 < 0.8 * base.need || est.q === 'schlecht', text: `${de(est.h)} h, Gefühl ${est.q}.` });
   }
   if (!vital) return out; // nur Schlaf allein ergibt keinen Wert
   const sum = parts.reduce((s, p) => s + p.weight, 0);
   out.score = round(parts.reduce((s, p) => s + p.points * p.weight, 0) / sum);
+  // Ist nur die HRV auffällig, wird es höchstens gelb: Ein einzelner HRV-Wert darf kein Training absagen.
+  if (out.score < YELLOW_FROM && parts.every(p => p.low === (p.key === 'hrv'))) { out.score = YELLOW_FROM; out.onlyHrv = true; }
   out.parts = parts
     .map(p => ({ ...p, points: round(p.points), weight: round(p.weight / sum * 100), effect: (p.points - zPoints(0)) * p.weight / sum }))
     .sort((a, b) => Math.abs(b.effect) - Math.abs(a.effect))
-    .map(({ effect, ...p }) => ({ ...p, direction: effect > 3 ? 'up' : effect < -3 ? 'down' : 'flat' }));
+    .map(({ effect, low, ...p }) => ({ ...p, direction: effect > 3 ? 'up' : effect < -3 ? 'down' : 'flat' }));
   return out;
 }
 
@@ -173,7 +176,7 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
   }
   out.provisional = base.nights < 14;
   if (m.score !== null) {
-    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: m.partial ? 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.' : '' };
+    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: [m.partial && 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.', m.onlyHrv && 'Von deinen Nachtwerten ist nur die HRV auffällig. Das allein macht die Erholung nicht rot.'].filter(Boolean).join(' ') };
   }
   if (!out.missing) return { ...out, status: 'insufficient', title: 'Zu wenig gemessen', text: 'Für heute fehlen HRV und Ruhepuls.' };
   if (out.missing === 'notSynced') return { ...out, status: 'waiting', title: 'Warte auf die Nacht', text: 'Öffne kurz Garmin Connect, damit die Uhr ihre Daten überträgt.' };
@@ -215,6 +218,7 @@ export function trimp(act, hr = {}) {
 
 export function sportOf(type) {
   const t = String(type || '').toLowerCase();
+  if (/multi_?sport|triathlon|duathlon|aquathlon|swimrun|brick/.test(t)) return 'multi';
   if (/strength|weight_training/.test(t)) return 'strength';
   if (/swim/.test(t)) return 'swim';
   if (/cycling|biking|bike|bmx|ride/.test(t)) return 'ride';
@@ -301,6 +305,7 @@ const SPORT_STIM = {
   swim: { lats: 1.2, upperback: 0.8, fdelt: 0.8, sdelt: 0.4, triceps: 0.8, chest: 0.5, abs: 0.4 },
   ride: { quads: 1.4, glutes: 0.8, calves: 0.5 },
   run: { calves: 1.2, hams: 0.8, quads: 0.8, glutes: 0.6 },
+  multi: { quads: 1, calves: 0.7, glutes: 0.6, hams: 0.3, lats: 0.2, upperback: 0.1, fdelt: 0.1, triceps: 0.1 }, // Annahme: halb Rad, ein Drittel Laufen, Rest Schwimmen
   hike: { quads: 0.6, calves: 0.6, glutes: 0.4 },
   strength: { chest: 2.2, lats: 2, upperback: 1.6, fdelt: 1.2, sdelt: 0.6, biceps: 1.2, triceps: 1.2, quads: 2.2, glutes: 1.8, hams: 1.2, abs: 1 },
 };
@@ -435,7 +440,7 @@ export function bedtime(days, date, need, tz) {
 // ---------- Kalender ----------
 export const CALENDAR_WEEKS = 13;
 export const CALENDAR_AHEAD = 12;
-export const SPORTS = ['swim', 'ride', 'run', 'strength', 'other'];
+export const SPORTS = ['swim', 'ride', 'run', 'multi', 'strength', 'other'];
 // Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
 export const calendarSpan = today => ({ from: addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to: addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6) });
 // Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
@@ -461,17 +466,24 @@ export function calendar({ acts = {}, sessions = [], plans = [], today, tz }) {
   });
 }
 
-// Geplant gegen trainiert: je Plan höchstens eine Einheit derselben Sportart am selben Tag, die längste zuerst.
+// Geplant gegen trainiert: je Plan höchstens eine Einheit derselben Sportart am selben Tag.
+// Zuerst finden die Paare zusammen, die in Dauer (sonst Distanz) am besten passen. Ohne Angaben im Plan: die längste Einheit.
 // Ein erfüllter Plan hängt an der Einheit, der Rest bleibt als offen oder nicht gemacht stehen.
 function matchPlans(units, plans, date, today, sums) {
-  const open = [];
-  for (const p of [...plans].sort((a, b) => (a.created || 0) - (b.created || 0))) {
+  const list = [...plans].sort((a, b) => (a.created || 0) - (b.created || 0));
+  const gap = (u, p) => {
+    for (const key of ['dur', 'dist']) if (p[key] > 0 && u[key] > 0) return Math.abs(Math.log(u[key] / p[key]));
+    return Infinity;
+  };
+  const pairs = [];
+  list.forEach((p, i) => {
     (sums[p.sport] || sums.other).plan += p.dur || 0;
-    const hit = units.filter(u => u.sport === p.sport && !u.plan).sort((a, b) => b.dur - a.dur)[0];
-    if (hit) hit.plan = p;
-    else open.push({ ...p, missed: date < today });
-  }
-  return open;
+    for (const u of units) if (u.sport === p.sport) pairs.push({ u, p, i, gap: gap(u, p) });
+  });
+  pairs.sort((a, b) => (a.gap === b.gap ? 0 : a.gap - b.gap) || a.i - b.i || b.u.dur - a.u.dur);
+  const done = new Set();
+  for (const { u, p } of pairs) if (!u.plan && !done.has(p)) { u.plan = p; done.add(p); }
+  return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today }));
 }
 
 // ---------- Saisonplan ----------

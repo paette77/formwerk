@@ -187,6 +187,28 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 
+// ---------- Multisport ----------
+for (const width of [375, 1280]) {
+  const s = await normal({ garmin: { acts: [activity(9, y, '09:00', 'multi_sport', 130, { name: 'Koppeltraining', distance: 45000 })] } });
+  const page = await open(s, { width, theme: width < 900 ? 'dark' : 'light' });
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=cal]');
+  await step('Multisport im Kalender', async () => { await has(page, /Multisport[^]*Koppeltraining/); assert.equal(await page.locator('.sum.s-multi').count(), 1); });
+  await inspect(page, `${width}-multisport`);
+  await page.click('[data-plan-new]'); await page.waitForTimeout(320);
+  await step('Multisport planbar', async () => assert.equal(await page.locator('#sheet [name=sport][value=multi]').count(), 1));
+  await inspect(page, `${width}-multisport-planen`);
+  await page.context().close();
+}
+// Neue App mit gespeicherten Werten eines älteren Servers (ohne Multisport).
+{
+  const s = await normal(), last = (await s.get('/v1/summary')).data;
+  for (const w of last.calendar) delete w.sums.multi;
+  const page = await open(s, { width: 375, last }); page.net.down = true;
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=cal]');
+  await step('Ältere Werte im Kalender', async () => has(page, /Schwimmen/)); await inspect(page, '375-aelterer-server');
+  await page.context().close();
+}
+
 // ---------- KI-Plan ----------
 for (const width of [375, 1280]) {
   const s = await normal(), tag = `${width}-ki`;
@@ -213,6 +235,9 @@ for (const width of [375, 1280]) {
   await page.waitForTimeout(320); await inspect(page, `${tag}-entwurf`);
   await step('Übernehmen', async () => { await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await has(page, /Dauerlauf/); });
   await inspect(page, `${tag}-kalender`);
+  ai.empty = true; await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet .foot [data-act=close]');
+  await step('Leerer Entwurf', async () => assert.equal(await page.locator('#sheet [data-act=aiapply]').count(), 0));
+  await page.click('#sheet .foot [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await page.click('[data-cal=season]'); await step('Ziel in der Saison', async () => has(page, /Schwimmen 30 %/)); await inspect(page, `${tag}-saison`);
   await page.context().close();
 }
@@ -227,6 +252,7 @@ const states = {
   'nacht-fehlt': [{ garmin: { skip, day: noSync } }, /Warte auf die Nacht/],
   geschaetzt: [{ garmin: { skip } }, /geschätzt/],
   teilnacht: [{ garmin: { day: (d, i) => (i ? {} : { sleep: { sleepTimeSeconds: 12000 }, daily: { stress: { avgLevel: 20, uncategorizedDurationInMillis: 9000000 } } }) } }, /nur einen Teil der Nacht/],
+  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /Teilweise erholt[^]*nur die HRV auffällig/],
   rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /Wenig erholt/],
   'schluessel-abgelaufen': [{ garmin: { fail: { '/token': 401 } } }, /abgelaufen oder ungültig/],
   'schluessel-fehlt': [{ env: { GARMIN_API_KEY: '' } }, /fehlt der Garmin-Schlüssel/],

@@ -1,5 +1,6 @@
 // Wochenplan von der KI (Claude, Anthropic). Ohne Bibliothek, ein Aufruf je Entwurf.
-// Gesendet werden nur Ziel, Schwerpunkte, Wettkampf-Art und -Datum, Phase und Trainingszeiten – keine Messwerte.
+// Gesendet werden nur Ziel, Schwerpunkte, Wettkampf-Art und -Datum, Phase, Trainingszeiten und selbst geplante Einheiten
+// (Tag, Sportart, Dauer, Distanz) – keine Messwerte.
 export const AI_MODEL = 'claude-opus-5-6';
 export const AIMS = { finish: 'Gut ankommen', time: 'Eine Zielzeit erreichen', improve: 'In einer Disziplin besser werden' };
 export const AI_SPORTS = ['swim', 'ride', 'run', 'strength'];
@@ -10,6 +11,9 @@ export class AiError extends Error {
 
 const SYSTEM = `Du bist Triathlontrainer und erstellst den Trainingsplan für eine Woche, auf Deutsch.
 Halte die vorgegebene Stundenzahl möglichst genau ein und verteile sie nach den Schwerpunkten in Prozent.
+Sie gilt für die ganze Woche: "diese_woche_schon_trainiert" und "bereits_geplant" sind darin enthalten.
+"bereits_geplant" hat die Person selbst festgelegt und bleibt stehen. Gib diese Einheiten nicht noch einmal aus, plane darum herum und nur, was noch fehlt. Minuten 0 heißt: Dauer unbekannt. Fehlt nichts mehr, gib keine Einheiten aus und erkläre das in "summary".
+"multi" ist Multisport oder Koppeltraining, "other" eine sonstige Sportart.
 Richte Inhalt und Intensität nach Ziel, Phase und dem, was zuletzt trainiert wurde. Steigere nicht sprunghaft.
 Plane mindestens einen Tag ohne Training, wenn die ganze Woche geplant wird. Harte Einheiten nicht an aufeinanderfolgenden Tagen.
 "title" ist kurz. "note" beschreibt Aufbau und Intensität in höchstens drei Sätzen, Intensität in Worten (locker, zügig, hart).

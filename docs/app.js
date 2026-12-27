@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.5.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.5.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -249,7 +249,7 @@ function weight() {
 }
 
 // ---------- Kalender ----------
-const SPORTS = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', strength: 'Kraft', other: 'Sonstiges' };
+const SPORTS = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', multi: 'Multisport', strength: 'Kraft', other: 'Sonstiges' };
 const km = (sport, m) => (!m ? '' : sport === 'swim' ? `${num(m)} m` : `${num(m / 1000, 1)} km`);
 const info = (sport, u) => [km(sport, u.dist), u.dur ? `${dur(u.dur)} h` : '', u.watts ? `${num(u.watts)} W` : '', u.avgHr ? `Puls ${num(u.avgHr)}` : ''].filter(Boolean).join(' · ');
 const sportKey = v => (SPORTS[v] ? v : 'other');
@@ -354,11 +354,11 @@ function aiSheet(monday) {
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
   openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}</p>
     <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
-    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase und deine Trainingszeiten. Keine Messwerte wie HRV, Puls oder Schlaf.</p>${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Keine Messwerte wie HRV, Puls oder Schlaf.</p>${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
 }
 function draftSheet() {
   const rows = aiDraft.units.map(u => `<li class="unit s-${sportKey(u.sport)}">${lines(sportKey(u.sport), u.name, `${dayText(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${info(u.sport, u)}`, esc(u.note))}</li>`).join('');
-  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p><ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button><button class="btn" data-act="close">Verwerfen</button></div>`);
+  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p><ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="close">Verwerfen</button></div>`);
 }
 
 const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
@@ -371,7 +371,7 @@ function calendarView() {
   S.week = Math.max(now - weeks.length + 1, Math.min(now, S.week));
   const w = weeks[now - S.week];
   const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
-  const sums = Object.entries(SPORTS).filter(([k]) => k !== 'other' || w.sums[k].n || w.sums[k].plan).map(([k, label]) => {
+  const sums = Object.entries(SPORTS).filter(([k]) => w.sums[k] && (!['multi', 'other'].includes(k) || w.sums[k].n || w.sums[k].plan)).map(([k, label]) => {
     const s = w.sums[k];
     return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist), s.plan ? `geplant ${dur(s.plan)} h` : ''].filter(Boolean).join(' · ')}</span></div>`;
   }).join('');
@@ -633,7 +633,7 @@ const PRIVACY = `<div class="text">
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
   <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele geplante Einheiten (mit Titel und Notiz), Wettkämpfe und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
