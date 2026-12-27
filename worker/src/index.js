@@ -3,9 +3,11 @@ import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, st
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
+import { BadRequest, isObj, list, numIn, text } from './input.js';
+import { cleanTimes, mergeProfile } from './profile.js';
 import { AI_SPORTS, AiError, AIMS, weekDraft } from './ai.js';
 
-const VERSION = '1.5.1';
+const VERSION = '1.6.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -16,7 +18,6 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
   status, headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
 });
 const fail = (status, error, message) => json({ error, message }, status);
-class BadRequest extends Error {}
 
 // ---------- Worker ----------
 async function samePassword(given, expected) {
@@ -68,13 +69,6 @@ export default {
 };
 
 // ---------- Eingaben prüfen ----------
-const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
-const text = (v, max) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
-const numIn = (v, lo, hi) => {
-  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
-  const n = Number(v);
-  return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
-};
 function goodDate(v, today) {
   if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
   const ms = Date.parse(v + 'T12:00:00Z');
@@ -117,7 +111,7 @@ function cleanRace(b, today) {
   const name = text(b.name, 80);
   if (!name) throw new BadRequest('Bitte einen Namen angeben.');
   const peak = numIn(b.peak, 1, 40) ?? RACE_TYPES[b.type].peak;
-  return { date: b.date, type: b.type, name, peak, main: b.main !== false };
+  return { date: b.date, type: b.type, name, peak, main: b.main !== false, ...('goal' in b ? { goal: cleanTimes(b.goal) } : {}) };
 }
 function cleanGoal(b) {
   if (!Object.hasOwn(AIMS, b.aim)) throw new BadRequest('Bitte ein Ziel wählen.');
@@ -126,7 +120,6 @@ function cleanGoal(b) {
   const sport = v => (AI_SPORTS.includes(v) ? v : '');
   return { aim: b.aim, time: text(b.time, 40), weak: sport(b.weak), strong: sport(b.strong), focus, wishes: text(b.wishes, 500) };
 }
-const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
 function cleanSession(s, now, today, tz) {
   if (!isObj(s)) return null;
   const id = text(s.id, 65);
@@ -251,6 +244,10 @@ export class Store {
       await this.db.put('goal', cleanGoal(b));
       return json({ ok: true, summary: await this.summary() });
     },
+    'PUT /v1/profile': async (q, b) => {
+      await this.db.put('profile', mergeProfile(await this.db.get('profile'), b, this.today()));
+      return json({ ok: true, summary: await this.summary() });
+    },
     'POST /v1/ai-draft': (q, b) => this.aiDraft(b),
     'POST /v1/ai-apply': (q, b) => this.aiApply(b),
     'POST /v1/week': (q, b) => this.saveWeek(b),
@@ -285,6 +282,11 @@ export class Store {
     'POST /v1/delete-all': (q, b) => this.deleteEverything(b),
   };
 
+  // Obergrenze aus dem Profil: Weder Wochenziel noch KI-Plan dürfen darüber liegen.
+  async checkMax(hours) {
+    const max = (await this.db.get('profile'))?.time?.max;
+    if (max && hours > max) throw new BadRequest(`Deine Obergrenze im Profil sind ${String(max).replace('.', ',')} Stunden pro Woche.`);
+  }
   async settings() { return { ...DEFAULT_SETTINGS, ...await this.db.get('settings') }; }
 
   // ---------- Garmin ----------
@@ -362,14 +364,14 @@ export class Store {
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -125);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'),
     ]);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, now, tz: this.tz }),
       settings,
       goal: (await this.db.get('goal')) || null,
       status: {
@@ -434,7 +436,7 @@ export class Store {
         base = startHours(calendar({ acts, sessions: Object.values(sess), today, tz: this.tz }), today);
       }
       const key = old ? id : crypto.randomUUID();
-      await this.db.put('r:' + key, { ...race, id: key, start, base });
+      await this.db.put('r:' + key, { goal: old?.goal ?? null, ...race, id: key, start, base });
     }
     return json({ ok: true, summary: await this.summary() });
   }
@@ -447,6 +449,7 @@ export class Store {
     else {
       const hours = numIn(b.hours, 0, 60);
       if (hours === null) throw new BadRequest('Bitte zwischen 0 und 60 Stunden angeben.');
+      await this.checkMax(hours);
       await this.db.put('v:' + b.monday, { monday: b.monday, hours });
     }
     const old = Object.keys(await this.listAll('v:')).filter(d => d < addDays(today, -KEEP_SESSIONS));
@@ -468,6 +471,7 @@ export class Store {
     const dates = this.planDays(b.monday), today = this.today();
     const hours = numIn(b.hours, 0.5, 40);
     if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
+    await this.checkMax(hours);
     const goal = await this.db.get('goal');
     if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
     const used = await this.db.get('ki');
@@ -478,7 +482,7 @@ export class Store {
     const summary = await this.summary();
     const week = summary.calendar.find(w => w.monday === b.monday);
     const season = summary.season.weeks.find(w => w.monday === b.monday);
-    const race = summary.season.races.find(r => r.id === summary.season.main);
+    const race = summary.season.races.find(r => r.id === (season?.race ?? summary.season.main));
     const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
     const perSport = w => Object.fromEntries([...AI_SPORTS, ...(w.sums.multi.n ? ['multi'] : [])].map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
     const input = {
@@ -534,7 +538,7 @@ export class Store {
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
-      settings: await this.settings(), goal: (await this.db.get('goal')) || null, aiRequests: (await this.db.get('ki')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+      settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
     });
   }
   async deleteEverything(b) {

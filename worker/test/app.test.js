@@ -102,7 +102,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
     await page.click(`#tabs [data-tab=${tab}]`); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
     if (tab === 'stats') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${r}`); }
-    if (tab === 'more') { await page.click('summary'); await inspect(page, `${tag}-more-offen`); }
+    if (tab === 'more') { await page.click('summary:has-text("gerechnet")'); await inspect(page, `${tag}-more-offen`); }
   }
   await page.click('#tabs [data-tab=home]');
   for (const [act, n] of [['why', 'warum'], ['check', 'check'], ['weight', 'gewicht']]) {
@@ -184,6 +184,64 @@ for (const width of [375, 1280]) {
   await page.click('#tabs [data-tab=home]');
   await step('Wettkampf in der Übersicht', async () => { await has(page, /Seen-Triathlon/); });
   await inspect(page, `${tag}-home`);
+  await page.context().close();
+}
+
+// ---------- Athletenprofil ----------
+for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
+  const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}-profil`;
+  const sheet = async (sel, name) => { await page.click(sel); await page.waitForTimeout(320); await inspect(page, `${tag}-${name}`); };
+  const ok = async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); };
+  const fill = async o => { for (const [k, v] of Object.entries(o)) await page.fill(`#sheet [name=${k}]`, v); };
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=more]'); await inspect(page, `${tag}-leer`);
+  await sheet('[data-profile=time]', 'zeit');
+  await step('Trainingszeit', async () => {
+    await fill({ normal: 'abc' }); await page.click('#sheet .btn.main'); assert.match(await page.locator('#sheet .error').innerText(), /Zahl/);
+    await fill({ normal: '13', max: '20', h1: '1,5', h5: '4' }); await page.click('#sheet [name=rest0]'); await page.click('#sheet [name=swim1]'); await page.click('#sheet [name=swim4]'); await ok();
+    await has(page, /normal 13 h · höchstens 20 h · verfügbar 5:30 h · Ruhetag Mo · Schwimmen Di, Fr/);
+  });
+  await sheet('[data-profile=perf]', 'leistung');
+  await step('Leistungswerte', async () => {
+    await fill({ runPace: '4.45' }); await page.click('#sheet .btn.main'); assert.match(await page.locator('#sheet .error').innerText(), /4:45/);
+    await fill({ ftp: '200', runPace: '5:00', css: '1:40', lthrRun: '160' }); await ok(); await has(page, /FTP 200/); await has(page, /Laufschwelle 5:00/);
+    await page.click('summary:has-text("Laufen nach Pace")'); await has(page, /ab 6:28 min\/km/); await has(page, /bis 4:57 min\/km/);
+  });
+  await sheet('[data-profile=experience]', 'erfahrung');
+  await step('Erfahrung', async () => { await fill({ since: '2020', good: '<b>Rad</b>' }); await ok(); await has(page, /seit 2020 · stark: <b>Rad<\/b>/); });
+  await sheet('[data-profile=results]', 'ergebnisse');
+  await step('Ergebnis', async () => {
+    await page.click('#sheet [data-profile=result]'); await page.waitForTimeout(100); await inspect(page, `${tag}-ergebnis`);
+    await fill({ name: 'Testrennen', year: '2024', t_total: '5:60' }); await page.click('#sheet .btn.main'); assert.match(await page.locator('#sheet .error').innerText(), /Gesamt/);
+    await fill({ t_total: '5:30', t_swim: '40:15' }); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [data-nr="0"]');
+    assert.equal((await s.get('/v1/export')).data.profile.results[0].times.swim, 2415);
+    await page.click('#sheet [data-nr="0"]'); await page.click('#sheet [data-act=resultdel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    assert.equal((await s.get('/v1/export')).data.profile.results.length, 0);
+  });
+  await sheet('[data-profile=body]', 'koerper');
+  await step('Kraft und Körper', async () => { await page.click('#sheet .chip:has-text("Viel")'); await fill({ gear: 'Hantel', born: '1980', height: '180' }); await ok(); await has(page, /Viel Erfahrung · Hantel · Jahrgang 1980 · 180 cm/); });
+  await inspect(page, `${tag}-voll`);
+  await page.click('[data-act=seasonview]');
+  const race = async (name, days, times) => {
+    await page.click('[data-act=race]'); await page.waitForTimeout(320); await page.click('#sheet .chip:has-text("Mitteldistanz")'); await fill({ name, date: addDays(T, days), peak: '18' });
+    if (times) { await page.click('#sheet summary'); await inspect(page, `${tag}-zielzeiten`); await fill(times); } await ok();
+  };
+  await step('Zwei Hauptwettkämpfe', async () => {
+    await race('Frühlingsrennen', 100, { t_total: '5:00', t_run: '1:45:30' }); await race('Sommerrennen', 163);
+    await has(page, /Ziel 5:00 h · Laufen 1:45:30 \(5:00 min\/km\) · übrig für Schwimmen, Rad und Wechsel: 3:14:30 h/);
+    await has(page, /Wochen bis Frühlingsrennen[^]*Wochen bis Sommerrennen[^]*Erholung[^]*Tapering/); await has(page, /Deine Obergrenze: 20 h/);
+  });
+  await inspect(page, `${tag}-saison`);
+  await step('Wettkampf ändern behält Zielzeit', async () => { await page.click('[data-race]:has-text("Frühlingsrennen")'); assert.equal(await page.inputValue('#sheet [name=t_total]'), '5:00'); await ok(); await has(page, /Ziel 5:00 h/); });
+  await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-uebersicht`);
+  await page.context().close();
+}
+// Neue App mit gespeicherten Werten eines älteren Servers (ohne Profil).
+{
+  const s = await normal(); await s.post('/v1/race', { name: 'Alt', date: addDays(T, 90), type: 'middle' });
+  const last = (await s.get('/v1/summary')).data; delete last.profile; delete last.zones; last.season.weeks.forEach(w => delete w.race); last.season.races.forEach(r => { delete r.pace; delete r.goal; });
+  const page = await open(s, { width: 375, last }); page.net.down = true;
+  await page.goto(HOME); await settle(page); await inspect(page, '375-alt-uebersicht'); await page.click('#tabs [data-tab=more]'); await inspect(page, '375-alt-mehr');
+  await page.click('#tabs [data-tab=cal]'); await page.click('[data-cal=season]'); await step('Älterer Saisonplan', async () => has(page, /Wochen bis Alt[^]*Tapering/)); await inspect(page, '375-alt-saison');
   await page.context().close();
 }
 

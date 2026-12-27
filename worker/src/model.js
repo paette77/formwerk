@@ -1,4 +1,5 @@
 // Rechenmodell: nur reine Funktionen, kein Speicher, kein Netz.
+import { paces, zones } from './profile.js';
 
 // ---------- Datum und Zeit ----------
 // Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
@@ -488,7 +489,8 @@ function matchPlans(units, plans, date, today, sums) {
 
 // ---------- Saisonplan ----------
 // Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, Aufbau (8 Wochen), Tapering, Wettkampfwoche.
-export const RACE_TYPES = { sprint: { peak: 7, taper: 1 }, olympic: { peak: 9, taper: 1 }, middle: { peak: 12, taper: 2 }, long: { peak: 16, taper: 2 }, other: { peak: 8, taper: 1 } };
+// Folgt ein weiterer Hauptwettkampf, geht es nach der Erholung (recover, in Wochen) direkt darauf zu.
+export const RACE_TYPES = { sprint: { peak: 7, taper: 1, recover: 1 }, olympic: { peak: 9, taper: 1, recover: 1 }, middle: { peak: 12, taper: 2, recover: 2 }, long: { peak: 16, taper: 2, recover: 3 }, other: { peak: 8, taper: 1, recover: 1 } };
 const weeksBetween = (a, b) => Math.round((Date.parse(b + 'T12:00:00Z') - Date.parse(a + 'T12:00:00Z')) / (7 * 864e5));
 const halfHours = h => Math.round(h * 2) / 2;
 // Stunden je Woche, mit denen der Plan beginnt: Schnitt der letzten vier ganzen Wochen.
@@ -496,46 +498,62 @@ export function startHours(cal, today) {
   const last = cal.filter(w => w.monday < mondayOf(today)).slice(-4);
   return last.length ? halfHours(last.reduce((s, w) => s + w.total, 0) / last.length / 3600) : 0;
 }
-function proposal(race, n) {
-  const { taper } = RACE_TYPES[race.type] || RACE_TYPES.other, peak = race.peak;
+// prev: der Hauptwettkampf davor mit den dort erreichten Stunden.
+function proposal(race, n, { max, normal, prev }) {
+  const { taper } = RACE_TYPES[race.type] || RACE_TYPES.other, peak = Math.min(race.peak, max || Infinity);
+  const recover = prev ? Math.max(0, Math.min((RACE_TYPES[prev.type] || RACE_TYPES.other).recover, n - 1 - taper)) : 0;
   const weeks = Array.from({ length: n }, (_, i) => {
     const left = n - 1 - i, k = left - taper;
     if (left === 0) return { phase: 'race', left };
+    if (i < recover) return { phase: 'recover', left, easy: true, nr: i };
     if (k <= 0) return { phase: 'taper', left };
-    return { phase: k <= 8 ? 'build' : 'base', left, easy: k % 4 === 0 && i > 0 };
+    return { phase: k <= 8 ? 'build' : 'base', left, easy: k % 4 === 0 && i > recover };
   });
-  // Ohne nennenswertes Training zuletzt beginnt der Vorschlag bei 40 % der stärksten Woche.
-  const base = Math.min(peak, Math.max(race.base || 0, peak * 0.4));
+  // Ohne nennenswertes Training zuletzt beginnt der Vorschlag bei 40 % der stärksten Woche. Nach einem Wettkampf bei 85 % des Erreichten.
+  const before = prev ? prev.reached * 0.85 : race.base || normal || 0;
+  const base = Math.min(peak, Math.max(before, peak * 0.4));
   const loads = weeks.filter(w => (w.phase === 'base' || w.phase === 'build') && !w.easy).length;
   const step = Math.min((peak - base) / Math.max(1, loads - 1), base * 0.1); // höchstens 10 % mehr je Woche
-  let idx = 0, reached = base;
+  let idx = 0, reached = prev && !loads ? Math.min(peak, prev.reached) : base;
   for (const w of weeks) {
     if (w.phase === 'race') w.hours = reached * 0.35;
+    else if (w.phase === 'recover') w.hours = Math.min(peak, prev.reached * [0.4, 0.6, 0.7][w.nr]);
     else if (w.phase === 'taper') w.hours = reached * (taper === 1 ? 0.6 : w.left === 2 ? 0.7 : 0.55);
     else if (w.easy) w.hours = reached * 0.65;
     else w.hours = reached = Math.min(peak, base + step * idx++);
   }
-  return weeks;
+  return { weeks, reached };
 }
-export function season({ races = [], targets = {}, cal, today }) {
-  const sorted = [...races].sort((a, b) => a.date.localeCompare(b.date));
+export function season({ races = [], targets = {}, cal, today, time = null }) {
+  const sorted = [...races].sort((a, b) => a.date.localeCompare(b.date)).map(r => ({ ...r, pace: paces(r.type, r.goal) }));
   const next = sorted.filter(r => r.date >= today);
   const main = next.find(r => r.main) || next[0];
   if (!main) return { races: sorted, main: null, weeks: [] };
-  const raceMonday = mondayOf(main.date);
-  const start = main.start < raceMonday ? main.start : raceMonday;
   const known = Object.fromEntries(cal.map(w => [w.monday, w]));
-  const weeks = proposal(main, weeksBetween(start, raceMonday) + 1).map((w, i) => {
-    const monday = addDays(start, 7 * i), c = known[monday];
-    return { monday, phase: w.phase, easy: !!w.easy, target: Math.round((targets[monday] ?? halfHours(w.hours)) * 3600), own: monday in targets, done: c?.total ?? 0, planned: c?.planTotal ?? 0 };
-  }).filter(w => w.monday >= cal[0].monday); // ältere Wochen kennt der Kalender nicht mehr
-  return { races: sorted, main: main.id, weeks };
+  const { max, normal } = time || {}, weeks = [];
+  let prev = null;
+  // Alle Hauptwettkämpfe der Reihe nach, auch vergangene: Sonst verschöben sich nach dem ersten die Wochen des zweiten.
+  for (const race of main.main ? sorted.filter(r => r.main) : [main]) {
+    const raceMonday = mondayOf(race.date), after = prev && addDays(prev.monday, 7);
+    if (after > raceMonday) continue; // zwei Wettkämpfe in einer Woche
+    let start = race.start < raceMonday ? race.start : raceMonday;
+    const linked = after && after >= start; // sonst liegt der letzte Wettkampf vor dem Beginn dieses Plans
+    if (linked) start = after;
+    const plan = proposal(race, weeksBetween(start, raceMonday) + 1, { max, normal, prev: linked ? prev : null });
+    prev = { type: race.type, monday: raceMonday, reached: plan.reached };
+    if (race.date < today) continue;
+    plan.weeks.forEach((w, i) => {
+      const monday = addDays(start, 7 * i), c = known[monday];
+      weeks.push({ monday, race: race.id, phase: w.phase, easy: !!w.easy, target: Math.round((targets[monday] ?? Math.min(max || Infinity, halfHours(w.hours))) * 3600), own: monday in targets, done: c?.total ?? 0, planned: c?.planTotal ?? 0 });
+    });
+  }
+  return { races: sorted, main: main.id, weeks: weeks.filter(w => w.monday >= cal[0].monday) }; // ältere Wochen kennt der Kalender nicht mehr
 }
 
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500 };
 
-export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, now, tz }) {
+export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, now, tz }) {
   const today = localDate(now, tz);
   const goals = { ...DEFAULT_SETTINGS, ...settings };
   const check = checks[today] || null;
@@ -620,7 +638,9 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
     weight: weightTrend(days, weights, today),
     checkin: check,
     history,
+    profile: profile || null,
+    zones: zones(profile?.perf),
     form: formCurve(trimpOf, today, firstDate),
-    ...(cal => ({ calendar: cal, season: season({ races, targets, cal, today }) }))(calendar({ acts, sessions, plans, today, tz })),
+    ...(cal => ({ calendar: cal, season: season({ races, targets, cal, today, time: profile?.time }) }))(calendar({ acts, sessions, plans, today, tz })),
   };
 }

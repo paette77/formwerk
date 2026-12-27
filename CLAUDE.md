@@ -5,12 +5,13 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 ## Aufbau
 - `worker/`: Server (Cloudflare Worker + Durable Object `Store` mit SQLite). Keine Bibliotheken.
   - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
+  - `src/profile.js` Athletenprofil, Trainingszonen, Zieltempo · `src/input.js` Hilfen zum Prüfen von Eingaben
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. `docs/` ist eine genaue Kopie davon für GitHub Pages.
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `settings`, `goal`, `ki`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -21,7 +22,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Der kostenlose Plan erlaubt 50 Anfragen nach außen je Aufruf. Der erste Abruf braucht rund 45.
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check) oder Namen schicken. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check), Angaben aus dem Athletenprofil oder Namen schicken. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -38,6 +39,9 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Krafteinheiten aus einer Trainings-App ohne passende Uhr-Aktivität zählen zur Belastung mit Minuten × 1,5.
 - HRV und Ruhepuls zählen erst ab je 5 Basis-Werten.
 - Wurde noch nie Kraft trainiert, zählt die Zeit seit dem ersten Datentag für „Wiedereinstieg“.
+- Mehrere Hauptwettkämpfe: Der Saisonplan läuft der Reihe nach auf jeden zu, dazwischen 1 bis 3 Wochen Erholung, dann 85 % der zuvor erreichten Stunden.
+- Die Obergrenze aus dem Profil begrenzt Vorschläge; neue Wochenziele und KI-Stunden darüber lehnt der Server ab.
+- Zonen: Leistung nach Coggan, Puls und Laufpace nach Friel, Schwimmen als Abstand zur CSS (Annahme).
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 
 ## Noch nicht gebaut, Aufbau dafür offen halten

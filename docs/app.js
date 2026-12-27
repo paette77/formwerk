@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.5.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.6.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -276,8 +276,8 @@ function findPlan(id) {
 }
 // ---------- Saison ----------
 const RACES = { sprint: ['Sprint', 7], olympic: ['Olympisch', 9], middle: ['Mitteldistanz', 12], long: ['Langdistanz', 16], other: ['Andere', 8] };
-const PHASES = { base: 'Grundlage', build: 'Aufbau', taper: 'Tapering', race: 'Wettkampfwoche' };
-const phaseName = w => (w.easy ? 'Entlastung' : PHASES[w.phase]);
+const PHASES = { recover: 'Erholung', base: 'Grundlage', build: 'Aufbau', taper: 'Tapering', race: 'Wettkampfwoche' };
+const phaseName = w => (w.easy && w.phase !== 'recover' ? 'Entlastung' : PHASES[w.phase]);
 const hours = sec => `${num(sec / 3600, sec % 3600 ? 1 : 0)} h`;
 const daysTo = date => Math.round((Date.parse(date + 'T12:00:00Z') - Date.parse(S.data.today + 'T12:00:00Z')) / 864e5);
 const countdown = date => { const n = daysTo(date); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n > 0 ? `in ${n} Tagen` : 'vorbei'; };
@@ -286,20 +286,20 @@ function raceCard() {
   const r = mainRace();
   if (!r) return '';
   const w = S.data.season.weeks.find(x => x.monday <= S.data.today && daysTo(x.monday) > -7);
-  return card(`<div class="stack"><p class="soft small">Nächster Wettkampf</p><p class="big names">${esc(r.name)}</p><p>${countdown(r.date)}${w ? `, diese Woche: ${phaseName(w)}, Ziel ${hours(w.target)}` : ''}</p></div>`);
+  return card(`<div class="stack"><p class="soft small">Nächster Wettkampf</p><p class="big names">${esc(r.name)}</p><p>${countdown(r.date)}${w ? `, diese Woche: ${phaseName(w)}, Ziel ${hours(w.target)}` : ''}</p>${paceText(r) ? `<p class="soft small">${paceText(r)}</p>` : ''}</div>`);
 }
 function seasonView() {
   const s = S.data.season;
   if (!s) return card('<p class="soft">Der Saisonplan erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
-  const main = mainRace(), upcoming = s.races.filter(r => r.date >= S.data.today);
-  const races = upcoming.map(r => `<li><button class="unit ${r.id === s.main ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)}${r.id === s.main ? ' · Plan läuft darauf zu' : ''}</span></button></li>`).join('');
+  const main = mainRace(), planned = new Set(s.weeks.map(w => w.race ?? s.main)), upcoming = s.races.filter(r => r.date >= S.data.today);
+  const races = upcoming.map(r => `<li><button class="unit ${planned.has(r.id) ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)}${planned.has(r.id) ? ' · Plan läuft darauf zu' : ''}</span>${paceText(r) ? `<span class="soft small">${paceText(r)}</span>` : ''}</button></li>`).join('');
   const top = Math.max(1, ...s.weeks.map(w => Math.max(w.target, w.done)));
-  const rows = s.weeks.map(w => {
+  const rows = id => s.weeks.filter(w => (w.race ?? s.main) === id).map(w => {
     const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
     return `<li><button class="sweek ${current ? 'now' : ''}" data-target="${w.monday}"><span class="row"><span><b>${dayText(w.monday)}</b> <span class="soft small">${phaseName(w)}</span></span><span class="small">${w.monday <= S.data.today ? `${hours(w.done)} von ` : ''}${hours(w.target)}${w.own ? ' ✎' : ''}</span></span><span class="sbar" aria-hidden="true"><i class="goal" style="width:${w.target / top * 100}%"></i><i style="width:${w.done / top * 100}%"></i></span></button></li>`;
   }).join('');
   return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt Formwerk Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide')
-    + (main ? card(`<div class="stack"><h2>Wochen bis ${esc(main.name)}</h2><p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).</p><ul class="units">${rows}</ul></div>`, 'wide names') : '');
+    + (main ? upcoming.filter(r => planned.has(r.id)).map((r, i) => card(`<div class="stack"><h2>Wochen bis ${esc(r.name)}</h2>${i ? '' : `<p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).${S.data.profile?.time?.max ? ` Deine Obergrenze: ${plain(S.data.profile.time.max)} h.` : ''}</p>`}<ul class="units">${rows(r.id)}</ul></div>`, 'wide names')).join('') : '');
 }
 function raceSheet(r = {}) {
   const type = RACES[r.type] ? r.type : 'olympic';
@@ -309,6 +309,7 @@ function raceSheet(r = {}) {
     <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
     <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${num(r.peak ?? RACES[type][1], (r.peak ?? 0) % 1 ? 1 : 0)}"></label>
     <div class="chips"><label class="chip"><input type="checkbox" name="main" ${r.main === false ? '' : 'checked'}>Hauptwettkampf</label></div>
+    <details ${r.goal ? 'open' : ''}><summary>Zielzeiten (freiwillig)</summary>${timeFields(r.goal)}</details>
     <div class="foot">${ERR}<button class="btn main">Speichern</button>${r.id ? `<button type="button" class="btn t-red" data-act="racedel" data-id="${esc(r.id)}">Löschen</button>` : ''}</div></form>`);
 }
 function targetSheet(monday) {
@@ -316,6 +317,99 @@ function targetSheet(monday) {
   if (!w) return;
   openSheet(`Woche ab ${dayText(monday)}`, `<form id="target" class="stack" data-monday="${monday}"><p class="soft">${phaseName(w)}</p><label class="field">Ziel in Stunden<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${num(w.target / 3600, w.target % 3600 ? 1 : 0)}"></label>${ERR}<button class="btn main">Speichern</button>${w.own ? `<button type="button" class="btn" data-act="targetreset" data-monday="${monday}">Zurück zum Vorschlag</button>` : ''}</form>`);
 }
+// ---------- Athletenprofil ----------
+const plain = v => (v === null || v === undefined ? '' : String(v).replace('.', ','));
+const two = n => String(n).padStart(2, '0');
+const hms = sec => `${Math.floor(sec / 3600)}:${two(Math.floor(sec % 3600 / 60))}${sec % 60 ? ':' + two(sec % 60) : ''}`;
+const mss = sec => `${Math.floor(sec / 60)}:${two(sec % 60)}`;
+const LEGS = { total: ['Gesamt', 17], swim: ['Schwimmen', 3], ride: ['Rad', 10], run: ['Laufen', 8], change: ['Wechsel', 1] };
+const andList = l => (l.length > 1 ? `${l.slice(0, -1).join(', ')} und ${l.at(-1)}` : l[0]);
+function paceText(r) {
+  const p = r.pace, g = r.goal;
+  if (!p || !g) return '';
+  const legs = [p.swim && `Schwimmen ${hms(p.swim.sec)}${p.swim.per100 ? ` (${mss(p.swim.per100)} min/100 m)` : ''}`, p.ride && `Rad ${hms(p.ride.sec)}${p.ride.kmh ? ` (${num(p.ride.kmh, 1)} km/h)` : ''}`, p.run && `Laufen ${hms(p.run.sec)}${p.run.perKm ? ` (${mss(p.run.perKm)} min/km)` : ''}`];
+  return [g.total && `Ziel ${hms(g.total)} h`, ...legs, p.rest > 0 && p.missing.length < 4 && p.missing.length && `übrig für ${andList(p.missing.map(k => LEGS[k][0]))}: ${hms(p.rest)} h`].filter(Boolean).join(' · ');
+}
+const timeFields = t => `<div class="stack"><p class="soft small">Als Stunden:Minuten oder Stunden:Minuten:Sekunden, zum Beispiel 0:38 oder 2:45:30. Leer lassen, was du nicht weißt.</p><div class="pair">${Object.entries(LEGS).map(([k, [l]]) => `<label class="field">${l}<input name="t_${k}" type="text" autocomplete="off" value="${t?.[k] ? hms(t[k]) : ''}"></label>`).join('')}</div></div>`;
+// „2:45“ sind Stunden:Minuten. Passt das nicht zur Strecke (z. B. 12:30 beim Schwimmen), sind es Minuten:Sekunden.
+function readTime(v, maxHours) {
+  const p = v.trim().split(':');
+  if (p.length < 2 || p.length > 3 || !p.every((x, i) => (i ? /^[0-5]\d$/ : /^\d{1,2}$/).test(x))) return NaN;
+  const [a, b, c = 0] = p.map(Number), sec = a * 3600 + b * 60 + c;
+  return sec > maxHours * 3600 && p.length === 2 ? a * 60 + b : sec;
+}
+function readTimes(d) {
+  const out = {};
+  for (const [k, [l, max]] of Object.entries(LEGS)) {
+    const v = d.get('t_' + k).trim(), sec = v ? readTime(v, max) : null;
+    if (v && !(sec > 0 && sec <= max * 3600)) { sheetErr().textContent = `${l}: Bitte die Zeit so angeben: 2:45 oder 2:45:30.`; return null; }
+    out[k] = sec;
+  }
+  return out;
+}
+const putProfile = async (body, message = 'Gespeichert') => { const r = await api('PUT', '/v1/profile', body); take(r.summary); render(); toast(message); };
+const DAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const PERF = [['ftp', 'FTP in Watt', 'Leistung, die du etwa eine Stunde halten kannst'], ['lthrRide', 'Schwellenpuls Rad'], ['runPace', 'Laufschwelle in min/km', 'Tempo, das du etwa eine Stunde halten kannst, z. B. 4:45'], ['lthrRun', 'Schwellenpuls Laufen'], ['css', 'CSS in min/100 m', 'Schwelle beim Schwimmen, z. B. 1:50'], ['hrMax', 'Maximalpuls']];
+const isPace = k => k === 'runPace' || k === 'css';
+const STRENGTH = { neu: 'Neu dabei', etwas: 'Etwas Erfahrung', viel: 'Viel Erfahrung' };
+function profileCard() {
+  if (S.data.profile === undefined) return ''; // älterer Server
+  const p = S.data.profile || {}, t = p.time, x = p.experience, f = p.perf, b = p.body, n = p.results?.length || 0;
+  const free = t ? t.days.reduce((s, d) => s + (d.min || 0), 0) : 0;
+  const days = key => t.days.map((d, i) => (d[key] ? DAYS[i].slice(0, 2) : '')).filter(Boolean).join(', ');
+  const join = l => l.filter(Boolean).join(' · ');
+  const row = (key, label, text) => `<li><button class="unit" data-profile="${key}"><b>${label}</b><span class="soft small">${esc(text || 'Noch nichts eingetragen')}</span></button></li>`;
+  return card(`<div class="stack"><div><h2>Mein Profil</h2><p class="soft small">Alles ist freiwillig und bleibt auf deinem Server. An die KI geht davon nichts.</p></div><ul class="units">
+    ${row('time', 'Trainingszeit', t && join([t.normal && `normal ${plain(t.normal)} h`, t.max && `höchstens ${plain(t.max)} h`, free && `verfügbar ${dur(free * 60)} h`, days('rest') && `Ruhetag ${days('rest')}`, days('swim') && `Schwimmen ${days('swim')}`]))}
+    ${row('perf', 'Leistungswerte', f && join([...PERF.filter(([k]) => f[k]).map(([k, l]) => `${l.split(' in ')[0]} ${isPace(k) ? mss(f[k]) : f[k]}`), PERF.some(([k]) => f[k]) && `Stand ${dayText(f.date, { day: 'numeric', month: 'short', year: 'numeric' })}`]))}
+    ${row('experience', 'Erfahrung und Vorlieben', x && join([x.since && `Triathlon seit ${x.since}`, x.good && `stark: ${x.good}`, x.improve && `üben: ${x.improve}`, x.likes]))}
+    ${row('results', 'Bisherige Ergebnisse', n ? (n === 1 ? '1 Wettkampf' : `${n} Wettkämpfe`) : '')}
+    ${row('body', 'Kraft und Körper', b && join([STRENGTH[b.strength], b.gear, b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`]))}
+    </ul><button class="btn" data-act="seasonview">Wettkämpfe und Zielzeiten</button></div>`, 'names');
+}
+function zonesCard() {
+  const z = S.data.zones;
+  if (!z?.length) return '';
+  const text = (k, v) => (isPace(k) ? mss(v) : num(v));
+  // Bei Pace ist die kleinere Zahl schneller, deshalb andere Worte an den offenen Enden.
+  const span = (k, r) => (r.from === null ? `${isPace(k) ? 'ab' : 'bis'} ${text(k, r.to)}` : r.to === null ? `${isPace(k) ? 'bis' : 'ab'} ${text(k, r.from)}` : `${text(k, r.from)} bis ${text(k, r.to)}`);
+  return card(`<div class="stack"><div><h2>Trainingszonen</h2><p class="soft small">Richtwerte, berechnet aus deinen Leistungswerten.</p></div>${z.map(g => `<details><summary>${esc(g.label)}</summary><div class="stack">${g.rows.map((r, i) => `<div class="row"><span>${i + 1} ${esc(r.name)}</span><span class="soft small">${span(g.key, r)} ${g.unit === 'bpm' ? '' : esc(g.unit)}</span></div>`).join('')}</div></details>`).join('')}</div>`);
+}
+const field = (name, label, value, { mode = 'text', hint = '' } = {}) => `<label class="field">${label}${hint ? `<span class="soft small">${hint}</span>` : ''}<input name="${name}" type="text" inputmode="${mode}" autocomplete="off" value="${esc(value)}"></label>`;
+const area = (name, label, value, hint) => `<label class="field">${label}<textarea name="${name}" rows="2" maxlength="300" placeholder="${hint}">${esc(value || '')}</textarea></label>`;
+const save = extra => `<div class="foot">${ERR}<button class="btn main">Speichern</button>${extra || ''}</div>`;
+const profileSheets = {
+  time() {
+    const t = S.data.profile?.time;
+    openSheet('Trainingszeit', `<form id="ptime" class="stack" style="gap:20px"><div class="pair">${field('normal', 'Normale Woche (h)', plain(t?.normal), { mode: 'decimal' })}${field('max', 'Obergrenze (h)', plain(t?.max), { mode: 'decimal' })}</div>
+      <p class="soft small">Die Obergrenze gilt ab sofort für Saisonplan, Wochenziele und KI-Plan. Die Angaben je Wochentag nutzt Formwerk erst bei den ausführlichen Trainingsplänen.</p>
+      ${DAYS.map((l, i) => { const d = t?.days[i] || {}; const chip = (k, c) => `<label class="chip"><input type="checkbox" name="${k}${i}" ${d[k] ? 'checked' : ''}>${c}</label>`; return `<fieldset><legend>${l}</legend>${`<input class="plainfield" name="h${i}" type="text" inputmode="decimal" autocomplete="off" aria-label="${l}, Stunden" placeholder="Stunden, z. B. 1,5" value="${d.min ? plain(Math.round(d.min / 60 * 100) / 100) : ''}">`}<div class="chips">${chip('rest', 'Ruhetag')}${chip('swim', 'Schwimmen')}${chip('double', '2 Einheiten')}</div></fieldset>`; }).join('')}${save()}</form>`);
+  },
+  perf() {
+    const f = S.data.profile?.perf || {};
+    openSheet('Leistungswerte', `<form id="pperf" class="stack"><p class="soft small">Trag nur ein, was du kennst. Daraus berechnet dein Server die Trainingszonen.</p>${PERF.map(([k, l, hint]) => field(k, l, f[k] ? (isPace(k) ? mss(f[k]) : f[k]) : '', { mode: isPace(k) ? 'text' : 'numeric', hint })).join('')}${save()}</form>`);
+  },
+  experience() {
+    const x = S.data.profile?.experience || {};
+    openSheet('Erfahrung und Vorlieben', `<form id="pexperience" class="stack">${field('since', 'Triathlon seit (Jahr)', plain(x.since), { mode: 'numeric' })}${area('good', 'Das kann ich gut', x.good, 'z. B. lange Radfahrten')}${area('improve', 'Daran will ich arbeiten', x.improve, 'z. B. Freiwasser, Verpflegung')}${area('likes', 'Das mag ich, das nicht', x.likes, 'z. B. im Winter Rolle, ungern Laufband')}${save()}</form>`);
+  },
+  results() {
+    const l = S.data.profile?.results || [];
+    openSheet('Bisherige Ergebnisse', `${l.length ? `<ul class="units">${l.map((r, i) => `<li><button class="unit names" data-profile="result" data-nr="${i}"><b>${esc(r.name)}</b><span class="soft small">${[r.year, RACES[r.type]?.[0], r.times?.total && `${hms(r.times.total)} h`].filter(Boolean).join(' · ')}</span></button></li>`).join('')}</ul>` : '<p class="soft">Mit Teilzeiten sieht man später, wo du am meisten Zeit gewinnen kannst.</p>'}<button class="btn main" data-profile="result">Ergebnis eintragen</button>`);
+  },
+  result(nr) {
+    const r = nr === undefined ? {} : S.data.profile.results[nr];
+    openSheet(nr === undefined ? 'Ergebnis eintragen' : 'Ergebnis ändern', `<form id="presult" class="stack" data-nr="${nr ?? ''}">${field('name', 'Wettkampf', r.name || '')}${field('year', 'Jahr', plain(r.year), { mode: 'numeric' })}
+      <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="kind" value="${k}" ${k === (r.type || 'middle') ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+      ${timeFields(r.times)}${save(nr === undefined ? '' : `<button type="button" class="btn t-red" data-act="resultdel" data-nr="${nr}">Löschen</button>`)}</form>`);
+  },
+  body() {
+    const b = S.data.profile?.body || {};
+    openSheet('Kraft und Körper', `<form id="pbody" class="stack"><fieldset><legend>Erfahrung im Krafttraining</legend><div class="chips">${[['', 'Keine Angabe'], ...Object.entries(STRENGTH)].map(([k, l]) => `<label class="chip"><input type="radio" name="strength" value="${k}" ${k === (b.strength || '') ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+      ${area('gear', 'Geräte', b.gear, 'z. B. Kurzhanteln, Klimmzugstange, Fitnessstudio')}<div class="pair">${field('born', 'Geburtsjahr', plain(b.born), { mode: 'numeric' })}${field('height', 'Größe in cm', plain(b.height), { mode: 'numeric' })}</div><p class="soft small">Dein Gewicht trägst du wie bisher in der Übersicht ein.</p>${save()}</form>`);
+  },
+};
+
 async function post(path, body, message = 'Gespeichert') { const r = await api('POST', path, body); take(r.summary); render(); toast(message); }
 
 // ---------- KI-Trainingsplan ----------
@@ -447,7 +541,7 @@ const views = {
   more() {
     const g = S.data.settings, st = S.data.status, theme = mem.get('theme') || 'dark';
     const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
-    return head('Mehr', stand()) + banner()
+    return head('Mehr', stand()) + banner() + profileCard() + zonesCard()
       + card(`<div class="stack"><h2>Ziele</h2>${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`)
       + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
       + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
@@ -455,7 +549,8 @@ const views = {
         <h3>HRV</h3><p>So stark schwankt die Zeit zwischen zwei Herzschlägen im Schlaf. Höher als bei dir üblich heißt meist: gut erholt.</p>
         <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Dazu kommen Schritte über 3000. Das Verhältnis vergleicht die letzten 7 Tage mit den letzten 28.</p>
         <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar.</p>
-        <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Er ersetzt keinen Trainer.</p>
+        <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Nach einem Hauptwettkampf folgen ein bis drei Wochen Erholung, dann geht es auf den nächsten zu. Deine Obergrenze aus dem Profil gilt für jede Woche. Er ersetzt keinen Trainer.</p>
+        <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
@@ -586,7 +681,8 @@ const forms = {
   async race(f, btn) {
     const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
     if (peak !== null && !(peak >= 1 && peak <= 40)) { sheetErr().textContent = 'Bitte zwischen 1 und 40 Stunden angeben.'; return; }
-    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, main: d.has('main') };
+    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, main: d.has('main'), goal: readTimes(d) };
+    if (!body.goal) return;
     if (await submit(btn, sheetErr(), () => post('/v1/race', body))) closeSheet();
   },
   async target(f, btn) {
@@ -602,6 +698,35 @@ const forms = {
     if (!(dist >= 0 && dist <= 1_000_000)) { sheetErr().textContent = 'Bitte die Distanz als Zahl angeben, zum Beispiel 10,5.'; return; }
     const body = { id: f.dataset.id || undefined, date: d.get('date'), sport, name: d.get('name'), note: d.get('note'), dur: min * 60, dist };
     if (await submit(btn, sheetErr(), () => savePlan(body))) closeSheet();
+  },
+  async ptime(f, btn) {
+    const d = new FormData(f), bad = l => { sheetErr().textContent = `${l}: Bitte Stunden als Zahl angeben, zum Beispiel 1,5.`; };
+    const read = k => (d.get(k).trim() ? decimal(d.get(k)) : null), time = { normal: read('normal'), max: read('max'), days: [] };
+    if (Number.isNaN(time.normal) || Number.isNaN(time.max)) return bad('Woche');
+    for (let i = 0; i < 7; i++) {
+      const h = read('h' + i);
+      if (h !== null && !(h <= 16)) return bad(DAYS[i]);
+      time.days.push({ min: h === null ? null : Math.round(h * 60), rest: d.has('rest' + i), swim: d.has('swim' + i), double: d.has('double' + i) });
+    }
+    if (await submit(btn, sheetErr(), () => putProfile({ time }))) closeSheet();
+  },
+  async pperf(f, btn) {
+    const perf = {};
+    for (const [k, l] of PERF) {
+      const v = f[k].value.trim(), pace = /^(\d{1,2}):([0-5]\d)$/.exec(v);
+      perf[k] = !v ? null : isPace(k) ? (pace ? pace[1] * 60 + +pace[2] : NaN) : decimal(v);
+      if (Number.isNaN(perf[k])) { sheetErr().textContent = `${l}: ${isPace(k) ? 'Bitte so angeben: 4:45.' : 'Bitte eine Zahl angeben.'}`; return; }
+    }
+    if (await submit(btn, sheetErr(), () => putProfile({ perf }))) closeSheet();
+  },
+  async pexperience(f, btn) { if (await submit(btn, sheetErr(), () => putProfile({ experience: Object.fromEntries(new FormData(f)) }))) closeSheet(); },
+  async pbody(f, btn) { if (await submit(btn, sheetErr(), () => putProfile({ body: Object.fromEntries(new FormData(f)) }))) closeSheet(); },
+  async presult(f, btn) {
+    const d = new FormData(f), times = readTimes(d), nr = f.dataset.nr;
+    if (!times) return;
+    const one = { name: d.get('name'), year: d.get('year').trim(), type: d.get('kind'), times }, results = [...(S.data.profile?.results || [])];
+    if (nr === '') results.push(one); else results[nr] = one;
+    if (await submit(btn, sheetErr(), () => putProfile({ results }))) profileSheets.results();
   },
   async weight(f, btn) {
     const kg = decimal(f.kg.value);
@@ -631,9 +756,9 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele geplante Einheiten (mit Titel und Notiz), Wettkämpfe und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name und nichts aus deinem Athletenprofil. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
@@ -663,13 +788,15 @@ const actions = {
   aiapply: async b => { if (await submit(b, sheetErr(), () => post('/v1/ai-apply', { monday: aiDraft.monday, units: aiDraft.units }, 'Übernommen'))) closeSheet(); },
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
+  resultdel: async b => { if (await submit(b, sheetErr(), () => putProfile({ results: S.data.profile.results.filter((_, i) => i !== +b.dataset.nr) }, 'Gelöscht'))) closeSheet(); },
+  seasonview: () => { S.tab = 'cal'; S.calMode = 'season'; render(); scrollTo(0, 0); },
   privacy: () => openSheet('Datenschutz', PRIVACY),
   keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt Formwerk, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
   refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
   export: b => submit(b, null, async () => {
     const d = await api('GET', '/v1/export');
     exportFile = new File([JSON.stringify(d, null, 2)], `formwerk-export-${isoToday()}.json`, { type: 'application/json' });
-    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Geplante Einheiten', d.plans || []], ['Wettkämpfe', d.races || []], ['Wochenziele', d.weekTargets || []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
+    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Geplante Einheiten', d.plans || []], ['Wettkämpfe', d.races || []], ['Wochenziele', d.weekTargets || []], ['Athletenprofil', d.profile ? [1] : []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
   }),
   async savefile() {
     if (navigator.canShare?.({ files: [exportFile] })) {
@@ -678,7 +805,7 @@ const actions = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(exportFile); a.download = exportFile.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Ziele, geplante Einheiten und Wettkämpfe.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten und Wettkämpfe.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
@@ -700,6 +827,7 @@ document.addEventListener('click', e => {
   else if (d.week) { S.week += +d.week; render(); }
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
+  else if (d.profile) profileSheets[d.profile]?.(d.nr);
   else if (d.goal) changeGoal(d.goal, +d.d);
   else if (d.act) actions[d.act]?.(b);
 });

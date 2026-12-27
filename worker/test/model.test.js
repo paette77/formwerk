@@ -1,6 +1,7 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
+import * as P from '../src/profile.js';
 
 let ok = 0;
 const test = (name, fn) => { try { fn(); ok++; } catch (e) { console.error(`FEHLER: ${name}\n  ${e.message}`); process.exitCode = 1; } };
@@ -167,6 +168,42 @@ test('Saisonplan', () => {
   eq(M.season({ races: [race('2026-01-01')], cal, today: T }).main, null);
   eq(M.season({ races: [race('2026-03-14')], cal, today: T }).weeks.length, 1);
   eq(M.startHours(cal, T), 0);
+});
+test('Zwei Hauptwettkämpfe', () => {
+  const race = (id, date, over = {}) => ({ id, date, type: 'middle', name: id, peak: 18, base: 13, start: '2026-03-09', main: true, ...over });
+  const go = (today, races, time, targets = {}) => M.season({ races, targets, time, cal: M.calendar({ today, tz: TZ }), today });
+  const two = [race('b', '2026-09-27'), race('a', '2026-07-26')], s = go(T, two, { max: 16 });
+  eq(s.main, 'a');
+  const mondays = s.weeks.map(w => w.monday); mondays.forEach((m, i) => { if (i) eq(m, M.addDays(mondays[i - 1], 7)); }); // lückenlos
+  assert.deepEqual(s.weeks.filter(w => w.race === 'b').map(w => w.phase), ['recover', 'recover', 'build', 'build', 'build', 'build', 'taper', 'taper', 'race']);
+  assert.ok(s.weeks.every(w => w.target <= 16 * 3600)); eq(Math.max(...s.weeks.map(w => w.target)), 16 * 3600);
+  const b = s.weeks.filter(w => w.race === 'b'); assert.ok(b[0].target < b[1].target && b[1].target < b[2].target);
+  // Nach dem ersten Wettkampf bleiben die Wochen des zweiten gleich.
+  assert.deepEqual(go('2026-08-05', two, { max: 16 }).weeks.map(w => [w.monday, w.phase, w.target]), b.map(w => [w.monday, w.phase, w.target]));
+  // Dicht hintereinander, in derselben Woche, ohne Markierung.
+  assert.deepEqual(go(T, [race('a', '2026-04-12'), race('b', '2026-04-19')]).weeks.filter(w => w.race === 'b').map(w => w.phase), ['race']);
+  assert.ok(go(T, [race('a', '2026-04-11'), race('b', '2026-04-12')]).weeks.every(w => w.race === 'a'));
+  assert.deepEqual([...new Set(go(T, two.map(r => ({ ...r, main: false }))).weeks.map(w => w.race))], ['a']);
+  // Beginnt der zweite Plan erst lange nach dem ersten Wettkampf, gibt es keine Erholungswochen.
+  eq(go('2026-08-05', [race('a', '2026-04-12'), race('b', '2026-09-27', { start: '2026-08-03' })]).weeks[0].phase, 'build');
+  // Eigene Werte und Startwert aus dem Profil.
+  eq(go(T, two, null, { '2026-03-16': 3 }).weeks[1].target, 3 * 3600);
+  eq(go(T, [race('a', '2026-07-26', { base: 0 })], { normal: 12 }).weeks[0].target, 12 * 3600);
+});
+test('Zielzeit in Tempo', () => {
+  const t = P.cleanTimes({ total: 18000, swim: 2280, run: 6330, change: 390 }), p = P.paces('middle', t);
+  eq(p.derived, 'ride'); eq(p.ride.sec, 9000); eq(p.ride.kmh, 36); eq(p.run.perKm, 300); eq(p.swim.per100, 120); eq(p.rest, 0);
+  const open = P.paces('middle', P.cleanTimes({ total: 18000, run: 6600 })); eq(open.rest, 11400); assert.deepEqual(open.missing, ['swim', 'ride', 'change']); eq(open.derived, null);
+  eq(P.paces('other', P.cleanTimes({ run: 3000 })).run.perKm, null); eq(P.cleanTimes({}), null); eq(P.paces('middle', null), null);
+  assert.throws(() => P.cleanTimes({ total: 3600, run: 4000 }), /länger/); assert.throws(() => P.cleanTimes({ swim: 99999 }), /Schwimmen/);
+});
+test('Trainingszonen', () => {
+  const z = Object.fromEntries(P.zones({ ftp: 200, runPace: 300, css: 100, lthrRun: 160, lthrRide: 150, hrMax: 190 }).map(g => [g.key, g.rows.map(x => [x.from, x.to])]));
+  assert.deepEqual(z.ftp, [[null, 111], [112, 151], [152, 181], [182, 211], [212, null]]);
+  assert.deepEqual(z.runPace, [[null, 388], [387, 343], [342, 319], [318, 298], [297, null]]);
+  assert.deepEqual(z.css, [[null, 113], [112, 107], [106, 103], [102, 98], [97, null]]);
+  assert.deepEqual(z.lthrRun, [[null, 135], [136, 143], [144, 151], [152, 159], [160, null]]);
+  eq(z.hrMax, undefined); eq(P.zones({ hrMax: 190 }).length, 1); assert.deepEqual(P.zones(null), []); assert.deepEqual(P.zones({ ftp: null }), []);
 });
 test('Formkurve', () => {
   const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);

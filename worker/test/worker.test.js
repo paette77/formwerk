@@ -143,6 +143,38 @@ await test('Saison: Wettkampf und Wochenziel', async () => {
   const x = (await s.get('/v1/export')).data; eq(x.races.length, 1); eq(x.weekTargets.length, 1);
   r = await s.post('/v1/race', { delete: race.id }); eq(r.data.summary.season.main, null);
 });
+await test('Athletenprofil', async () => {
+  const s = setup(), put = b => s.call('PUT', '/v1/profile', b);
+  eq((await s.get('/v1/summary')).data.profile, null);
+  let r = await put({ time: { normal: 12, max: 20, days: [{ rest: true, min: 60, swim: true }, { min: 90, swim: true, double: true }] } }); eq(r.status, 200);
+  const { days, max } = r.data.summary.profile.time;
+  eq(max, 20); eq(days.length, 7); assert.deepEqual(days.slice(0, 2), [{ min: null, rest: true, swim: false, double: false }, { min: 90, rest: false, swim: true, double: true }]);
+  r = await put({ perf: { ftp: 200, runPace: '' , fremd: 1 } });
+  assert.deepEqual(r.data.summary.profile.perf, { ftp: 200, runPace: null, css: null, lthrRun: null, lthrRide: null, hrMax: null, date: T });
+  eq(r.data.summary.profile.time.max, 20); eq(r.data.summary.zones.length, 1); // andere Abschnitte bleiben
+  await put({ experience: { since: 2020, good: 'x'.repeat(400) }, body: { born: 1980, height: 180, strength: 'quatsch', gear: 'Hantel' } });
+  r = await put({ results: [{ name: 'Alt', year: 2020, type: 'middle', times: { total: 19000 } }, { name: 'Neu', year: 2024, type: 'x' }] });
+  const p = r.data.summary.profile; assert.deepEqual(p.results.map(x => [x.name, x.type]), [['Neu', 'other'], ['Alt', 'middle']]);
+  eq(p.experience.good.length, 300); eq(p.body.strength, '');
+  for (const bad of [{}, { perf: { ftp: 5 } }, { perf: { ftp: 'abc' } }, { time: [] }, { results: {} }, { results: [{ name: '' }] }, { time: { normal: 21, max: 20 } }, { body: { born: 2025 } }]) eq((await put(bad)).status, 400);
+  assert.deepEqual((await s.get('/v1/export')).data.profile, p);
+  // Obergrenze gilt für Wochenziel und KI.
+  const monday = '2026-03-16';
+  eq((await s.post('/v1/week', { monday, hours: 20.5 })).status, 400); eq((await s.post('/v1/week', { monday, hours: 20 })).status, 200);
+  const ai = fakeAI(s);
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });
+  eq((await s.post('/v1/ai-draft', { monday, hours: 21 })).status, 400); eq(ai.calls.length, 0);
+  await s.post('/v1/race', { name: 'Geheimrennen', date: addDays(T, 60), type: 'middle', goal: { total: 17999 } });
+  eq((await s.post('/v1/ai-draft', { monday, hours: 10 })).status, 200);
+  // Nichts aus dem Profil an die KI.
+  assert.doesNotMatch(ai.calls[0].body.messages[0].content, /ftp|200|1980|180|Hantel|xxx|Alt|17999|Geheim|profil/i);
+  // Zielzeiten: ältere App ohne „goal“ lässt sie stehen, null löscht sie.
+  const race = async b => (await s.post('/v1/race', b)).data.summary.season.races[0];
+  let x = await race({ id: (await s.get('/v1/export')).data.races[0].id, name: 'Rennen', date: addDays(T, 60), type: 'middle' });
+  eq(x.goal.total, 17999); eq(x.pace.rest, 17999);
+  x = await race({ id: x.id, name: 'Rennen', date: x.date, type: 'middle', goal: null }); eq(x.goal, null); eq(x.pace, null);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); eq((await s.get('/v1/export')).data.profile, null);
+});
 await test('KI-Plan: Ziel, Entwurf, Übernehmen', async () => {
   const s = setup(), monday = '2026-03-09';
   const goal = { aim: 'time', time: 'unter 3 h', weak: 'swim', strong: 'ride', focus: { swim: 30, ride: 30, run: 30, strength: 10 }, wishes: 'kurz' };
