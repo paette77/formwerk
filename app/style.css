@@ -140,6 +140,12 @@ button.unit { width: 100%; min-height: 44px; }
 .sweek.now { border-color: var(--accent); }
 .sbar { position: relative; display: block; height: 10px; } .sbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 6px; background: var(--accent); } .sbar i.goal { background: var(--track); }
 .sums + .btn { margin-top: 14px; }
+/* Ablauf einer Einheit */
+.flow { display: grid; gap: 8px; } .flow h3 { font-size: 15px; margin-top: 6px; }
+.flow ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .flow li { display: grid; padding: 9px 12px; border-radius: 12px; background: var(--track); overflow-wrap: anywhere; }
+.flow .aim { color: var(--accent-text); font-weight: 600; }
+.unit .flow li { background: var(--card1); }
+.flowing { width: 35%; animation: flowing 1.6s ease-in-out infinite alternate; } @keyframes flowing { to { transform: translateX(185%); } }
 
 /* Formkurve */
 .f-fitness { --f: var(--accent); } .f-fatigue { --f: var(--rem); } .f-form { --f: var(--yellow); }

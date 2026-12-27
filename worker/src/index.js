@@ -4,11 +4,12 @@ import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
-import { BadRequest, isObj, list, numIn, text } from './input.js';
-import { cleanTimes, mergeProfile } from './profile.js';
-import { AI_SPORTS, AiError, AIMS, weekDraft } from './ai.js';
+import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
+import { cleanTimes, mergeProfile, zones } from './profile.js';
+import { cleanExercises, cleanSteps, dayRules, draftHints, stepTotals, withTargets } from './session.js';
+import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -140,6 +141,7 @@ function cleanSession(s, now, today, tz) {
 // ---------- Durable Object ----------
 export class Store {
   constructor(ctx, env) {
+    this.ctx = ctx;
     this.db = ctx.storage;
     this.env = env;
     this.region = ctx.id?.jurisdiction || null; // „eu“, wenn der Speicher wirklich in der EU liegt
@@ -147,6 +149,7 @@ export class Store {
     this.now = () => Date.now();
     this.http = (...a) => fetch(...a);
     this.running = null;
+    this.job = null; // laufender KI-Entwurf
     this.epoch = 0; // zählt beim Löschen hoch, damit ein laufender Abruf danach nichts mehr speichert
   }
   today() { return localDate(this.now(), this.tz); }
@@ -307,6 +310,8 @@ export class Store {
       return json({ ok: true, summary: await this.summary() });
     },
     'POST /v1/ai-draft': (q, b) => this.aiDraft(b),
+    'GET /v1/ai-draft': async () => { const d = await this.draft(); return json({ draft: d && await this.draftView(d) }); },
+    'POST /v1/ai-discard': async () => { if (!this.job) await this.db.delete('entwurf'); return json({ ok: true, summary: await this.summary() }); },
     'POST /v1/ai-apply': (q, b) => this.aiApply(b),
     'POST /v1/week': (q, b) => this.saveWeek(b),
     'GET /v1/settings': async () => json({ settings: await this.settings() }),
@@ -317,6 +322,10 @@ export class Store {
         const n = numIn(b[key], 0, max);
         if (n === null) throw new BadRequest('Dieses Ziel ist nicht möglich.');
         settings[key] = Math.round(n);
+      }
+      if ('aiBudget' in b) {
+        const usd = optional(b.aiBudget, 0, 500, 'Kostengrenze');
+        settings.aiBudget = usd === null ? null : Math.round(usd * 100) / 100;
       }
       await this.db.put('settings', settings);
       return json({ ok: true, settings, summary: await this.summary() });
@@ -435,6 +444,7 @@ export class Store {
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
+        ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }),
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
@@ -472,7 +482,9 @@ export class Store {
       await this.deleteKeys(all.filter(p => p.date < addDays(today, -KEEP_SESSIONS)).map(p => 'p:' + p.id));
       if (!old && all.length >= 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');
       const key = old ? id : crypto.randomUUID();
-      await this.db.put('p:' + key, { ...plan, id: key, created: old?.created ?? this.now() });
+      // Der genaue Ablauf bleibt beim Ändern und Verschieben stehen. steps: null oder eine andere Sportart entfernen ihn.
+      const keep = old && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
+      await this.db.put('p:' + key, { ...plan, ...keep, id: key, created: old?.created ?? this.now() });
     }
     return json({ ok: true, summary: await this.summary() });
   }
@@ -524,7 +536,9 @@ export class Store {
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter(d => d >= today);
   }
 
-  // Erzeugt nur einen Entwurf. Gespeichert wird erst beim Übernehmen.
+  // Erzeugt nur einen Entwurf. In den Kalender kommt er erst beim Übernehmen.
+  // Mit async: true antwortet der Server sofort und rechnet weiter; die App holt das Ergebnis mit GET /v1/ai-draft ab.
+  // So geht nichts verloren, wenn das Handy inzwischen gesperrt wird.
   async aiDraft(b) {
     if (!this.env.ANTHROPIC_API_KEY) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const dates = this.planDays(b.monday), today = this.today();
@@ -533,45 +547,100 @@ export class Store {
     await this.checkMax(hours);
     const goal = await this.db.get('goal');
     if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
+    const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
+    if (aiBudget !== null && usd >= aiBudget) return fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern.');
     const used = await this.db.get('ki');
     const n = used?.date === today ? used.n : 0;
     if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
-    await this.db.put('ki', { date: today, n: n + 1 });
+    if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+    const job = this.runDraft({ monday: b.monday, hours, dates, goal, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
+    this.job = job;
+    if (b.async === true) { job.catch(e => console.error(e?.stack)); this.ctx.waitUntil?.(job.catch(() => {})); return json({ ok: true, running: true }); }
+    const d = await job;
+    return d.state === 'ready' ? json({ ok: true, ...await this.draftView(d) }) : fail(502, 'ai', d.message);
+  }
 
-    const summary = await this.summary();
-    const week = summary.calendar.find(w => w.monday === b.monday);
-    const season = summary.season.weeks.find(w => w.monday === b.monday);
+  async runDraft({ monday, hours, dates, goal, used }) {
+    const epoch = this.epoch, at = this.now();
+    const put = async d => { if (epoch === this.epoch) await this.db.put('entwurf', d); return d; };
+    await this.db.put({ ki: used, entwurf: { state: 'running', monday, hours, at } });
+    try {
+      const { input, own } = await this.aiInput({ monday, hours, dates, goal });
+      const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null);
+      const draft = await weekDraft({ apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, input, dates, onCost });
+      return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units: this.cleanUnits(draft.units, dates), own });
+    } catch (e) {
+      if (!(e instanceof AiError)) { await put({ state: 'error', monday, hours, at, message: 'Auf dem Server ist etwas schiefgegangen.' }); throw e; }
+      console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
+      return await put({ state: 'error', monday, hours, at, message: e.message });
+    }
+  }
+
+  async aiInput({ monday, hours, dates, goal }) {
+    const today = this.today(), summary = await this.summary(), { time, body } = summary.profile || {};
+    const week = summary.calendar.find(w => w.monday === monday);
+    const season = summary.season.weeks.find(w => w.monday === monday);
     const race = summary.season.races.find(r => r.id === (season?.race ?? summary.season.main));
     const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
     const perSport = w => Object.fromEntries([...AI_SPORTS, ...(w.sums.multi.n ? ['multi'] : [])].map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
+    const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist })));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
       schwerpunkte_prozent: goal.focus, 'wünsche': goal.wishes,
       wettkampf: race ? { art: race.type, datum: race.date } : null,
       phase: season ? (season.easy ? 'Entlastung' : season.phase) : null,
       stunden_diese_woche: hours,
-      zu_planende_tage: dates.map(d => ({ datum: d, wochentag: new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' }) })),
+      ...(time?.max ? { obergrenze_stunden_pro_woche: time.max } : {}),
+      // Aus dem Profil gehen nur diese Angaben an die KI: Zeiten je Tag, Obergrenze, Krafterfahrung und Geräte.
+      zu_planende_tage: dates.map(d => ({ datum: d, wochentag: new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' }), ...dayRules(time, d) })),
+      ...(body?.strength || body?.gear ? { krafttraining: { erfahrung: { neu: 'neu dabei', etwas: 'etwas Erfahrung', viel: 'viel Erfahrung' }[body.strength] || '', 'geräte': body.gear || '' } } : {}),
       diese_woche_schon_trainiert: perSport(week),
       // Selbst geplante Einheiten bleiben beim Übernehmen stehen. Titel und Notizen werden nicht gesendet.
-      bereits_geplant: week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai).map(p => ({ datum: d.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist }))),
+      bereits_geplant: own.map(p => ({ datum: p.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist })),
       letzte_vier_wochen: past.map(perSport),
     };
-    try {
-      const draft = await weekDraft({ apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, input, dates });
-      return json({ ok: true, summary: text(draft.summary, 600), units: this.cleanUnits(draft.units, dates) });
-    } catch (e) {
-      if (!(e instanceof AiError)) throw e;
-      console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
-      return fail(502, 'ai', e.message);
-    }
+    return { input, own };
   }
 
+  // Der letzte Entwurf. Vergangene Wochen und unterbrochene Läufe räumt er selbst auf.
+  async draft() {
+    let d = await this.db.get('entwurf');
+    if (!d) return null;
+    if (addDays(d.monday, 6) < this.today()) { await this.db.delete('entwurf'); return null; }
+    if (d.state === 'running' && !this.job) {
+      d = { ...d, state: 'error', message: 'Der Entwurf wurde unterbrochen. Bitte noch einmal versuchen.' };
+      await this.db.put('entwurf', d);
+    }
+    return d;
+  }
+  // Für die App: mit eigenen Werten zu jeder Zone und Hinweisen, wo der Entwurf vom Profil abweicht.
+  async draftView({ own = [], units = [], ...d }) {
+    const profile = await this.db.get('profile'), z = zones(profile?.perf);
+    const dates = Array.from({ length: 7 }, (_, i) => addDays(d.monday, i)).filter(x => x >= localDate(d.at, this.tz));
+    return { ...d, units: units.map(u => withTargets(u, z)), hints: d.state === 'ready' ? draftHints({ units, own, time: profile?.time, dates }) : [] };
+  }
+
+  // Geschätzte KI-Kosten je Monat in US-Dollar, höchstens 24 Monate.
+  async aiCost() { const month = this.today().slice(0, 7), c = (await this.db.get('kikosten'))?.[month]; return { month, n: c?.n || 0, usd: c?.usd || 0 }; }
+  async addCost(usd) {
+    if (!(usd > 0)) return;
+    const month = this.today().slice(0, 7), all = (await this.db.get('kikosten')) || {}, c = all[month] || { n: 0, usd: 0 };
+    all[month] = { n: c.n + 1, usd: Math.round((c.usd + usd) * 1e6) / 1e6 };
+    await this.db.put('kikosten', Object.fromEntries(Object.entries(all).sort().slice(-24)));
+  }
+
+  // Nimmt die Antwort der KI (title, minutes, distance_m) und den Entwurf aus der App (name, dur, dist).
   cleanUnits(units, dates) {
-    return list(units, 20).filter(u => isObj(u) && dates.includes(u.date) && AI_SPORTS.includes(u.sport)).map(u => ({
-      date: u.date, sport: u.sport, name: text(u.title ?? u.name, 80), note: text(u.note, 500),
-      dur: Math.round(numIn(u.minutes, 1, 1440) * 60 || numIn(u.dur, 0, 86400) || 0),
-      dist: Math.round(numIn(u.distance_m ?? u.dist, 0, 1_000_000) || 0),
-    })).sort((a, b) => a.date.localeCompare(b.date));
+    return list(units, 20).filter(u => isObj(u) && dates.includes(u.date) && UNIT_SPORTS.includes(u.sport)).map(u => {
+      const steps = cleanSteps(u.steps, u.sport), exercises = cleanExercises(u.exercises, u.sport);
+      const sum = u.sport === 'strength' ? {} : stepTotals(steps);
+      return {
+        date: u.date, sport: u.sport, name: text(u.title ?? u.name, 80), note: text(u.note, 500),
+        dur: sum.dur || Math.round(numIn(u.minutes, 1, 1440) * 60 || numIn(u.dur, 0, 86400) || 0),
+        dist: (u.sport !== 'multi' && sum.dist) || Math.round(numIn(u.distance_m ?? u.dist, 0, 1_000_000) || 0),
+        ...(steps.length ? { steps } : {}), ...(exercises.length ? { exercises } : {}),
+      };
+    }).sort((a, b) => a.date.localeCompare(b.date));
   }
 
   // Übernimmt den Entwurf. Frühere KI-Einheiten der Woche (ab heute) werden ersetzt, eigene bleiben.
@@ -585,6 +654,7 @@ export class Store {
     const now = this.now(), put = {};
     units.forEach((u, i) => { const id = crypto.randomUUID(); put['p:' + id] = { ...u, id, ai: true, created: now + i }; });
     await this.putAll(put);
+    if (!this.job) await this.db.delete('entwurf');
     return json({ ok: true, summary: await this.summary() });
   }
 
@@ -597,7 +667,7 @@ export class Store {
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
-      settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+      settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
   }

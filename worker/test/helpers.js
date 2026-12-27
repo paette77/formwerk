@@ -103,21 +103,38 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
   return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
 }
 
-// Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen.
+// Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen. Antwortet in kleinen Stücken wie die echte.
+const step = (part, sport, o) => ({ part, sport, repeat: 1, seconds: 0, meters: 0, zone: 1, rest: 0, text: '', ...o });
 export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) {
   s.env.ANTHROPIC_API_KEY = 'erfunden-ki';
-  const ai = { calls: [], status, stop, error }, garmin = s.store.http;
+  const ai = { calls: [], status, stop, error, wait: null, cut: false, usage: { input_tokens: 3000, output_tokens: 8000 } }, garmin = s.store.http;
   s.store.http = async (url, init) => {
     if (!url.startsWith('https://api.anthropic.com/')) return garmin(url, init);
     const body = JSON.parse(init.body);
     ai.calls.push({ headers: init.headers, body });
+    if (ai.wait) await ai.wait;
     if (ai.status !== 200) return new Response(JSON.stringify({ error: { message: ai.error } }), { status: ai.status });
-    const [a, b = a] = body.output_config.format.schema.properties.units.items.properties.date.enum;
+    const days = body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
     const plan = { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
-      { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 1800, note: 'Locker einschwimmen, dann Technikübungen.' },
-      { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.' },
-      { date: '1999-01-01', sport: 'run', title: 'falsch', minutes: 40, distance_m: 0, note: '' }] };
-    return new Response(JSON.stringify({ stop_reason: ai.stop, content: [{ type: 'thinking', thinking: '' }, { type: 'text', text: JSON.stringify(plan) }] }));
+      { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 0, note: 'Saubere Technik.', exercises: [], steps: [
+        step('warmup', 'swim', { meters: 300 }), step('main', 'swim', { repeat: 12, meters: 100, zone: 4, rest: 20, text: 'gleichmäßig <i>' }), step('cooldown', 'swim', { meters: 300, zone: 0 })] },
+      { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.', exercises: [], steps: [step('main', 'run', { seconds: 2400, zone: 2 })] },
+      ...(ai.full ? [
+        { date: b, sport: 'multi', title: 'Koppeltraining', minutes: 5, distance_m: 0, note: 'Wechsel üben.', exercises: [], steps: [
+          step('warmup', 'ride', { seconds: 900 }), step('main', 'ride', { repeat: 4, seconds: 480, zone: 4, rest: 180 }), step('main', 'run', { seconds: 1200, zone: 3 }), step('cooldown', 'run', { seconds: 300 })] },
+        { date: c, sport: 'strength', title: 'Ganzkörper', minutes: 45, distance_m: 0, note: 'Stabil bleiben.', steps: [step('warmup', 'strength', { seconds: 600, text: 'Mobilisieren' })], exercises: [
+          { name: 'Kniebeuge', sets: 3, reps: '8 bis 10', reserve: 2, rest: 120 }, { name: 'Unterarmstütz', sets: 3, reps: '45 Sekunden', reserve: -1, rest: 60 }] }] : []),
+      { date: '1999-01-01', sport: 'run', title: 'falsch', minutes: 40, distance_m: 0, note: '', steps: [], exercises: [] }] };
+    const json = JSON.stringify(plan), half = json.length >> 1;
+    const events = [
+      { type: 'message_start', message: { model: body.model, usage: { input_tokens: ai.usage.input_tokens, output_tokens: 1 } } },
+      { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } }, { type: 'content_block_stop', index: 0 },
+      { type: 'ping' }, { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+      ...[json.slice(0, half), json.slice(half)].map(text => ({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text } })),
+      ...(ai.cut ? [] : [{ type: 'content_block_stop', index: 1 }, { type: 'message_delta', delta: { stop_reason: ai.stop }, usage: ai.usage }, { type: 'message_stop' }]),
+    ];
+    const bytes = new TextEncoder().encode(events.map(e => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''));
+    return new Response(new ReadableStream({ start(ctl) { for (let i = 0; i < bytes.length; i += 97) ctl.enqueue(bytes.slice(i, i + 97)); ctl.close(); } })); // Schnitte auch mitten in Umlauten
   };
   return ai;
 }

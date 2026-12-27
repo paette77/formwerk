@@ -23,6 +23,9 @@ await new Promise(r => web.listen(0, '127.0.0.1', r));
 const HOME = `http://test.github.io.localhost:${web.address().port}/`, API = 'https://server.test', ISO = '2026-03-10T06:30:00Z', T = '2026-03-10';
 const browser = await chromium.launch();
 let problems = 0, checks = 0;
+// TEIL=1/4 prüft nur jeden vierten Abschnitt. So laufen vier Aufrufe gleichzeitig. Ohne TEIL läuft alles.
+const [teil, teile] = (process.env.TEIL || '1/1').split('/').map(Number); let abschnitt = 0;
+const mine = () => abschnitt++ % teile === teil - 1;
 const bad = (where, what) => { problems++; console.error(`FEHLER ${where}: ${what}`); };
 
 async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block', home = HOME } = {}) {
@@ -98,6 +101,7 @@ const normal = async (opts = {}) => { const s = setup({ iso: ISO, garmin: { acts
 
 // ---------- Alle Reiter, beide Breiten, hell und dunkel ----------
 for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
+  if (!mine()) continue;
   const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}`;
   await page.goto(HOME); await settle(page);
   for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
@@ -114,6 +118,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
 
 // ---------- PC: Leiste links, Kalender als Woche ----------
 for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
+  if (!mine()) continue;
   const page = await open(await normal(), { width, theme }), tag = `${width}-${theme}`;
   await page.goto(HOME); await settle(page);
   await step('PC startet im Kalender', async () => { await has(page, /Diese Woche/); assert.equal(await page.locator('.day').count(), 7); });
@@ -128,6 +133,7 @@ for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
 
 // ---------- Planen ----------
 for (const width of [375, 1280]) {
+  if (!mine()) continue;
   const s = await normal();
   for (const [date, sport, name, dur, dist] of [[y, 'ride', 'Grundlage', 3600, 30000], [y, 'swim', 'Technik', 2700, 2000], [addDays(T, 1), 'run', 'Lockerer Dauerlauf', 2700, 8000]]) await s.post('/v1/plan', { date, sport, name, dur, dist });
   const page = await open(s, { width, theme: 'dark' }), tag = `${width}-plan`;
@@ -163,6 +169,7 @@ for (const width of [375, 1280]) {
 
 // ---------- Saison ----------
 for (const width of [375, 1280]) {
+  if (!mine()) continue;
   const page = await open(await normal(), { width, theme: width < 900 ? 'light' : 'dark' }), tag = `${width}-saison`;
   await page.goto(HOME); await settle(page);
   await page.click('#tabs [data-tab=cal]'); await page.click('[data-cal=season]');
@@ -190,6 +197,7 @@ for (const width of [375, 1280]) {
 
 // ---------- Athletenprofil ----------
 for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
   const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}-profil`;
   const sheet = async (sel, name) => { await page.click(sel); await page.waitForTimeout(320); await inspect(page, `${tag}-${name}`); };
   const ok = async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); };
@@ -237,7 +245,7 @@ for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
   await page.context().close();
 }
 // Neue App mit gespeicherten Werten eines älteren Servers (ohne Profil).
-{
+if (mine()) {
   const s = await normal(); await s.post('/v1/race', { name: 'Alt', date: addDays(T, 90), type: 'middle' });
   const last = (await s.get('/v1/summary')).data; delete last.profile; delete last.zones; last.season.weeks.forEach(w => delete w.race); last.season.races.forEach(r => { delete r.pace; delete r.goal; });
   const page = await open(s, { width: 375, last }); page.net.down = true;
@@ -248,6 +256,7 @@ for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
 
 // ---------- Multisport ----------
 for (const width of [375, 1280]) {
+  if (!mine()) continue;
   const s = await normal({ garmin: { acts: [activity(9, y, '09:00', 'multi_sport', 130, { name: 'Koppeltraining', distance: 45000 })] } });
   const page = await open(s, { width, theme: width < 900 ? 'dark' : 'light' });
   await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=cal]');
@@ -259,7 +268,7 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 // Neue App mit gespeicherten Werten eines älteren Servers (ohne Multisport).
-{
+if (mine()) {
   const s = await normal(), last = (await s.get('/v1/summary')).data;
   for (const w of last.calendar) delete w.sums.multi;
   const page = await open(s, { width: 375, last }); page.net.down = true;
@@ -270,6 +279,7 @@ for (const width of [375, 1280]) {
 
 // ---------- KI-Plan ----------
 for (const width of [375, 1280]) {
+  if (!mine()) continue;
   const s = await normal(), tag = `${width}-ki`;
   const page = await open(s, { width, theme: width < 900 ? 'dark' : 'light' });
   await page.goto(HOME); await settle(page);
@@ -292,11 +302,32 @@ for (const width of [375, 1280]) {
   await inspect(page, `${tag}-erstellen`);
   await step('Entwurf', async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [data-act=aiapply]'); assert.match(await page.locator('#sheet').innerText(), /Technik <b>/); });
   await page.waitForTimeout(320); await inspect(page, `${tag}-entwurf`);
+  await step('Entwurf: Ablauf', async () => { await page.locator('#sheet summary').first().click(); const t = await page.innerText('#sheet'); assert.match(t, /12 × 100 m/); assert.match(t, /Zone 4, Schwelle/); assert.match(t, /gleichmäßig <i>/); assert.match(t, /20 s Pause/); assert.match(t, /Leistungswerte einträgst/); });
+  await inspect(page, `${tag}-entwurf-ablauf`);
   await step('Übernehmen', async () => { await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await has(page, /Dauerlauf/); });
   await inspect(page, `${tag}-kalender`);
-  ai.empty = true; await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet .foot [data-act=close]');
+  // Ausführlicher Plan mit Profil: im Hintergrund, Fenster zwischendurch zu
+  await s.call('PUT', '/v1/profile', { perf: { ftp: 200, runPace: 300, css: 100, lthrRide: 160, lthrRun: 170 }, time: { max: 20, days: [{}, { rest: true }] } }); await page.click('[data-act=reload]'); await settle(page);
+  let go; ai.full = true; ai.wait = new Promise(r => { go = r; });
+  await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#aiwait'); await page.waitForTimeout(320); await inspect(page, `${tag}-warten`);
+  await page.click('#sheet [data-act=close]'); await step('Entwurf läuft', () => has(page, /Die KI plant gerade/));
+  page.net.down = true; await page.waitForTimeout(1500); page.net.down = false; go(); ai.wait = null;
+  await step('Entwurf wartet', async () => { await page.waitForFunction(() => /Entwurf ist fertig/.test(document.querySelector('#main').innerText)); }); await settle(page); await inspect(page, `${tag}-fertig`);
+  await page.click('[data-act=aishow]'); await page.waitForSelector('#sheet [data-act=aiapply]'); await page.waitForTimeout(320);
+  await step('Hinweise und Summe', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Dienstag ist in deinem Profil ein Ruhetag/); assert.match(t, /Zusammen \d+:\d\d h, gewünscht/); });
+  await page.evaluate(() => document.querySelectorAll('#sheet details').forEach(d => { d.open = true; })); await inspect(page, `${tag}-entwurf-voll`);
+  await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.click('button.plan.s-multi'); await page.waitForTimeout(320); await step('Koppeltraining ansehen', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Rad: 4 × 8 min/); assert.match(t, /182 bis 211 W/); assert.match(t, /Laufen: 20 min/); assert.match(t, /Puls \d+ bis \d+/); }); await inspect(page, `${tag}-koppeln`);
+  await page.click('[data-plan-edit]'); await page.waitForSelector('#plan'); await page.waitForTimeout(320); await inspect(page, `${tag}-aendern`); await page.fill('#plan [name=name]', 'Umbenannt'); await page.click('#plan .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.click('button.plan.s-multi'); await step('Ablauf bleibt beim Ändern', async () => assert.match(await page.innerText('#sheet'), /Umbenannt[^]*4 × 8 min/)); await page.click('#sheet [data-act=close]');
+  await page.click('button.plan.s-strength'); await page.waitForTimeout(320); await step('Krafteinheit ansehen', async () => assert.match(await page.innerText('#sheet'), /Kniebeuge\s+3 Sätze, je 8 bis 10\s+aufhören, wenn noch 2 gehen würden · 2 min Pause/)); await step('Kraft ohne Zonen-Hinweis', async () => assert.doesNotMatch(await page.innerText('#sheet'), /Leistungswerte/)); await inspect(page, `${tag}-kraft`); await page.click('#sheet [data-act=close]');
+  await page.click('#tabs [data-tab=more]'); await page.click('[data-act=budget]'); await page.waitForTimeout(320); await inspect(page, `${tag}-grenze`);
+  await step('Kostengrenze', async () => { await page.fill('[name=usd]', 'x'); await page.click('#budget .btn.main'); assert.match(await page.innerText('#sheet .error'), /Betrag/); await page.fill('[name=usd]', '0,30'); await page.click('#budget .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await has(page, /0,34 US-Dollar[^]*Grenze 0,30/); });
+  await inspect(page, `${tag}-kosten`); await page.click('#tabs [data-tab=cal]'); await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main');
+  await step('Grenze greift', () => page.waitForFunction(() => /Kostengrenze/.test(document.querySelector('#sheet .error')?.textContent))); await s.call('PUT', '/v1/settings', { aiBudget: null }); await page.click('#sheet [data-act=close]');
+  ai.empty = true; await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet .foot [data-act=aidiscard]');
   await step('Leerer Entwurf', async () => assert.equal(await page.locator('#sheet [data-act=aiapply]').count(), 0));
-  await page.click('#sheet .foot [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.click('#sheet .foot [data-act=aidiscard]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Verworfen', async () => assert.equal((await s.get('/v1/ai-draft')).data.draft, null));
   await page.click('[data-cal=season]'); await step('Ziel in der Saison', async () => has(page, /Schwimmen 30 %/)); await inspect(page, `${tag}-saison`);
   await page.context().close();
 }
@@ -320,6 +351,7 @@ const states = {
   'uhr-alt': [{ garmin: { skip: new Set([T, y]), day: (d, i) => (i < 2 ? { daily: { wellnessChronology: null } } : {}) } }, /nichts übertragen/],
 };
 for (const [name, [opts, expected]] of Object.entries(states)) for (const theme of ['dark', 'light']) {
+  if (!mine()) continue;
   const page = await open(await normal(opts), { width: 375, theme });
   await page.goto(HOME); await settle(page);
   await step(name, () => has(page, expected)); await inspect(page, `zustand-${name}-${theme}`);
@@ -329,7 +361,7 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
 }
 
 // ---------- Abläufe ----------
-{
+if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });
   await page.goto(HOME); await page.waitForTimeout(300); await inspect(page, 'start');
   await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, 'datenschutz'); await page.click('#sheet [data-act=close]');
@@ -371,7 +403,7 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await page.click('#main .banner [data-act=refetch]'); await step('Neu gestartet', () => page.waitForFunction(() => !/ruht/.test(document.querySelector('#main').innerText))); await inspect(page, 'neu-gestartet');
   await page.context().close();
 }
-{ // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
+if (mine()) { // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
   const s = await normal(), last = (await s.get('/v1/summary')).data;
   s.clock.now += 26 * 3600000;
   let page = await open(s, { width: 375, last }); page.net.down = true; await page.goto(HOME); await settle(page);
@@ -381,18 +413,18 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await step('Passwort falsch', () => has(page, /Passwort stimmt nicht mehr/)); await inspect(page, 'zustand-passwort');
   await page.click('[data-act=reconnect]'); await inspect(page, 'zustand-passwort-neu'); await page.context().close();
 }
-{ // Fremder Text darf nie als Programm laufen
+if (mine()) { // Fremder Text darf nie als Programm laufen
   const s = await normal(), last = (await s.get('/v1/summary')).data; last.recommendation.good = ['<img src=x onerror=alert(1)>']; last.recovery.parts[0].text = '<b>x</b>';
   const page = await open(s, { last }); page.net.down = true; await page.goto(HOME); await settle(page);
   await step('Texte escapen', async () => { assert.equal(await page.locator('#main img').count(), 0); await has(page, /<img src=x/); }); await page.context().close();
 }
-{ // Fenster: Seite dahinter bleibt stehen
+if (mine()) { // Fenster: Seite dahinter bleibt stehen
   const page = await open(await normal()); await page.goto(HOME); await settle(page);
   await page.evaluate(() => scrollTo(0, 500)); await page.waitForTimeout(100); await page.evaluate(() => document.querySelector('#main [data-act=weight]').click()); await page.waitForTimeout(300);
   await step('Fenster sperrt die Seite', async () => { assert.equal(await page.evaluate(() => document.body.classList.contains('locked')), true); await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => Math.round(scrollY)), 500); });
   await page.context().close();
 }
-{ // Service Worker: App startet ohne Netz, Server-Antworten liegen nie im Cache
+if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen nie im Cache
   const page = await open(await normal(), { serviceWorkers: 'allow' }); await page.goto(HOME); await settle(page);
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
@@ -402,7 +434,7 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   });
   await page.context().close();
 }
-{ // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeldung mit Cookie
+if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeldung mit Cookie
   const s = await normal(), rules = Object.fromEntries(readFileSync(join(APP, '_headers'), 'utf8').split('\n').slice(1).filter(Boolean).map(l => [l.split(':')[0].trim(), l.slice(l.indexOf(':') + 1).trim()]));
   let down = false;
   const own = createServer(async (q, r) => {
@@ -449,10 +481,10 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await step('Alle abgemeldet', async () => assert.equal([...s.storage.map.keys()].filter(k => k.startsWith('l:')).length, 0));
   assert.deepEqual(page.errors, []); await page.context().close(); own.closeAllConnections(); own.close();
 }
-{ // Hinweis auf die neue Adresse in der bisherigen App
+if (mine()) { // Hinweis auf die neue Adresse in der bisherigen App
   const page = await open(await normal(), { width: 375 }); await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=more]'); await inspect(page, 'umzug-karte');
   await page.click('[data-act=move]'); await page.waitForTimeout(320); await step('Neue Adresse', async () => assert.match(await page.innerText('#sheet'), /https:\/\/server\.test/)); await inspect(page, 'umzug'); await page.context().close();
 }
 await browser.close(); web.close();
-console.log(`App: ${checks} Prüfungen, ${problems} Probleme`);
+console.log(`App${teile > 1 ? ` Teil ${teil}/${teile}` : ''}: ${checks} Prüfungen, ${problems} Probleme`);
 process.exitCode = problems ? 1 : 0;

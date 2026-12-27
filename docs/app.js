@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.6.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.7.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -79,6 +79,7 @@ async function load(force) {
     const d = await api('GET', '/v1/summary' + (force ? '?force=1' : ''));
     if (run !== S.run) return; // inzwischen getrennt oder gelöscht
     take(d); S.offline = false; S.auth = true; S.problem = null;
+    if (d.status.draft?.state === 'running') watchDraft();
   } catch (e) {
     if (run !== S.run) return;
     S.offline = !!e.offline; S.auth = e.status !== 401; S.problem = e.offline || e.status === 401 ? null : e.message;
@@ -258,6 +259,7 @@ const SPORTS = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', multi: 'Multispo
 const km = (sport, m) => (!m ? '' : sport === 'swim' ? `${num(m)} m` : `${num(m / 1000, 1)} km`);
 const info = (sport, u) => [km(sport, u.dist), u.dur ? `${dur(u.dur)} h` : '', u.watts ? `${num(u.watts)} W` : '', u.avgHr ? `Puls ${num(u.avgHr)}` : ''].filter(Boolean).join(' · ');
 const sportKey = v => (SPORTS[v] ? v : 'other');
+const sportName = p => (p.sport === 'multi' && p.steps?.length ? 'Koppeltraining' : SPORTS[sportKey(p.sport)]);
 const lines = (sport, name, ...more) => `<b>${SPORTS[sport]}</b>${name && name !== SPORTS[sport] ? `<span class="small">${esc(name)}</span>` : ''}${more.filter(Boolean).map(t => `<span class="soft small">${t}</span>`).join('')}`;
 // Trainiert. War es geplant, steht das Ziel dabei und lässt sich antippen.
 function unit(u) {
@@ -364,7 +366,7 @@ function profileCard() {
   const days = key => t.days.map((d, i) => (d[key] ? DAYS[i].slice(0, 2) : '')).filter(Boolean).join(', ');
   const join = l => l.filter(Boolean).join(' · ');
   const row = (key, label, text) => `<li><button class="unit" data-profile="${key}"><b>${label}</b><span class="soft small">${esc(text || 'Noch nichts eingetragen')}</span></button></li>`;
-  return card(`<div class="stack"><div><h2>Mein Profil</h2><p class="soft small">Alles ist freiwillig und bleibt auf deinem Server. An die KI geht davon nichts.</p></div><ul class="units">
+  return card(`<div class="stack"><div><h2>Mein Profil</h2><p class="soft small">Alles ist freiwillig. An die KI gehen davon nur Trainingszeiten, Krafterfahrung und Geräte, und nur für einen KI-Plan.</p></div><ul class="units">
     ${row('time', 'Trainingszeit', t && join([t.normal && `normal ${plain(t.normal)} h`, t.max && `höchstens ${plain(t.max)} h`, free && `verfügbar ${dur(free * 60)} h`, days('rest') && `Ruhetag ${days('rest')}`, days('swim') && `Schwimmen ${days('swim')}`]))}
     ${row('perf', 'Leistungswerte', f && join([...PERF.filter(([k]) => f[k]).map(([k, l]) => `${l.split(' in ')[0]} ${isPace(k) ? mss(f[k]) : f[k]}`), PERF.some(([k]) => f[k]) && `Stand ${dayText(f.date, { day: 'numeric', month: 'short', year: 'numeric' })}`]))}
     ${row('experience', 'Erfahrung und Vorlieben', x && join([x.since && `Triathlon seit ${x.since}`, x.good && `stark: ${x.good}`, x.improve && `üben: ${x.improve}`, x.likes]))}
@@ -372,12 +374,14 @@ function profileCard() {
     ${row('body', 'Kraft und Körper', b && join([STRENGTH[b.strength], b.gear, b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`]))}
     </ul><button class="btn" data-act="seasonview">Wettkämpfe und Zielzeiten</button></div>`, 'names');
 }
+// Bei Pace (auch CSS) ist die kleinere Zahl schneller, deshalb andere Worte an den offenen Enden.
+function span(k, r) {
+  const pace = isPace(k), text = v => (pace ? mss(v) : num(v));
+  return r.from === null ? `${pace ? 'ab' : 'bis'} ${text(r.to)}` : r.to === null ? `${pace ? 'bis' : 'ab'} ${text(r.from)}` : `${text(r.from)} bis ${text(r.to)}`;
+}
 function zonesCard() {
   const z = S.data.zones;
   if (!z?.length) return '';
-  const text = (k, v) => (isPace(k) ? mss(v) : num(v));
-  // Bei Pace ist die kleinere Zahl schneller, deshalb andere Worte an den offenen Enden.
-  const span = (k, r) => (r.from === null ? `${isPace(k) ? 'ab' : 'bis'} ${text(k, r.to)}` : r.to === null ? `${isPace(k) ? 'bis' : 'ab'} ${text(k, r.from)}` : `${text(k, r.from)} bis ${text(k, r.to)}`);
   return card(`<div class="stack"><div><h2>Trainingszonen</h2><p class="soft small">Richtwerte, berechnet aus deinen Leistungswerten.</p></div>${z.map(g => `<details><summary>${esc(g.label)}</summary><div class="stack">${g.rows.map((r, i) => `<div class="row"><span>${i + 1} ${esc(r.name)}</span><span class="soft small">${span(g.key, r)} ${g.unit === 'bpm' ? '' : esc(g.unit)}</span></div>`).join('')}</div></details>`).join('')}</div>`);
 }
 const field = (name, label, value, { mode = 'text', hint = '' } = {}) => `<label class="field">${label}${hint ? `<span class="soft small">${hint}</span>` : ''}<input name="${name}" type="text" inputmode="${mode}" autocomplete="off" value="${esc(value)}"></label>`;
@@ -387,7 +391,7 @@ const profileSheets = {
   time() {
     const t = S.data.profile?.time;
     openSheet('Trainingszeit', `<form id="ptime" class="stack" style="gap:20px"><div class="pair">${field('normal', 'Normale Woche (h)', plain(t?.normal), { mode: 'decimal' })}${field('max', 'Obergrenze (h)', plain(t?.max), { mode: 'decimal' })}</div>
-      <p class="soft small">Die Obergrenze gilt ab sofort für Saisonplan, Wochenziele und KI-Plan. Die Angaben je Wochentag nutzt Formwerk erst bei den ausführlichen Trainingsplänen.</p>
+      <p class="soft small">Die Obergrenze gilt für Saisonplan, Wochenziele und KI-Plan. Die Angaben je Wochentag gelten für den KI-Plan und gehen dafür an die KI. Ein leeres Feld heißt: keine Vorgabe.</p>
       ${DAYS.map((l, i) => { const d = t?.days[i] || {}; const chip = (k, c) => `<label class="chip"><input type="checkbox" name="${k}${i}" ${d[k] ? 'checked' : ''}>${c}</label>`; return `<fieldset><legend>${l}</legend>${`<input class="plainfield" name="h${i}" type="text" inputmode="decimal" autocomplete="off" aria-label="${l}, Stunden" placeholder="Stunden, z. B. 1,5" value="${d.min ? plain(Math.round(d.min / 60 * 100) / 100) : ''}">`}<div class="chips">${chip('rest', 'Ruhetag')}${chip('swim', 'Schwimmen')}${chip('double', '2 Einheiten')}</div></fieldset>`; }).join('')}${save()}</form>`);
   },
   perf() {
@@ -411,11 +415,34 @@ const profileSheets = {
   body() {
     const b = S.data.profile?.body || {};
     openSheet('Kraft und Körper', `<form id="pbody" class="stack"><fieldset><legend>Erfahrung im Krafttraining</legend><div class="chips">${[['', 'Keine Angabe'], ...Object.entries(STRENGTH)].map(([k, l]) => `<label class="chip"><input type="radio" name="strength" value="${k}" ${k === (b.strength || '') ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
-      ${area('gear', 'Geräte', b.gear, 'z. B. Kurzhanteln, Klimmzugstange, Fitnessstudio')}<div class="pair">${field('born', 'Geburtsjahr', plain(b.born), { mode: 'numeric' })}${field('height', 'Größe in cm', plain(b.height), { mode: 'numeric' })}</div><p class="soft small">Dein Gewicht trägst du wie bisher in der Übersicht ein.</p>${save()}</form>`);
+      ${area('gear', 'Geräte', b.gear, 'z. B. Kurzhanteln, Klimmzugstange, Fitnessstudio')}<div class="pair">${field('born', 'Geburtsjahr', plain(b.born), { mode: 'numeric' })}${field('height', 'Größe in cm', plain(b.height), { mode: 'numeric' })}</div><p class="soft small">Erfahrung und Geräte gehen für einen KI-Plan an die KI, Geburtsjahr und Größe nie. Schreib bei den Geräten nichts über deine Gesundheit. Dein Gewicht trägst du wie bisher in der Übersicht ein.</p>${save()}</form>`);
   },
 };
 
 async function post(path, body, message = 'Gespeichert') { const r = await api('POST', path, body); take(r.summary); render(); toast(message); }
+
+// ---------- Ablauf einer Einheit ----------
+const ZONES = ['', 'Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
+const PART = { warmup: 'Aufwärmen', main: 'Hauptteil', cooldown: 'Ausklang' };
+const hasDetail = p => !!(p.steps?.length || p.exercises?.length);
+const amount = sec => (sec < 60 ? `${sec} s` : sec % 60 ? `${mss(sec)} min` : `${sec / 60} min`);
+const UNIT = { css: ' min/100 m', runPace: ' min/km', ftp: ' W' };
+function stepRow(s, multi) {
+  const size = [s.meters ? km(s.sport === 'swim' || s.meters < 1000 ? 'swim' : s.sport, s.meters) : '', s.seconds ? amount(s.seconds) : ''].filter(Boolean).join(' in ');
+  const goal = (s.targets || []).map(t => `${UNIT[t.key] ? '' : 'Puls '}${span(t.key, t)}${UNIT[t.key] || ''}`);
+  return `<li><b>${multi ? `${SPORTS[s.sport]}: ` : ''}${s.repeat > 1 ? `${s.repeat} × ` : ''}${size || esc(s.text)}</b>${s.zone ? `<span class="small">Zone ${s.zone}, ${ZONES[s.zone]}</span>` : ''}${goal.length ? `<span class="small aim">${goal.join(' · ')}</span>` : ''}${size && s.text ? `<span class="soft small">${esc(s.text)}</span>` : ''}${s.rest && s.repeat > 1 ? `<span class="soft small">dazwischen ${amount(s.rest)} Pause</span>` : ''}</li>`;
+}
+function detail(p) {
+  const steps = p.steps || [], ex = p.exercises || [];
+  const need = steps.some(s => s.zone && s.sport !== 'strength' && !s.targets?.length);
+  return `<div class="flow">${Object.entries(PART).map(([k, l]) => { const l2 = steps.filter(s => s.part === k); return l2.length ? `<h3>${l}</h3><ul>${l2.map(s => stepRow(s, p.sport === 'multi')).join('')}</ul>` : ''; }).join('')}
+    ${ex.length ? `<h3>Übungen</h3><ul>${ex.map(e => `<li><b>${esc(e.name)}</b><span class="small">${e.sets} ${e.sets === 1 ? 'Satz' : 'Sätze'}${e.reps ? `, je ${esc(e.reps)}` : ''}</span><span class="soft small">${[e.reserve !== null ? `aufhören, wenn noch ${e.reserve} gehen würden` : '', e.rest ? `${amount(e.rest)} Pause` : ''].filter(Boolean).join(' · ')}</span></li>`).join('')}</ul>` : ''}
+    ${need ? '<p class="soft small">Deine eigenen Werte zu den Zonen erscheinen, sobald du unter „Mehr“ deine Leistungswerte einträgst.</p>' : ''}</div>`;
+}
+function unitSheet(p) {
+  const sport = sportKey(p.sport);
+  openSheet(esc(p.name || SPORTS[sport]), `<div class="stack"><p class="soft">${sportName(p)} · ${dayText(p.date, { weekday: 'long', day: 'numeric', month: 'long' })}${info(sport, p) ? ` · ${info(sport, p)}` : ''}</p>${p.note ? `<p>${esc(p.note)}</p>` : ''}${detail(p)}<button class="btn" data-plan-edit="${esc(p.id)}">Ändern oder verschieben</button></div>`);
+}
 
 // ---------- KI-Trainingsplan ----------
 const AIMS = { finish: 'Gut ankommen', time: 'Zielzeit erreichen', improve: 'In einer Disziplin besser werden' };
@@ -427,7 +454,7 @@ function suggestFocus(weak, strong) {
   return f;
 }
 const focusText = f => TRI.map(s => `${SPORTS[s]} ${f[s]} %`).join(' · ');
-let aiWeek = null, aiDraft = null;
+let aiWeek = null, aiDraft = null, watching = false;
 function goalCard() {
   const g = S.data.goal;
   return card(`<div class="stack"><h2>Ziel und Schwerpunkte</h2>${g ? `<p>${AIMS[g.aim] || ''}${g.time ? `: ${esc(g.time)}` : ''}</p><p class="soft small">${focusText(g.focus)}</p>` : '<p class="soft">Sag der KI, worauf du hinarbeitest.</p>'}<button class="btn" data-act="goal">${g ? 'Ändern' : 'Ziel eintragen'}</button></div>`, 'wide');
@@ -453,11 +480,59 @@ function aiSheet(monday) {
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
   openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}</p>
     <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
-    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Keine Messwerte wie HRV, Puls oder Schlaf.</p>${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+}
+const usd = v => `${num(v, 2)} US-Dollar`;
+function costLine() {
+  const c = S.data.status.ai, limit = S.data.settings.aiBudget;
+  if (!c) return '';
+  return `<p class="soft small">KI-Kosten in diesem Monat: etwa ${usd(c.usd)}${limit === null || limit === undefined ? '' : ` von höchstens ${usd(limit)}`}.</p>`;
+}
+function costCard() {
+  const c = S.data.status.ai;
+  if (!c || (!S.data.status.aiKey && !c.n)) return '';
+  const limit = S.data.settings.aiBudget, has = limit !== null && limit !== undefined;
+  return card(`<div class="stack"><div><h2>KI-Kosten</h2><p class="soft small">Dieser Monat, geschätzt</p></div><p class="big">${usd(c.usd)}</p>${has ? bar(limit ? c.usd / limit * 100 : 100) : ''}<p class="soft small">${c.n === 1 ? '1 Anfrage' : `${c.n} Anfragen`} · ${has ? `Grenze ${usd(limit)}` : 'keine Grenze'}</p><button class="btn" data-act="budget">Grenze ${has ? 'ändern' : 'setzen'}</button></div>`);
+}
+// Der Entwurf entsteht auf dem Server. Die App fragt nach, bis er fertig ist, auch nach dem Entsperren des Handys.
+const waitSheet = () => openSheet('Die KI plant', '<div id="aiwait" class="stack"><p>Das dauert meist ein bis drei Minuten.</p><p class="soft">Du kannst das Fenster schließen oder das Handy sperren. Der Entwurf wartet danach im Kalender auf dich.</p><div class="bar"><i class="flowing"></i></div></div>');
+async function watchDraft() {
+  if (watching) return;
+  watching = true;
+  const run = S.run;
+  try {
+    for (let i = 0; i < 200 && run === S.run; i++) {
+      let r = null;
+      try { r = await api('GET', '/v1/ai-draft', null, { wait: 20000 }); } catch (e) { if (!e.offline) throw e; }
+      if (run !== S.run) return;
+      if (r && r.draft?.state !== 'running') {
+        const d = r.draft, open = !!$('#aiwait');
+        S.data.status.draft = d && { state: d.state, monday: d.monday };
+        load();
+        if (!d) { if (open) closeSheet(); } else if (open) showDraft(d); else toast(d.state === 'ready' ? 'Dein KI-Entwurf ist fertig' : 'Der KI-Entwurf hat nicht geklappt');
+        render(); return;
+      }
+      await new Promise(ok => setTimeout(ok, i < 3 ? 1000 : 3000));
+    }
+  } catch (e) { if ($('#aiwait')) openSheet('Entwurf nicht fertig', `<p>${esc(e.message)}</p><button class="btn" data-act="close">Schließen</button>`); } finally { watching = false; }
+}
+function showDraft(d) {
+  aiWeek = d.monday;
+  if (d.state === 'running') { waitSheet(); watchDraft(); return; }
+  if (d.state === 'error') return openSheet('Das hat nicht geklappt', `<p>${esc(d.message)}</p><button class="btn main" data-ai="${esc(d.monday)}">Noch einmal versuchen</button><button class="btn" data-act="aidiscard">Schließen</button>`);
+  aiDraft = d; draftSheet();
+}
+// Hinweis im Kalender und in der Übersicht, solange ein Entwurf wartet.
+function draftCard() {
+  const d = S.data.status.draft;
+  if (!d) return '';
+  const text = { running: ['Die KI plant gerade', 'Ansehen'], ready: ['Dein KI-Entwurf ist fertig', 'Entwurf ansehen'], error: ['Der KI-Entwurf hat nicht geklappt', 'Ansehen'] }[d.state];
+  return text ? card(`<div class="stack"><div><h2>${text[0]}</h2><p class="soft small">Woche ab ${dayText(d.monday)}</p></div><button class="btn main" data-act="aishow">${text[1]}</button></div>`, 'wide') : '';
 }
 function draftSheet() {
-  const rows = aiDraft.units.map(u => `<li class="unit s-${sportKey(u.sport)}">${lines(sportKey(u.sport), u.name, `${dayText(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${info(u.sport, u)}`, esc(u.note))}</li>`).join('');
-  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p><ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="close">Verwerfen</button></div>`);
+  const rows = aiDraft.units.map(u => `<li class="unit s-${sportKey(u.sport)}">${lines(sportKey(u.sport), u.name, `${dayText(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${info(u.sport, u)}`, esc(u.note))}${hasDetail(u) ? `<details><summary class="small">Ablauf</summary>${detail(u)}</details>` : ''}</li>`).join('');
+  const total = aiDraft.units.reduce((n, u) => n + u.dur, 0), hints = aiDraft.hints || [];
+  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p>${total ? `<p class="soft small">Zusammen ${dur(total)} h${aiDraft.hours ? `, gewünscht für die ganze Woche: ${plain(aiDraft.hours)} h` : ''}</p>` : ''}${hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}<ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="aidiscard">Verwerfen</button></div>`);
 }
 
 const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
@@ -484,7 +559,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}`, 'wide')
+    + draftCard() + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}`, 'wide')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -500,6 +575,7 @@ function planSheet(p) {
   const sport = sportKey(p.sport || 'run'), span = allDays();
   const dist = p.dist ? String(sport === 'swim' ? p.dist : p.dist / 1000).replace('.', ',') : '';
   openSheet(p.id ? 'Einheit ändern' : 'Einheit planen', `<form id="plan" class="stack" data-id="${esc(p.id || '')}">
+    ${hasDetail(p) ? '<p class="soft small">Der genaue Ablauf bleibt dabei unverändert. Änderst du die Sportart, wird er entfernt.</p>' : ''}
     <fieldset><legend>Sportart</legend><div class="chips">${Object.entries(SPORTS).map(([k, l]) => `<label class="chip"><input type="radio" name="sport" value="${k}" ${k === sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
     <label class="field">Tag<input name="date" type="date" value="${esc(p.date)}" min="${span[0]?.date}" max="${span.at(-1)?.date}" required></label>
     <label class="field">Titel (freiwillig)<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Lockerer Dauerlauf" value="${esc(p.name || '')}"></label>
@@ -518,7 +594,7 @@ async function movePlan(id, date) {
 // ---------- Reiter ----------
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : calendarView()); },
-  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + draftCard() + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner()
@@ -546,7 +622,7 @@ const views = {
   more() {
     const g = S.data.settings, st = S.data.status, theme = mem.get('theme') || 'dark';
     const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
-    return head('Mehr', stand()) + banner() + (!OWN && st.ownApp ? card('<div class="stack"><div><h2>Formwerk hat eine neue Adresse</h2><p class="soft">Dort ist deine Anmeldung besser geschützt.</p></div><button class="btn main" data-act="move">So wechselst du</button></div>') : '') + profileCard() + zonesCard()
+    return head('Mehr', stand()) + banner() + (!OWN && st.ownApp ? card('<div class="stack"><div><h2>Formwerk hat eine neue Adresse</h2><p class="soft">Dort ist deine Anmeldung besser geschützt.</p></div><button class="btn main" data-act="move">So wechselst du</button></div>') : '') + profileCard() + zonesCard() + costCard()
       + card(`<div class="stack"><h2>Ziele</h2>${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`)
       + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
       + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
@@ -684,15 +760,21 @@ const forms = {
     const hours = decimal(f.hours.value);
     if (!(hours >= 0.5 && hours <= 40)) { sheetErr().textContent = 'Bitte zwischen 0,5 und 40 Stunden angeben.'; return; }
     const box = sheetErr();
-    btn.disabled = true; btn.textContent = 'Die KI plant, bis zu zwei Minuten …'; box.textContent = '';
+    btn.disabled = true; btn.textContent = 'Einen Moment …'; box.textContent = '';
     try {
-      const r = await api('POST', '/v1/ai-draft', { monday: aiWeek, hours }, { wait: 180000 });
+      const r = await api('POST', '/v1/ai-draft', { monday: aiWeek, hours, async: true }, { wait: 180000 });
+      if (r.running) { S.data.status.draft = { state: 'running', monday: aiWeek }; render(); if (box.isConnected) waitSheet(); watchDraft(); return; }
       if (!box.isConnected) return; // Fenster inzwischen geschlossen
       aiDraft = { ...r, monday: aiWeek }; draftSheet();
     } catch (e) {
       if (box.isConnected) box.textContent = e.message; else toast(e.message);
       btn.disabled = false; btn.textContent = 'Entwurf erstellen';
     }
+  },
+  async budget(f, btn) {
+    const v = f.usd.value.trim(), usd = v ? decimal(v) : null;
+    if (usd !== null && !(usd >= 0 && usd <= 500)) { sheetErr().textContent = 'Bitte einen Betrag angeben, zum Beispiel 5.'; return; }
+    if (await submit(btn, sheetErr(), async () => { const r = await api('PUT', '/v1/settings', { aiBudget: usd }); take(r.summary); render(); toast('Gespeichert'); })) closeSheet();
   },
   async race(f, btn) {
     const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
@@ -774,7 +856,7 @@ const PRIVACY = `<div class="text">
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
   <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, kein Name und nichts aus deinem Athletenprofil. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
@@ -801,6 +883,9 @@ const actions = {
   plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   race: () => raceSheet(),
   goal: goalSheet,
+  aishow: b => submit(b, null, async () => { const { draft } = await api('GET', '/v1/ai-draft'); if (draft) showDraft(draft); else { S.data.status.draft = null; render(); toast('Es gibt keinen Entwurf mehr.'); } }),
+  aidiscard: b => submit(b, sheetErr(), async () => { const r = await api('POST', '/v1/ai-discard', {}); aiDraft = null; if (r.summary) take(r.summary); render(); closeSheet(); }),
+  budget: () => { const v = S.data.settings.aiBudget; openSheet('KI-Kosten begrenzen', `<form id="budget" class="stack"><p>Ist die Grenze erreicht, erstellt dein Server bis zum Monatsende keine neuen Entwürfe. Der letzte Entwurf kann die Grenze um wenige Cent überschreiten.</p>${field('usd', 'Höchstens im Monat (US-Dollar)', v === null || v === undefined ? '' : num(v, 2), { mode: 'decimal', hint: 'Leer lassen für keine Grenze' })}<p class="soft small">Die Kosten sind eine Schätzung ohne Steuern. Genau siehst du sie auf platform.claude.com. Dort kannst du auch ein festes Limit setzen.</p>${save()}</form>`); },
   aiapply: async b => { if (await submit(b, sheetErr(), () => post('/v1/ai-apply', { monday: aiDraft.monday, units: aiDraft.units }, 'Übernommen'))) closeSheet(); },
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
@@ -840,7 +925,8 @@ document.addEventListener('click', e => {
   const d = b.dataset;
   if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
   else if (d.planNew) planSheet({ date: d.planNew });
-  else if (d.plan) { const p = findPlan(d.plan); if (p) planSheet(p); }
+  else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) ? unitSheet : planSheet)(p); }
+  else if (d.planEdit) { const p = findPlan(d.planEdit); if (p) planSheet(p); }
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);

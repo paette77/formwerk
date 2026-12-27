@@ -1,5 +1,6 @@
 // Rechenmodell: nur reine Funktionen, kein Speicher, kein Netz.
 import { paces, zones } from './profile.js';
+import { withTargets } from './session.js';
 
 // ---------- Datum und Zeit ----------
 // Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
@@ -484,6 +485,12 @@ function matchPlans(units, plans, date, today, sums) {
   pairs.sort((a, b) => (a.gap === b.gap ? 0 : a.gap - b.gap) || a.i - b.i || b.u.dur - a.u.dur);
   const done = new Set();
   for (const { u, p } of pairs) if (!u.plan && !done.has(p)) { u.plan = p; done.add(p); }
+  // Koppeltraining, das die Uhr als zwei Einheiten gespeichert hat: Rad und Laufen vom selben Tag erfüllen es zusammen.
+  for (const p of list) {
+    if (p.sport !== 'multi' || done.has(p) || !p.steps?.length) continue;
+    const both = ['ride', 'run'].map(s => units.find(u => u.sport === s && !u.plan));
+    if (both.every(Boolean)) { for (const u of both) u.plan = p; done.add(p); }
+  }
   return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today }));
 }
 
@@ -551,7 +558,7 @@ export function season({ races = [], targets = {}, cal, today, time = null }) {
 }
 
 // ---------- Alles zusammen ----------
-export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500 };
+export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, aiBudget: null }; // aiBudget: Grenze für KI-Kosten im Monat in US-Dollar, null = keine
 
 export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, now, tz }) {
   const today = localDate(now, tz);
@@ -641,6 +648,6 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
     profile: profile || null,
     zones: zones(profile?.perf),
     form: formCurve(trimpOf, today, firstDate),
-    ...(cal => ({ calendar: cal, season: season({ races, targets, cal, today, time: profile?.time }) }))(calendar({ acts, sessions, plans, today, tz })),
+    ...(cal => ({ calendar: cal, season: season({ races, targets, cal, today, time: profile?.time }) }))(calendar({ acts, sessions, plans: plans.map(p => withTargets(p, zones(profile?.perf))), today, tz })),
   };
 }
