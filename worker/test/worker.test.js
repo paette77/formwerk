@@ -129,6 +129,17 @@ await test('Gewicht und Ziele', async () => {
   const r = await s.call('PUT', '/v1/settings', { strengthGoal: 3, fremd: 1 }); assert.deepEqual(r.data.settings, { strengthGoal: 3, rideGoal: 3, stepGoal: 7500 });
   eq((await s.call('PUT', '/v1/settings', { stepGoal: -1 })).status, 400);
 });
+await test('Planen: anlegen, verschieben, löschen', async () => {
+  const s = setup();
+  const later = addDays(T, 3), body = { date: later, sport: 'run', name: ' Dauerlauf ', note: 'locker', dur: 2700, dist: 8000, fremd: 1 };
+  let r = await s.post('/v1/plan', body); eq(r.status, 200);
+  const found = () => r.data.summary.calendar.flatMap(w => w.days.flatMap(d => d.planned));
+  const [p] = found(); assert.deepEqual([p.date, p.name, p.dur, p.dist, 'fremd' in p], [later, 'Dauerlauf', 2700, 8000, false]);
+  r = await s.post('/v1/plan', { ...p, date: addDays(T, 5) }); assert.deepEqual(found().map(x => [x.id, x.date]), [[p.id, addDays(T, 5)]]);
+  for (const bad of [{ ...body, sport: 'golf' }, { ...body, date: addDays(T, 120) }, { ...body, date: 'x' }, { ...body, id: 'gibtsnicht' }]) eq((await s.post('/v1/plan', bad)).status, 400);
+  eq((await s.get('/v1/export')).data.plans.length, 1);
+  r = await s.post('/v1/plan', { delete: p.id }); eq(found().length, 0); eq((await s.get('/v1/export')).data.plans.length, 0);
+});
 await test('Export ohne Zugangsdaten', async () => {
   const s = setup(); await s.get('/v1/summary'); await s.post('/v1/checkin', { feel: 3 }); await s.post('/v1/weight', { kg: 80 });
   const { data, text } = await s.get('/v1/export');

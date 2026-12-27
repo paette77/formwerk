@@ -10,7 +10,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `settings`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `settings`, `meta`, `hr`, `garmin:token`) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.

@@ -113,10 +113,20 @@ test('Sportarten', () => assert.deepEqual(['lap_swimming', 'open_water_swimming'
 test('Kalender', () => {
   const acts = { '2026-03-09': [{ type: 'lap_swimming', time: '07:00', dur: 3000, dist: 2400 }], '2026-03-10': [{ type: 'running', time: '06:00', dur: 1800 }] };
   const end = Date.UTC(2026, 2, 9, 18), sessions = [{ date: '2026-03-09', start: end - HMS, end, name: 'Rumpf' }];
-  const c = M.calendar({ acts, sessions, today: T, tz: TZ }), w = c.at(-1);
-  eq(c.length, 13); eq(w.monday, '2026-03-09'); eq(w.total, 8400);
+  const c = M.calendar({ acts, sessions, today: T, tz: TZ }), w = c[12];
+  eq(c.length, 25); eq(c.at(-1).monday, M.addDays('2026-03-09', 84)); eq(w.monday, '2026-03-09'); eq(w.total, 8400);
   assert.deepEqual(w.days[0].units.map(u => u.sport), ['strength', 'swim']);
-  assert.deepEqual([w.sums.swim, w.sums.run, w.sums.strength.n], [{ n: 1, dur: 3000, dist: 2400 }, { n: 1, dur: 1800, dist: 0 }, 1]);
+  assert.deepEqual([w.sums.swim, w.sums.run, w.sums.strength.n], [{ n: 1, dur: 3000, dist: 2400, plan: 0 }, { n: 1, dur: 1800, dist: 0, plan: 0 }, 1]);
+});
+test('Geplant gegen trainiert', () => {
+  const acts = { '2026-03-09': [{ type: 'running', time: '07:00', dur: 1200 }, { type: 'running', time: '18:00', dur: 3600 }] };
+  const plan = (id, date, sport, dur, created) => ({ id, date, sport, dur, dist: 0, name: '', note: '', created });
+  const plans = [plan('a', '2026-03-09', 'run', 3000, 1), plan('b', '2026-03-09', 'swim', 1800, 2), plan('c', T, 'ride', 3600, 3), plan('d', '2026-03-12', 'run', 600, 4)];
+  const w = M.calendar({ acts, plans, today: T, tz: TZ })[12];
+  eq(w.days[0].units[1].plan.id, 'a'); eq(w.days[0].units[0].plan, undefined);
+  assert.deepEqual(w.days[0].planned.map(p => [p.id, p.missed]), [['b', true]]);
+  assert.deepEqual([w.days[1].planned[0].missed, w.days[3].planned[0].missed], [false, false]);
+  eq(w.sums.run.plan, 3600); eq(w.planTotal, 9000); eq(w.total, 4800);
 });
 test('Formkurve', () => {
   const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);

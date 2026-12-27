@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.2.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.3.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 
 // ---------- Kleine Helfer ----------
@@ -251,31 +251,84 @@ function weight() {
 // ---------- Kalender ----------
 const SPORTS = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', strength: 'Kraft', other: 'Sonstiges' };
 const km = (sport, m) => (!m ? '' : sport === 'swim' ? `${num(m)} m` : `${num(m / 1000, 1)} km`);
+const info = (sport, u) => [km(sport, u.dist), u.dur ? `${dur(u.dur)} h` : '', u.watts ? `${num(u.watts)} W` : '', u.avgHr ? `Puls ${num(u.avgHr)}` : ''].filter(Boolean).join(' · ');
+const sportKey = v => (SPORTS[v] ? v : 'other');
+const lines = (sport, name, ...more) => `<b>${SPORTS[sport]}</b>${name && name !== SPORTS[sport] ? `<span class="small">${esc(name)}</span>` : ''}${more.filter(Boolean).map(t => `<span class="soft small">${t}</span>`).join('')}`;
+// Trainiert. War es geplant, steht das Ziel dabei und lässt sich antippen.
 function unit(u) {
-  const sport = SPORTS[u.sport] ? u.sport : 'other';
-  const info = [km(sport, u.dist), `${dur(u.dur)} h`, u.watts ? `${num(u.watts)} W` : '', u.avgHr ? `Puls ${num(u.avgHr)}` : ''].filter(Boolean).join(' · ');
-  return `<li class="unit s-${sport}"><b>${SPORTS[sport]}</b>${u.name && u.name !== SPORTS[sport] ? `<span class="small">${esc(u.name)}</span>` : ''}<span class="soft small">${info}</span></li>`;
+  const sport = sportKey(u.sport), p = u.plan;
+  if (!p) return `<li class="unit s-${sport}">${lines(sport, u.name, info(sport, u))}</li>`;
+  const goal = info(sport, p);
+  return `<li><button class="unit s-${sport}" data-plan="${esc(p.id)}">${lines(sport, p.name || u.name, info(sport, u), `✓ Geplant${goal ? ': ' + goal : ''}`)}</button></li>`;
+}
+// Geplant, aber (noch) nicht trainiert.
+function planned(p) {
+  const sport = sportKey(p.sport);
+  return `<li><button class="unit plan ${p.missed ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" draggable="true">${lines(sport, p.name, info(sport, p), p.missed ? 'Nicht gemacht' : 'Geplant')}</button></li>`;
+}
+const allDays = () => (S.data.calendar || []).flatMap(w => w.days);
+function findPlan(id) {
+  for (const d of allDays()) {
+    const p = (d.planned || []).find(x => x.id === id) || d.units.find(u => u.plan?.id === id)?.plan;
+    if (p) return p;
+  }
+  return null;
 }
 function calendarView() {
   const weeks = S.data.calendar;
   if (!weeks?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
-  S.week = Math.max(0, Math.min(weeks.length - 1, S.week));
-  const w = weeks[weeks.length - 1 - S.week], today = S.data.today;
+  const today = S.data.today, found = weeks.findIndex(x => x.days.some(d => d.date === today)), now = found < 0 ? weeks.length - 1 : found;
+  // S.week: Wochen zurück (positiv) oder voraus (negativ).
+  S.week = Math.max(now - weeks.length + 1, Math.min(now, S.week));
+  const w = weeks[now - S.week];
   const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
-  const sums = Object.entries(SPORTS).filter(([k]) => k !== 'other' || w.sums[k].n).map(([k, label]) => {
+  const sums = Object.entries(SPORTS).filter(([k]) => k !== 'other' || w.sums[k].n || w.sums[k].plan).map(([k, label]) => {
     const s = w.sums[k];
-    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist)].filter(Boolean).join(' · ')}</span></div>`;
+    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist), s.plan ? `geplant ${dur(s.plan)} h` : ''].filter(Boolean).join(' · ')}</span></div>`;
   }).join('');
-  const days = w.days.map(d => `<div class="day ${d.date === today ? 'today' : ''}"><h3>${dayText(d.date, { weekday: 'short', day: 'numeric' })}</h3>${d.units.length ? `<ul>${d.units.map(unit).join('')}</ul>` : d.date <= today ? '<p class="soft small">Keine Einheit</p>' : ''}</div>`).join('');
-  return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= weeks.length - 1)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week === 0)}</div>`
-    + card(`<div class="row"><h2>${S.week === 0 ? 'Diese Woche' : 'Summe der Woche'}</h2><span>${dur(w.total)} h</span></div><div class="sums">${sums}</div>`, 'wide')
+  const days = w.days.map(d => {
+    const items = d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
+    const label = dayText(d.date, { weekday: 'short', day: 'numeric' });
+    const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${label}">+</button>` : '';
+    return `<div class="day ${d.date === today ? 'today' : ''}" data-date="${d.date}"><div class="row"><h3>${label}</h3>${add}</div>${items ? `<ul>${items}</ul>` : d.date <= today ? '<p class="soft small">Keine Einheit</p>' : ''}</div>`;
+  }).join('');
+  const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
+  return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
+    + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div><div class="sums">${sums}</div>`, 'wide')
     + `<div class="week wide">${days}</div>`;
+}
+function todayPlan() {
+  const d = allDays().find(x => x.date === S.data.today);
+  if (!d?.planned) return '';
+  const items = d.units.filter(u => u.plan).map(unit).join('') + d.planned.map(planned).join('');
+  return items ? card(`<div class="stack"><h2>Heute geplant</h2><ul class="units">${items}</ul></div>`) : '';
+}
+
+// ---------- Planen ----------
+const distLabel = sport => (sport === 'swim' ? 'Distanz in m' : 'Distanz in km');
+function planSheet(p) {
+  const sport = sportKey(p.sport || 'run'), span = allDays();
+  const dist = p.dist ? String(sport === 'swim' ? p.dist : p.dist / 1000).replace('.', ',') : '';
+  openSheet(p.id ? 'Einheit ändern' : 'Einheit planen', `<form id="plan" class="stack" data-id="${esc(p.id || '')}">
+    <fieldset><legend>Sportart</legend><div class="chips">${Object.entries(SPORTS).map(([k, l]) => `<label class="chip"><input type="radio" name="sport" value="${k}" ${k === sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+    <label class="field">Tag<input name="date" type="date" value="${esc(p.date)}" min="${span[0]?.date}" max="${span.at(-1)?.date}" required></label>
+    <label class="field">Titel (freiwillig)<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Lockerer Dauerlauf" value="${esc(p.name || '')}"></label>
+    <div class="pair"><label class="field">Dauer in Minuten<input name="min" type="text" inputmode="numeric" autocomplete="off" value="${p.dur ? Math.round(p.dur / 60) : ''}"></label>
+    <label class="field"><span data-dist>${distLabel(sport)}</span><input name="dist" type="text" inputmode="decimal" autocomplete="off" value="${dist}"></label></div>
+    <label class="field">Notiz (freiwillig)<textarea name="note" rows="3" maxlength="500">${esc(p.note || '')}</textarea></label>
+    <div class="foot">${ERR}<button class="btn main">Speichern</button>${p.id ? `<button type="button" class="btn t-red" data-act="plandel" data-id="${esc(p.id)}">Löschen</button>` : ''}</div></form>`);
+}
+async function savePlan(body, message = 'Gespeichert') { const r = await api('POST', '/v1/plan', body); take(r.summary); render(); toast(message); }
+async function movePlan(id, date) {
+  const p = findPlan(id);
+  if (!p || p.date === date) return;
+  try { await savePlan({ ...p, date }, 'Verschoben'); } catch (e) { toast(`Nicht verschoben. ${e.message}`); }
 }
 
 // ---------- Reiter ----------
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calendarView(); },
-  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + tiles() + week() + muscles() + weight() + checkLine(); },
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + todayPlan() + tiles() + week() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner()
@@ -418,6 +471,15 @@ const forms = {
     }
     if (await submit(btn, sheetErr(), () => sendCheck({ sore, pain, feel: +d.get('feel'), alc: d.has('alc'), stress: d.has('stress'), sick: d.has('sick'), sleepEst }))) closeSheet();
   },
+  async plan(f, btn) {
+    const d = new FormData(f), sport = d.get('sport');
+    const read = k => (d.get(k).trim() ? decimal(d.get(k)) : 0);
+    const min = read('min'), dist = read('dist') * (sport === 'swim' ? 1 : 1000);
+    if (!(min >= 0 && min <= 1440)) { sheetErr().textContent = 'Bitte die Dauer in Minuten angeben, zum Beispiel 45.'; return; }
+    if (!(dist >= 0 && dist <= 1_000_000)) { sheetErr().textContent = 'Bitte die Distanz als Zahl angeben, zum Beispiel 10,5.'; return; }
+    const body = { id: f.dataset.id || undefined, date: d.get('date'), sport, name: d.get('name'), note: d.get('note'), dur: min * 60, dist };
+    if (await submit(btn, sheetErr(), () => savePlan(body))) closeSheet();
+  },
   async weight(f, btn) {
     const kg = decimal(f.kg.value);
     if (!(kg >= 25 && kg <= 300)) { sheetErr().textContent = 'Bitte ein Gewicht zwischen 25 und 300 kg eingeben.'; return; }
@@ -446,11 +508,11 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht und Ziele. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele und geplante Einheiten (mit Titel und Notiz). Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, die Server-Adresse und das Passwort.</li><li>Die App-Dateien liegen bei GitHub. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA. Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Sonst bekommt niemand etwas.</p>
-  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
+  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten und geplante Einheiten werden nach 400 Tagen von selbst gelöscht. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
 
@@ -471,13 +533,14 @@ const actions = {
     openSheet('Gewicht heute', `<form id="weight" class="stack"><label class="field">Gewicht in kg<input name="kg" type="text" inputmode="decimal" autocomplete="off" placeholder="z. B. 80,5" value="${today ? num(w.kg, 1) : ''}"></label>${ERR}<button class="btn main">Speichern</button>${today ? '<button type="button" class="btn" data-act="weightdel">Eintrag löschen</button>' : ''}</form>`);
   },
   weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
+  plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   privacy: () => openSheet('Datenschutz', PRIVACY),
   keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt Formwerk, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
   refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
   export: b => submit(b, null, async () => {
     const d = await api('GET', '/v1/export');
     exportFile = new File([JSON.stringify(d, null, 2)], `formwerk-export-${isoToday()}.json`, { type: 'application/json' });
-    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
+    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Geplante Einheiten', d.plans || []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
   }),
   async savefile() {
     if (navigator.canShare?.({ files: [exportFile] })) {
@@ -486,7 +549,7 @@ const actions = {
     const a = document.createElement('a'); a.href = URL.createObjectURL(exportFile); a.download = exportFile.name; a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht und Ziele.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten, Morgen-Checks, Gewicht, Ziele und geplante Einheiten.</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p><button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
@@ -499,6 +562,8 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
+  else if (d.planNew) planSheet({ date: d.planNew });
+  else if (d.plan) { const p = findPlan(d.plan); if (p) planSheet(p); }
   else if (d.week) { S.week += +d.week; render(); }
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
@@ -509,6 +574,14 @@ document.addEventListener('submit', e => { e.preventDefault(); const b = e.targe
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 document.addEventListener('pointerdown', probe);
 document.addEventListener('pointermove', e => { if (e.target.closest?.('[data-chart]')) probe(e); });
+
+// Am PC: Geplantes mit der Maus auf einen anderen Tag ziehen.
+let dragId = null;
+document.addEventListener('dragstart', e => { const b = e.target.closest?.('[data-plan][draggable]'); if (!b) return; dragId = b.dataset.plan; e.dataTransfer.setData('text/plain', dragId); });
+document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[data-date]')) e.preventDefault(); });
+document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
+document.addEventListener('dragend', () => { dragId = null; });
+document.addEventListener('change', e => { if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
 
 // Ziehen zum Aktualisieren
 let pullY = null, pullD = 0;

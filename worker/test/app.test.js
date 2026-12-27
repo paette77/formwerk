@@ -125,6 +125,41 @@ for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
   await page.context().close();
 }
 
+// ---------- Planen ----------
+for (const width of [375, 1280]) {
+  const s = await normal();
+  for (const [date, sport, name, dur, dist] of [[y, 'ride', 'Grundlage', 3600, 30000], [y, 'swim', 'Technik', 2700, 2000], [addDays(T, 1), 'run', 'Lockerer Dauerlauf', 2700, 8000]]) await s.post('/v1/plan', { date, sport, name, dur, dist });
+  const page = await open(s, { width, theme: 'dark' }), tag = `${width}-plan`;
+  await page.goto(HOME); await settle(page);
+  await page.click('#tabs [data-tab=cal]');
+  await step('Geplantes im Kalender', async () => { await has(page, /✓ Geplant/); await has(page, /Nicht gemacht/); await has(page, /Lockerer Dauerlauf/); await has(page, /geplant 2:30 h/); });
+  await inspect(page, `${tag}-kalender`);
+  await page.click(`[data-plan-new="${T}"]`); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
+  await step('Anlegen', async () => {
+    await page.click('#sheet .chip:has-text("Schwimmen")'); assert.match(await page.locator('#sheet').innerText(), /Distanz in m/);
+    await page.fill('#sheet [name=name]', 'Intervalle <b>'); await page.fill('#sheet [name=min]', '45'); await page.fill('#sheet [name=dist]', '1800');
+    await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    await has(page, /Intervalle <b>/); await has(page, /1\.800 m/);
+  });
+  await page.click('.day.today button.plan');
+  await step('Verschieben im Fenster', async () => {
+    await page.fill('#sheet [name=date]', addDays(T, 2)); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    assert.match(await page.locator(`[data-date="${addDays(T, 2)}"]`).innerText(), /Intervalle/);
+  });
+  if (width >= 900) await step('Mit der Maus ziehen', async () => {
+    await page.dragAndDrop(`[data-date="${addDays(T, 2)}"] button.plan`, `[data-date="${addDays(T, 4)}"]`);
+    await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
+  });
+  await step('Löschen', async () => {
+    await page.locator('button.plan', { hasText: 'Intervalle' }).click(); await page.click('#sheet [data-act=plandel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+    assert.doesNotMatch(await text(page), /Intervalle/);
+  });
+  await page.click('[data-week="-1"]'); await inspect(page, `${tag}-naechste`);
+  await page.click('[data-week="1"]');
+  await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-home`);
+  await page.context().close();
+}
+
 // ---------- Zustände ----------
 const noSync = (d, i) => (i === 0 ? { daily: { wellnessChronology: null } } : {});
 const skip = new Set([T]);

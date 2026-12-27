@@ -1,10 +1,10 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
+import { addDays, buildSummary, calendarSpan, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { page } from './page.js';
 
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -98,6 +98,15 @@ function cleanCheck(b, date) {
     date, sore: levels(b.sore, GROUPS), pain: levels(b.pain, PAIN), feel: Math.round(numIn(b.feel, 1, 3) ?? 2),
     alc: b.alc === true, stress: b.stress === true, sick: b.sick === true,
     sleepEst: h === null ? null : { h, q: ['schlecht', 'okay', 'gut'].includes(q) ? q : 'okay' },
+  };
+}
+function cleanPlan(b, today) {
+  const { from, to } = calendarSpan(today);
+  if (!goodDate(b.date, to) || b.date < from) throw new BadRequest('An diesem Tag lässt sich nichts planen.');
+  if (!SPORTS.includes(b.sport)) throw new BadRequest('Bitte eine Sportart wählen.');
+  return {
+    date: b.date, sport: b.sport, name: text(b.name, 80), note: text(b.note, 500),
+    dur: Math.round(numIn(b.dur, 0, 86400) ?? 0), dist: Math.round(numIn(b.dist, 0, 1_000_000) ?? 0),
   };
 }
 const list = (v, max) => (Array.isArray(v) ? v.slice(0, max) : []);
@@ -219,6 +228,7 @@ export class Store {
       }
       return json({ ok: true, summary: await this.summary() });
     },
+    'POST /v1/plan': (q, b) => this.savePlan(b),
     'GET /v1/settings': async () => json({ settings: await this.settings() }),
     'PUT /v1/settings': async (q, b) => {
       const settings = await this.settings();
@@ -327,14 +337,14 @@ export class Store {
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -125);
-    const [days, acts, checks, weights, sess, settings, hr, meta] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, settings, hr, meta] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.settings(), this.db.get('hr'), this.meta(),
+      this.listAll('s:'), this.listAll('p:'), this.settings(), this.db.get('hr'), this.meta(),
     ]);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, checks, weights, settings, hr, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), checks, weights, settings, hr, now, tz: this.tz }),
       settings,
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, paused: !!meta.paused,
@@ -362,6 +372,24 @@ export class Store {
     return json({ ok: true, saved: Object.keys(put).length, rejected, have });
   }
 
+  // Anlegen, ändern, verschieben (mit id) oder löschen (mit delete).
+  async savePlan(b) {
+    const today = this.today();
+    if (b.delete !== undefined) await this.db.delete('p:' + text(b.delete, 64));
+    else {
+      const plan = cleanPlan(b, today);
+      const id = text(b.id, 64);
+      const old = id ? await this.db.get('p:' + id) : null;
+      if (id && !old) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
+      const all = Object.values(await this.listAll('p:'));
+      await this.deleteKeys(all.filter(p => p.date < addDays(today, -KEEP_SESSIONS)).map(p => 'p:' + p.id));
+      if (!old && all.length >= 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');
+      const key = old ? id : crypto.randomUUID();
+      await this.db.put('p:' + key, { ...plan, id: key, created: old?.created ?? this.now() });
+    }
+    return json({ ok: true, summary: await this.summary() });
+  }
+
   // ---------- Datenschutz ----------
   async exportAll() {
     const values = async prefix => Object.values(await this.listAll(prefix));
@@ -370,7 +398,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), checkins: await values('c:'), weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), checkins: await values('c:'), weights: await values('w:'),
       settings: await this.settings(), heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
     });
   }

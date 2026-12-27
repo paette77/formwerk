@@ -434,13 +434,16 @@ export function bedtime(days, date, need, tz) {
 
 // ---------- Kalender ----------
 export const CALENDAR_WEEKS = 13;
-const SPORTS = ['swim', 'ride', 'run', 'strength', 'other'];
-// Wochen ab Montag, neueste zuletzt: Einheiten je Tag und Summen je Sportart.
-export function calendar({ acts = {}, sessions = [], today, tz }) {
-  const first = addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1));
-  return Array.from({ length: CALENDAR_WEEKS }, (_, w) => {
+export const CALENDAR_AHEAD = 12;
+export const SPORTS = ['swim', 'ride', 'run', 'strength', 'other'];
+// Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
+export const calendarSpan = today => ({ from: addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to: addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6) });
+// Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
+export function calendar({ acts = {}, sessions = [], plans = [], today, tz }) {
+  const first = calendarSpan(today).from;
+  return Array.from({ length: CALENDAR_WEEKS + CALENDAR_AHEAD }, (_, w) => {
     const monday = addDays(first, 7 * w);
-    const sums = Object.fromEntries(SPORTS.map(s => [s, { n: 0, dur: 0, dist: 0 }]));
+    const sums = Object.fromEntries(SPORTS.map(s => [s, { n: 0, dur: 0, dist: 0, plan: 0 }]));
     const days = Array.from({ length: 7 }, (_, i) => {
       const date = addDays(monday, i), list = date <= today ? acts[date] || [] : [];
       const units = list.map(a => ({ sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null }));
@@ -451,16 +454,30 @@ export function calendar({ acts = {}, sessions = [], today, tz }) {
       }
       units.sort((a, b) => a.time.localeCompare(b.time));
       for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
-      return { date, units };
+      return { date, units, planned: matchPlans(units, plans.filter(p => p.date === date), date, today, sums) };
     });
-    return { monday, days, sums, total: days.flatMap(d => d.units).reduce((s, u) => s + u.dur, 0) };
+    const planTotal = SPORTS.reduce((s, k) => s + sums[k].plan, 0);
+    return { monday, days, sums, total: days.flatMap(d => d.units).reduce((s, u) => s + u.dur, 0), planTotal };
   });
+}
+
+// Geplant gegen trainiert: je Plan höchstens eine Einheit derselben Sportart am selben Tag, die längste zuerst.
+// Ein erfüllter Plan hängt an der Einheit, der Rest bleibt als offen oder nicht gemacht stehen.
+function matchPlans(units, plans, date, today, sums) {
+  const open = [];
+  for (const p of [...plans].sort((a, b) => (a.created || 0) - (b.created || 0))) {
+    (sums[p.sport] || sums.other).plan += p.dur || 0;
+    const hit = units.filter(u => u.sport === p.sport && !u.plan).sort((a, b) => b.dur - a.dur)[0];
+    if (hit) hit.plan = p;
+    else open.push({ ...p, missed: date < today });
+  }
+  return open;
 }
 
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500 };
 
-export function buildSummary({ days = {}, acts = {}, sessions = [], checks = {}, weights = {}, settings = {}, hr = {}, now, tz }) {
+export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], checks = {}, weights = {}, settings = {}, hr = {}, now, tz }) {
   const today = localDate(now, tz);
   const goals = { ...DEFAULT_SETTINGS, ...settings };
   const check = checks[today] || null;
@@ -546,6 +563,6 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], checks = {},
     checkin: check,
     history,
     form: formCurve(trimpOf, today, firstDate),
-    calendar: calendar({ acts, sessions, today, tz }),
+    calendar: calendar({ acts, sessions, plans, today, tz }),
   };
 }
