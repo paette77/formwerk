@@ -178,7 +178,7 @@ for (const width of [375, 1280]) {
   });
   await page.click('[data-week="-1"]'); await inspect(page, `${tag}-naechste`);
   await page.click('[data-week="1"]');
-  await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-home`);
+  await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-home`); await step('Logo genau einmal', async () => assert.equal(await page.locator('svg[aria-label=Triaholic365]:visible').count(), 1));
   await page.context().close();
 }
 
@@ -670,7 +670,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
 // ---------- Abläufe ----------
 if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });
-  await page.goto(HOME); await page.waitForTimeout(300); await inspect(page, 'start');
+  await page.goto(HOME); await page.waitForTimeout(300); await inspect(page, 'start'); await step('Logo auf der Startseite', async () => assert.equal(await page.locator('svg[aria-label=Triaholic365]:visible').count(), 1));
   await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, 'datenschutz'); await page.click('#sheet [data-act=close]');
   await page.fill('[name=url]', 'server.test/'); await page.fill('[name=pass]', 'falsch'); await page.click('#connect .btn');
   await step('Verbinden mit falschem Passwort', async () => { await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); assert.equal(await page.inputValue('[name=url]'), 'server.test/'); });
