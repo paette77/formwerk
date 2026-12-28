@@ -1,7 +1,8 @@
 // Rechenmodell: nur reine Funktionen, kein Speicher, kein Netz.
 import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
-import { adaptPlan } from './adapt.js';
+import { adaptPlan, levelOf } from './adapt.js';
+import { estimator, guide } from './load.js';
 import { addChecks, analysisHints, balance, habits, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
 import { review } from './review.js';
 
@@ -391,6 +392,12 @@ export function muscleFatigue({ sessions = [], acts = {}, hr, tz, now }) {
   return Object.fromEntries(Object.entries(units).map(([m, u]) => [m, u * 20])); // 5 volle Sätze = 100 %
 }
 
+const muscleState = value => (value >= 55 ? 'tired' : value >= 25 ? 'partly' : 'ready');
+// Ein Wert für alle Muskeln: Schnitt der drei müdesten Gruppen (Annahme).
+export function muscleTotal(groups) {
+  const score = round(mean(groups.map(g => g.fatigue).sort((a, b) => b - a).slice(0, 3)));
+  return { score, state: muscleState(score) };
+}
 export function muscleGroups(fatigue, check) {
   return Object.entries(GROUPS).map(([id, g]) => {
     let muscle = g.muscles[0];
@@ -403,7 +410,7 @@ export function muscleGroups(fatigue, check) {
     }
     const floor = Math.max(sore, PAIN_MIN[painLevel]);
     if (floor > value) { value = floor; from = 'check'; }
-    const state = value >= 55 ? 'tired' : value >= 25 ? 'partly' : 'ready';
+    const state = muscleState(value);
     const tau = Math.max(...g.muscles.map(m => (m === muscle || from === 'check' ? TAU[m] : 0)));
     return {
       id, label: g.label, fatigue: Math.min(100, round(value)), state,
@@ -702,20 +709,25 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     const d = days[date];
     return hasSleep(d) && !isPartialNight(d, baseline(days, date, checks)) ? { sleep: d.sleep.total, hrv: d.hrv ?? null, rhr: d.rhr ?? null } : null;
   };
+  // Belastungssteuerung: Das Anzeichen „mehr Belastung“ zählt hier nicht, die letzten Tage stecken schon in der Grenze.
+  const signs = badSigns({ days, checks, today, share, ratioHigh: high }), estimate = estimator({ acts, hr, cal, today });
+  const openToday = new Set((cal.flatMap(w => w.days).find(d => d.date === today)?.planned || []).filter(p => !p.off).map(p => p.id));
+  const steer = guide({ trimpOf, today, firstDate, level: levelOf(signs.filter(s => s.key !== 'load'), check), race: races.some(r => r.date === today), open: plans.filter(p => openToday.has(p.id)), acts, estimate });
   return {
     today,
     adapt: adaptPlan({
-      signs: badSigns({ days, checks, today, share, ratioHigh: high }), check, recommendation, plans, week: cal.find(w => w.monday === monday),
+      load: { ...steer.calc, why: steer.out.why }, estimate, signs, check, recommendation, plans, week: cal.find(w => w.monday === monday),
       today, time: profile?.time, races, zones: z, painLabels: Object.fromEntries(Object.entries(PAIN).map(([k, p]) => [k, p.label])),
     }),
     recovery: rec,
     recommendation,
     muscles: groups,
+    muscle: muscleTotal(groups),
     sleep: {
       ...(day.sleep || {}), need: round(base.need), share: hasSleep(day) ? round(day.sleep.total / base.need * 100) : null,
       partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, base.need, tz),
     },
-    load: { today: round(loadScore(trimpOf(today))), yesterday: round(loadScore(trimpOf(addDays(today, -1)))), ratio, high, steps: day.steps ?? null },
+    load: { today: round(loadScore(trimpOf(today))), yesterday: round(loadScore(trimpOf(addDays(today, -1)))), ratio, high, steps: day.steps ?? null, guide: steer.out },
     bodyBattery: { high: day.bbHigh ?? null, low: day.bbLow ?? null, now: day.bbNow ?? null, curve: day.bbCurve || [] },
     vitals: {
       hrv: { value: isNum(day.hrv) ? round(day.hrv) : null, base: base.hrv ? round(Math.exp(base.hrv.mean)) : null },

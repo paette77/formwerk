@@ -1,6 +1,7 @@
 // Plan an die Erholung anpassen (seit 1.8). Reine Funktionen: Sie machen nur Vorschläge, übernommen wird erst nach Bestätigung.
 // Alle Grenzen hier sind Annahmen, siehe CLAUDE.md, „Anpassung an die Erholung“.
 import { dayRules, withTargets } from './session.js';
+import { fitInto, LIMITS } from './load.js';
 
 export const LEVEL = { ok: 0, hint: 1, light: 2, rest: 3, stop: 4 };
 const LONG = { swim: 75, ride: 120, run: 75, multi: 120 }; // Minuten, ab denen eine Einheit als lang gilt
@@ -91,12 +92,15 @@ export function moveTo(u, { days, today, time, races }) {
 }
 
 // Vorschläge für die heutigen, noch offenen Einheiten. plans: gespeicherte Einheiten ohne Zusätze.
-export function adaptPlan({ signs, check, recommendation, plans, week, today, time = null, races = [], zones = [], painLabels = {} }) {
+export function adaptPlan({ signs, check, recommendation, plans, week, today, time = null, races = [], zones = [], painLabels = {}, load = null, estimate = null }) {
   const level = levelOf(signs, check), days = week?.days || [];
   const open = new Set((days.find(d => d.date === today)?.planned || []).filter(p => !p.off).map(p => p.id));
   const mine = plans.filter(p => open.has(p.id));
   const reasons = level === LEVEL.stop ? [check.sick ? 'Du hast dich krank gemeldet' : 'Du hast starke Schmerzen angegeben']
     : [...(check?.health === 'weak' ? ['Du fühlst dich leicht angeschlagen'] : []), ...signs.map(s => s.text)];
+  // Platz bis zur Grenze für heute, nach geschätzter Belastung auf die offenen Einheiten verteilt.
+  const cap = load?.cap ?? null, size = id => load?.units[id] || 0, planned = mine.reduce((n, u) => n + size(u.id), 0);
+  const share = id => (cap === null || !size(id) ? null : (cap - load.done) * size(id) / planned);
   const units = mine.map(u => {
     // Kraft folgt zusätzlich der bisherigen Empfehlung (müde Muskeln, wenig erholt).
     const strengthPause = u.sport === 'strength' && recommendation?.level === 'pause' && level < LEVEL.rest;
@@ -105,19 +109,51 @@ export function adaptPlan({ signs, check, recommendation, plans, week, today, ti
     const out = { id: u.id, level: own, reasons: why, kept: seen && u.adapt.kind === 'keep', options: [] };
     if (own < LEVEL.light || seen || (own < LEVEL.stop && races.some(x => x.date === today))) return out; // am Wettkampftag kein Vorschlag
     const kind = kindOf(u), add = (action, unit) => { if (unit) out.options.push({ action, unit: withTargets(unit, zones) }); };
-    if (own === LEVEL.light) add('light', easier(u));
+    if (own === LEVEL.light) add('light', roomy(easier(u), share(u.id), estimate));
     else { out.options.push({ action: 'rest' }); if (own === LEVEL.rest) add('short', veryShort(u)); }
     const date = own < LEVEL.stop && ['hard', 'long'].includes(kind) ? moveTo(u, { days, today, time, races }) : null;
     if (date) out.options.push({ action: 'move', date });
     return out;
   });
+  if (cap !== null && level < LEVEL.stop && !races.some(x => x.date === today)) overload({ mine, units, load, planned, estimate, add: unit => withTargets(unit, zones), move: u => moveTo(u, { days, today, time, races }) });
   const sports = new Set(mine.map(u => u.sport)), notes = [];
   if (level < LEVEL.stop) for (const spot of Object.keys(check?.pain || {})) {
     const hit = (PAIN_SPORTS[spot] || []).filter(s => sports.has(s)).map(s => SPORT[s]);
     if (hit.length) notes.push(`Schmerzen (${painLabels[spot]}): ${hit.join(' und ')} belastet diese Stelle. Hör auf, wenn es stärker wird.`);
   }
+  const r = load?.run, far = v => (r.by === 'dist' ? `${(v / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(v / 60)} Minuten`);
+  if (r && level < LEVEL.rest) notes.push(`Der geplante Lauf ist mit ${far(r.plan)} mehr als 10 % länger als dein längster der letzten 30 Tage (${far(r.longest)}). Lange Läufe steigerst du besser in kleinen Schritten.`);
   return { level, signs: signs.map(s => s.key), reasons, units, notes };
 }
+
+// Die leichtere Fassung passt möglichst auch in den Platz bis zur Grenze.
+const roomy = (unit, room, estimate) => (unit && room !== null && unit.dur ? fitInto(unit, room, estimate, true) || unit : unit);
+
+// Zu viel für heute (seit 1.15): ein Vorschlag für die Einheit mit der größten Belastung, nie mehrere auf einmal.
+// Gibt es schon einen Vorschlag wegen der Erholung oder hat sich der Nutzer heute entschieden, kommt keiner dazu.
+function overload({ mine, units, load, planned, estimate, add, move }) {
+  if (load.done + planned <= load.cap * LIMITS.slack || units.some(x => x.options.length || x.kept)) return;
+  const u = mine.filter(p => load.units[p.id] && p.adapt?.kind !== 'keep').sort((a, b) => load.units[b.id] - load.units[a.id])[0], out = units.find(x => x.id === u?.id);
+  if (!out) return;
+  const size = load.units[u.id], room = load.cap - load.done - (planned - size), kind = kindOf(u), options = [];
+  const put = (action, unit) => { if (unit) options.push({ action, unit: add(unit) }); };
+  if (kind === 'strength') { const x = easier(u); put('light', estimate(x) <= room ? x : null); } else {
+    put('cut', fitInto(u, room, estimate));
+    if (kind === 'hard') { const x = easier(u); put('light', x?.dur ? fitInto(x, room, estimate, true) : null); }
+  }
+  const date = ['hard', 'long'].includes(kind) ? move(u) : null;
+  if (date) options.push({ action: 'move', date });
+  if (!options.some(o => o.unit)) {
+    const x = veryShort(u); put('short', x && estimate(x) <= room ? x : null);
+    options.push({ action: 'rest' });
+  }
+  const over = Math.max(5, Math.round((load.done + planned - load.cap) / 2 / 5) * 5);
+  Object.assign(out, { level: LEVEL.light, cause: 'load', options, reasons: [`Der Plan für heute liegt etwa so viel über deiner Grenze wie ${over < 90 ? `${over} Minuten` : `${Math.floor(over / 60)}:${String(over % 60).padStart(2, '0')} h`} lockeres Training`, ...(LOAD_WHY[load.why] ? [LOAD_WHY[load.why]] : [])] });
+}
+const LOAD_WHY = {
+  week: 'Mit den letzten 6 Tagen käme deutlich mehr zusammen als in deinen üblichen Wochen', day: 'Es wäre deutlich mehr als an deinem härtesten Tag der letzten 30 Tage',
+  light: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute niedriger', rest: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute sehr niedrig',
+};
 
 // Ändert eine gespeicherte Einheit. Das Original bleibt unter „orig“, bis der Nutzer zurückgeht.
 const CONTENT = ['date', 'sport', 'name', 'note', 'dur', 'dist', 'steps', 'exercises'];

@@ -235,6 +235,18 @@ await test('Plan an die Erholung anpassen', async () => {
   await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } }); await s.post('/v1/race', { date: T, type: 'sprint', name: 'Rennen' }); eq((await A()).units.find(u => u.id === 'b').options.length, 0);
   for (const b of [{}, { id: 'gibtsnicht', action: 'rest' }, { id: 'b', action: 'quatsch' }]) eq((await s.post('/v1/adapt', b)).status, 400);
 });
+await test('Belastungssteuerung', async () => {
+  const acts = Array.from({ length: 40 }, (_, i) => activity(i + 1, addDays(T, -1 - i), '06:00', 'running', 50, { distance: 8000 })), s = setup({ garmin: { acts } }), sum = async () => (await s.get('/v1/summary')).data;
+  let d = await sum(), g = d.load.guide; assert.ok(g.limit > 20 && g.limit < 100); assert.deepEqual([g.plan, g.state, g.unknown], [null, 'ok', 0]); assert.ok(d.muscle.score >= 0 && d.muscle.state); eq(g.calc, undefined);
+  await s.storage.put('p:x', { id: 'x', created: 1, date: T, sport: 'run', name: 'Lang', note: '', dur: 14400, dist: 30000 });
+  d = await sum(); eq(d.load.guide.state, 'over'); const u = d.adapt.units[0]; eq(u.cause, 'load'); assert.ok(u.options.some(o => o.action === 'cut')); assert.match(d.adapt.notes.join(), /30,0 km.*8,0 km/); assert.equal(s.storage.map.get('p:x').dur, 14400); // nur ein Vorschlag
+  const r = (await s.post('/v1/adapt', { id: 'x', action: 'cut' })).data.summary; assert.ok(r.load.guide.state !== 'over'); const p = s.storage.map.get('p:x'); assert.deepEqual([p.orig.dur, p.orig.dist, p.adapt.kind], [14400, 30000, 'cut']); assert.ok(p.dur < 14400 && p.dist < 30000);
+  await s.post('/v1/adapt', { id: 'x', action: 'undo' }); eq(s.storage.map.get('p:x').dur, 14400);
+  // Krank: heute keine Belastung, Wettkampftag: keine Grenze
+  eq((await s.post('/v1/checkin', { scales: FIVE, health: 'sick' })).data.summary.load.guide.limit, 0); await s.post('/v1/checkin', { scales: FIVE }); await s.post('/v1/race', { date: T, type: 'sprint', name: 'Rennen' }); d = await sum(); assert.deepEqual([d.load.guide.limit, d.load.guide.why, d.adapt.units[0].options.length], [null, 'race', 0]);
+  const x = await s.get('/v1/export'); assert.ok(!x.text.includes('"guide"'));
+  eq((await setup({ garmin: { nights: 10, acts: [] } }).get('/v1/summary')).data.load.guide.why, 'data');
+});
 await test('Anstrengung und Befinden vom Garmin-Gerät', async () => {
   const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '06:00', 'running', 60)], files: { 1: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 }), { rpe: 80, feel: 25 }), 2: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 })) } } });
   const find = (d, id) => d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === id), of = u => [u.rpe, u.device.rpe, u.feel];

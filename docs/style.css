@@ -55,13 +55,16 @@ main.start { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
 .banner { border-radius: 18px; padding: 12px 16px; border: 1px solid var(--line); border-left: 4px solid var(--yellow); background: var(--card1); font-size: 15px; }
 .banner.bad { border-left-color: var(--red); } .banner.info { border-left-color: var(--accent); }
 
-.ringbox { display: grid; justify-items: center; text-align: center; gap: 10px; padding: 22px 18px 18px; }
-.ring { position: relative; width: 208px; height: 208px; }
-.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
-.ring circle { fill: none; stroke-width: 13; stroke: var(--track); }
-.ring .val { stroke-linecap: round; transition: stroke-dasharray .7s ease; }
-.ring .mid { position: absolute; inset: 0; display: grid; place-content: center; }
-.ring b { font-size: 62px; line-height: 1; letter-spacing: -.04em; font-weight: 700; }
+.gauges { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; max-width: 560px; width: 100%; justify-self: center; }
+.gauge { display: grid; justify-items: center; align-content: start; gap: 5px; text-align: center; min-width: 0; line-height: 1.25; }
+.gauge strong { font-size: 15px; margin-top: 3px; }
+.dial { position: relative; width: min(100%, 104px); aspect-ratio: 1; } .dial svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.dial circle { fill: none; stroke-width: 10; stroke: var(--track); } .dial .val, .dial .soon { stroke-linecap: round; stroke: var(--accent); } .dial .val { transition: stroke-dasharray .7s ease; } .dial .soon { opacity: .35; }
+.dial .cap { stroke: var(--text); stroke-width: 4; stroke-linecap: round; }
+.dial b { position: absolute; inset: 0; display: grid; place-content: center; font-size: 30px; font-weight: 700; letter-spacing: -.03em; }
+.line-top { border-top: 1px solid var(--line); padding-top: 10px; } .link.start { justify-content: flex-start; justify-self: start; }
+.twin > :only-child { max-width: 620px; }
+.longs { touch-action: pan-y; cursor: pointer; } .longs .line { stroke: var(--s); } .longs .pt { fill: var(--s); stroke: var(--card1); stroke-width: 1.5; } .longs .pt.on { stroke: var(--text); stroke-width: 2; } .longs .calm { fill: var(--green); opacity: .16; }
 .green .val { stroke: var(--green); } .yellow .val { stroke: var(--yellow); } .red .val { stroke: var(--red); }
 .t-green { color: var(--green-t); } .t-yellow { color: var(--yellow-t); } .t-red { color: var(--red-t); }
 .big { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }

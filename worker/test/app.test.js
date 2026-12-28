@@ -41,7 +41,7 @@ async function open(server, { width = 390, theme = 'dark', connected = true, las
     if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT' } });
     if (net.fail && q.method() === net.fail) return route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"error":"server","message":"Auf dem Server ist etwas schiefgegangen."}' });
     const r = await server.call(q.method(), q.url().slice(API.length), q.postData() ?? undefined, { Authorization: q.headers().authorization });
-    let body = r.text; if (net.strip && /\/v1\/(unit\?|summary)/.test(q.url())) { const j = JSON.parse(body); for (const k of net.strip) delete j[k]; body = JSON.stringify(j); } // Antwort eines älteren Servers
+    let body = r.text; if (net.strip && /\/v1\/(unit\?|summary)/.test(q.url())) { const j = JSON.parse(body); for (const k of net.strip) { delete j[k]; if (j.load) delete j.load[k]; } body = JSON.stringify(j); } // Antwort eines älteren Servers
     return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body });
   });
   await page.clock.setFixedTime(server.clock.now);
@@ -58,6 +58,7 @@ async function open(server, { width = 390, theme = 'dark', connected = true, las
 const settle = async page => { await page.waitForFunction(() => !document.querySelector('.busy')); await page.evaluate(() => document.fonts.ready); await page.waitForTimeout(350); };
 
 const go = (page, tab) => page.click(`#tabs [data-tab=${tab}]`);
+const area = async (page, key) => { await go(page, 'stats'); await page.click(`[data-stats=${key}]`); }; // Bereich der Analyse
 async function inspect(page, name) {
   checks++;
   const found = await page.evaluate(() => {
@@ -108,11 +109,19 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   await page.goto(HOME); await settle(page);
   for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
     await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
-    if (tab === 'stats') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${r}`); }
+    if (tab === 'stats') for (const k of ['endurance', 'strength', 'recovery']) {
+      await area(page, k); await inspect(page, `${tag}-stats-${k}`); await page.evaluate(() => document.querySelectorAll('#main details').forEach(d => { d.open = true; })); await inspect(page, `${tag}-stats-${k}-offen`);
+      if (k !== 'strength') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${k}-${r}`); }
+      if (k === 'strength') await step(`${tag}: alle Muskeln`, async () => assert.equal(await page.locator('#main .item').count(), 11));
+    }
     if (tab === 'more') { await page.click('summary:has-text("gerechnet")'); await inspect(page, `${tag}-more-offen`); }
   }
   await page.click('#tabs [data-tab=home]');
-  for (const [act, n] of [['why', 'warum'], ['check', 'check'], ['weight', 'gewicht']]) {
+  await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Muskeln', 'Belastung']); assert.equal(await page.locator('.dial .cap').count(), 1); await has(page, /höchstens \d+[^]*Kraft heute:/); });
+  await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
+  await page.click('.gauge[data-area=strength]'); await step(`${tag}: Ring Muskeln führt zur Kraft`, () => has(page, /Muskelgruppen/)); await go(page, 'home');
+  await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
+  for (const [act, n] of [['why', 'warum'], ['load', 'belastung'], ['check', 'check'], ['weight', 'gewicht']]) {
     await page.locator(`#main [data-act=${act}]`).first().click(); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster-${n}`); await page.click('#sheet [data-act=close]');
   }
   await page.context().close();
@@ -346,8 +355,8 @@ const states = {
   'nacht-fehlt': [{ garmin: { skip, day: noSync } }, /Warte auf die Nacht/],
   geschaetzt: [{ garmin: { skip } }, /geschätzt/],
   teilnacht: [{ garmin: { day: (d, i) => (i ? {} : { sleep: { sleepTimeSeconds: 12000 }, daily: { stress: { avgLevel: 20, uncategorizedDurationInMillis: 9000000 } } }) } }, /nur einen Teil der Nacht/],
-  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /Teilweise erholt[^]*nur die HRV auffällig/],
-  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /Wenig erholt/],
+  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /teilweise erholt[^]*nur die HRV auffällig/],
+  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /wenig erholt/],
   'schluessel-abgelaufen': [{ garmin: { fail: { '/token': 401 } } }, /abgelaufen oder ungültig/],
   'schluessel-fehlt': [{ env: { GARMIN_API_KEY: '' } }, /fehlt der Garmin-Schlüssel/],
   gebremst: [{ garmin: { fail: { '/hrv-service': 429 } } }, /Garmin bremst/],
@@ -390,7 +399,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await page.click('[data-view=laps]'); await step(`${tag}: Runden`, async () => { assert.match(await text('#v-laps'), /Alle 1 km[^]*Puls/); assert.equal(await page.locator('.laps tr').count(), 12); }); await inspect(page, `${tag}-runden`); await whole('runden');
   await page.click('[data-view=zones]'); await step(`${tag}: Zonen`, async () => assert.match(await text('#v-zones'), /Puls[^]*nach deinem Profil[^]*1 Locker[^]*Tempo[^]*Bestwerte[^]*1 Minute[^]*60 Minuten/)); await inspect(page, `${tag}-zonen`); await whole('zonen');
   await step(`${tag}: nichts auf dem Gerät`, async () => assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('\\"lon\\"')));
-  await page.click('#sheet [data-act=close]'); await tab('stats'); await step(`${tag}: lange Einheiten`, () => has(page, /Ausdauer bei langen Einheiten[^]*Rad, 9\. März[^]*\+\d,\d %/)); await inspect(page, `${tag}-analyse`);
+  await page.click('#sheet [data-act=close]'); await area(page, 'endurance'); await step(`${tag}: lange Einheiten`, () => has(page, /Ausdauer bei langen Einheiten[^]*Rad, 9\. März[^]*\+\d,\d %/)); await inspect(page, `${tag}-analyse`);
   await page.click('#main [data-unit=g2]'); await page.waitForSelector('#route svg', { state: 'attached' }); await step(`${tag}: Ausdauer`, async () => assert.match(await text('#detail'), /Dein Puls ist etwas gestiegen[^]*1\. Hälfte[^]*W[^]*höher/)); await step(`${tag}: ohne Räder`, async () => assert.match(await text('#sheet'), /Lege deine Räder einmal an/)); await page.click('[data-act=bikes]'); await page.click('[data-act=bikenew]'); await page.click('#bike .btn.main'); await step(`${tag}: Radname fehlt`, async () => assert.match(await text('#bike .error'), /Namen/));
   await page.fill('#bike [name=name]', 'Rennrad <i>'); await page.click('#bike .chip:has-text("Straße")'); await inspect(page, `${tag}-rad-neu`); await page.click('#bike .btn.main'); await page.waitForSelector('[data-act=bikeedit]'); await page.click('[data-act=bikenew]'); await page.fill('#bike [name=name]', 'Zeitfahrrad mit einem ziemlich langen Namen'); await page.click('#bike .btn.main'); await page.waitForFunction(() => document.querySelectorAll('[data-act=bikeedit]').length === 2);
   await step(`${tag}: Räder`, async () => assert.match(await text('#sheet'), /Rennrad <i>\s+Für Straße[^]*Nur von Hand auswählen/)); await page.waitForTimeout(320); await step(`${tag}: Name hat Platz`, async () => assert.ok(await page.evaluate(() => { const [a, b] = [...document.querySelector('.wheel').children].map(x => x.offsetWidth); return a > b; }))); await inspect(page, `${tag}-raeder`); await page.click('[data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.click('#main [data-unit=g2]'); await page.waitForSelector('#route svg', { state: 'attached' });
@@ -412,7 +421,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
-// ---------- Diese und letzte Woche in der Übersicht ----------
+// ---------- Diese und letzte Woche in der Analyse ----------
 for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
   if (!mine()) continue;
   const mon = addDays(T, -(new Date(T + 'T12:00:00Z').getUTCDay() + 6) % 7), at = i => addDays(mon, i), list = [], z = min => ({ hrTimeInZone_1: min * 24, hrTimeInZone_2: min * 26, hrTimeInZone_3: min * 10, hrTimeInZone_4: 0 }); // erfundene Einheiten
@@ -420,7 +429,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   const s = setup({ iso: ISO, garmin: { acts: list, day: (d, i) => (d < at(-7) ? { sleep: { sleepTimeSeconds: 24000 } } : {}) } }), page = await open(s, { width, theme }), tag = `woche-${width}-${theme}`;
   const plan = (id, i, sport, min) => s.storage.put('p:' + id, { id, date: at(i), sport, name: id, note: '', dur: min * 60, dist: 0, created: 1 });
   for (const p of [['a', -7, 'swim', 60], ['b', -6, 'ride', 90], ['c', -5, 'run', 50], ['d', -3, 'run', 45], ['e', -2, 'ride', 180], ['f', -4, 'strength', 45], ['g', 0, 'run', 45], ['h', 3, 'swim', 60], ['i', 5, 'ride', 150]]) await plan(...p);
-  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(300);
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=stats]'); await page.waitForTimeout(300);
   const shown = () => page.evaluate(() => { const b = document.querySelector('[data-pages]'), r = b.getBoundingClientRect(); return { title: [...b.children].find(c => Math.abs(c.getBoundingClientRect().left - r.left) < 2)?.querySelector('h2').textContent, fits: Math.abs(b.offsetHeight - [...b.children].find(c => Math.abs(c.getBoundingClientRect().left - r.left) < 2)?.offsetHeight) < 2, dot: document.querySelector('[data-page][aria-pressed=true]').getAttribute('aria-label') }; });
   const is = async title => assert.deepEqual(await shown(), { title, fits: true, dot: title }), texts = () => page.locator('[data-pages] > section').allInnerTexts();
   const wide = () => step(`${tag}: passt in die Breite`, async () => { assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-pages] > section')].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.innerText.slice(0, 30))), []); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); });
@@ -429,12 +438,12 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   const box = await page.locator('[data-pages]').boundingBox(), cdp = await page.context().newCDPSession(page), swipe = async dx => { await page.locator('.weeks').scrollIntoViewIfNeeded(); const b = await page.locator('[data-pages]').boundingBox(); const x0 = b.x + b.width / 2 - dx / 2, y = Math.max(b.y, 0) + 60, touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ x, y }] });
     if (width < 900) { await touch('touchStart', x0); for (let i = 1; i <= 20; i++) { await touch('touchMove', x0 + dx * i / 20); await page.waitForTimeout(8); } await touch('touchEnd', null); } else { await page.mouse.move(x0, y); await page.mouse.wheel(-dx, 0); } await page.waitForTimeout(1100); };
   await swipe(box.width * 0.7); await step(`${tag}: nach rechts gewischt`, async () => { await is('Letzte Woche'); assert.match((await texts())[1], /bis[^]*Gesamt[^]*5:50 von 7:50 h[^]*Schwimmen[^]*1:00 von 1:00 h[^]*Rad[^]*2:10 von 4:30 h[^]*Laufen[^]*Erholung im Schnitt[^]*Schlaf[^]*\+\d:\d\d zur Vorwoche[^]*HRV[^]*Ruhepuls[^]*Gut gelaufen[^]*5 von 6 geplanten[^]*Darauf kannst du achten[^]*Rad am Samstag war deutlich kürzer/); }); await page.locator('.weeks').screenshot({ path: join(OUT, `${tag}-letzte.png`) }); await inspect(page, `${tag}-letzte-ganz`);
-  await page.reload(); await settle(page); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(300); await step(`${tag}: nach dem Öffnen wieder diese Woche`, () => is('Diese Woche'));
+  await page.reload(); await settle(page); await page.click('#tabs [data-tab=stats]'); await page.waitForTimeout(300); await step(`${tag}: nach dem Öffnen wieder diese Woche`, () => is('Diese Woche'));
   await page.click('[data-page="1"]'); await page.waitForTimeout(700); await step(`${tag}: Punkt angetippt`, () => is('Letzte Woche'));
-  await page.click('#tabs [data-tab=stats]'); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(200); await step(`${tag}: Woche bleibt beim Wechsel`, () => is('Letzte Woche'));
+  await page.click('#tabs [data-tab=home]'); await page.click('#tabs [data-tab=stats]'); await page.waitForTimeout(200); await step(`${tag}: Woche bleibt beim Wechsel`, () => is('Letzte Woche'));
   await page.setViewportSize({ width: width === 320 ? 400 : width - 40, height: 800 }); await page.waitForTimeout(400); await step(`${tag}: nach dem Drehen`, () => is('Letzte Woche')); await swipe(-box.width * 0.7); await step(`${tag}: zurück gewischt`, () => is('Diese Woche'));
   // Älterer Server ohne Rückblick
-  page.net.strip = ['review']; await page.reload(); await settle(page); await page.click('#tabs [data-tab=home]'); await step(`${tag}: alter Server`, async () => { assert.equal(await page.locator('[data-pages]').count(), 0); await has(page, /Diese Woche[^]*Kraft[^]*Rad[^]*Schritte am Tag/); });
+  page.net.strip = ['review']; await page.reload(); await settle(page); await page.click('#tabs [data-tab=stats]'); await step(`${tag}: alter Server`, async () => { assert.equal(await page.locator('[data-pages]').count(), 0); await has(page, /Diese Woche[^]*Kraft[^]*Rad[^]*Schritte am Tag/); });
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
@@ -488,7 +497,33 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark']]) {
   await step(`${tag}: krank`, async () => { await has(page, /Heute lieber Pause[^]*krank gemeldet/); assert.equal(await page.locator('[data-adapt=light]').count(), 0); }); await inspect(page, `${tag}-krank`);
   await page.click('[data-adapt=rest]'); await page.waitForFunction(() => /Ausgesetzt/.test(document.querySelector('#main').innerText)); await page.click('#tabs [data-tab=cal]'); await inspect(page, `${tag}-kalender`);
   await page.click('#main [data-plan=hart]'); await page.waitForTimeout(320); await inspect(page, `${tag}-ausgesetzt`); await page.click('#sheet [data-act=close]');
-  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Kurve`, async () => { assert.equal(await page.locator('[data-chart=check]').count(), 1); }); await inspect(page, `${tag}-kurve`);
+  await area(page, 'recovery'); await step(`${tag}: Kurve`, async () => { assert.equal(await page.locator('[data-chart=check]').count(), 1); }); await inspect(page, `${tag}-kurve`);
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
+// ---------- Belastungssteuerung und Kurven zu langen Einheiten ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const list = [], long = [], z = min => ({ hrTimeInZone_1: min * 15, hrTimeInZone_2: min * 45, hrTimeInZone_3: 0, hrTimeInZone_4: 0 }); // erfundene Einheiten
+  for (let i = 1; i <= 42; i++) if (i % 7 !== 1) { const ride = i % 7 === 3, id = 100 + i; list.push(activity(id, addDays(T, -i), '07:00', ride ? 'road_biking' : 'running', ride ? 120 : 50, { distance: ride ? 60000 : 9000, ...z(ride ? 120 : 50) })); if (ride) long.push([id, addDays(T, -i), 2 + i % 9]); }
+  for (const [id, d, pct] of [[200, -40, 7.4], [201, -26, 6.1], [202, -12, -0.8], [203, -5, 2.2]]) { list.push(activity(id, addDays(T, d), '17:00', 'running', 70, { distance: 12000, ...z(70) })); long.push([id, addDays(T, d), pct]); }
+  const s = setup({ iso: ISO, garmin: { acts: list } }), page = await open(s, { width, theme }), tag = `steuerung-${width}-${theme}`, st = (part, seconds, zone, repeat = 1, rest = 0) => ({ part, sport: 'ride', repeat, seconds, meters: 0, zone, rest, text: '' });
+  await s.get('/v1/summary');
+  for (const [id, date, pct] of long) await s.storage.put(`h:${date}:${id}`, { id: String(id), date, sec: {}, drift: { pct, first: 1, second: 1 }, v: 5, rev: 1 });
+  await s.storage.put('p:gross', { id: 'gross', created: 1, date: T, sport: 'ride', name: 'Lange Ausfahrt <b>', note: '', dist: 0, dur: 21600, steps: [st('warmup', 900, 1), st('main', 19800, 2), st('cooldown', 900, 1)] });
+  const plan = async () => Object.values((await s.get('/v1/export')).data.plans).find(p => p.id === 'gross');
+  await page.goto(HOME); await settle(page); await go(page, 'home');
+  await step(`${tag}: zu viel`, async () => { await has(page, /Dein Plan für heute liegt über deiner Grenze[^]*Heute etwas weniger[^]*über deiner Grenze wie \d:\d\d h lockeres Training[^]*Kürzer:[^]*Wie geplant/); assert.equal(await page.locator('.dial .cap').count(), 1); assert.equal(await page.locator('.dial .soon').count(), 1); assert.equal(await page.locator('#main b b').count(), 0); }); await inspect(page, `${tag}-vorschlag`);
+  await page.click('.gauge[data-act=load]'); await page.waitForTimeout(320); await step(`${tag}: Fenster`, async () => assert.match(await page.innerText('#sheet'), /Bisher[^]*Grenze für heute[^]*Mit deinem Plan, geschätzt[^]*zu viel wie[^]*Bis zur Grenze[^]*Orientierung[^]*nicht sicher vor Verletzungen/)); await inspect(page, `${tag}-fenster`); await page.click('#sheet [data-act=close]');
+  await page.click('[data-adapt=keep]'); await step(`${tag}: wie geplant`, () => page.waitForFunction(() => /Du trainierst wie geplant/.test(document.querySelector('#main').innerText))); await page.click('[data-adapt=undo]'); await page.waitForSelector('[data-adapt=cut]');
+  await page.click('[data-adapt=cut]'); await page.waitForSelector('#main [data-adapt]', { state: 'detached' });
+  await step(`${tag}: gekürzt`, async () => { await has(page, /passt in deinen Rahmen[^]*Lange Ausfahrt <b> \(kürzer\)[^]*Geplant, angepasst/); const p = await plan(); assert.equal(p.orig.dur, 21600); assert.ok(p.dur < 21600 && p.dur >= 1200); assert.equal(p.steps[0].seconds, 900); }); await inspect(page, `${tag}-angepasst`);
+  await page.click('#main [data-plan=gross]'); await page.waitForTimeout(320); await page.click('#sheet [data-adapt=undo]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: zurück`, async () => assert.equal((await plan()).orig, undefined));
+  await area(page, 'endurance'); await step(`${tag}: zwei Kurven`, async () => { assert.deepEqual(await page.locator('[data-long]').evaluateAll(l => l.map(x => [x.dataset.long, x.querySelectorAll('.pt').length])), [['ride', 6], ['run', 4]]); await has(page, /Ausdauer bei langen Einheiten[^]*Rad[^]*Laufen/); assert.match(await page.innerText('[data-longrow=run]'), /Laufen, 5\. März[^]*\+2,2 %[^]*stabil/); });
+  const box = await page.locator('[data-long=run]').boundingBox(); await page.locator('[data-long=run]').click({ position: { x: box.width * 0.14, y: box.height / 2 } }); await step(`${tag}: Punkt gewählt`, async () => { assert.match(await page.innerText('[data-longrow=run]'), /\+7,4 %/); assert.equal(await page.locator('[data-long=run] .pt.on').count(), 1); });
+  await inspect(page, `${tag}-kurven`); await page.locator('.card:has([data-long])').screenshot({ path: join(OUT, `${tag}-lang.png`) }); await page.click('[data-longrow=run] button'); await page.waitForSelector('#sheet:not([hidden])'); await page.click('#sheet [data-act=close]');
+  // Älterer Server ohne die neuen Felder
+  page.net.strip = ['muscle', 'guide']; await page.reload(); await settle(page); await go(page, 'home'); await step(`${tag}: alter Server`, async () => { assert.equal(await page.locator('.gauge').count(), 3); assert.equal(await page.locator('.dial .cap').count(), 0); }); await page.click('.gauge[data-act=load]'); await page.waitForSelector('#sheet:not([hidden])');
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
@@ -516,7 +551,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await page.click('#rating .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gespeichert`, async () => { await has(page, /Anstrengung 8 von 10/); const r = (await s.get('/v1/export')).data.ratings[0]; assert.deepEqual([r.rpe, r.feel], [8, 2]); });
   await page.click('#main [data-unit=g300]'); await page.waitForTimeout(320); await step(`${tag}: hart angefühlt`, async () => assert.match(await page.innerText('#sheet'), /hart angefühlt/)); await page.click('#sheet summary'); await inspect(page, `${tag}-bewertet`);
   await page.click('[data-act=ratingdel]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gelöscht`, async () => assert.equal((await s.get('/v1/export')).data.ratings.length, 0));
-  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Karten`, async () => { await has(page, /Diese Woche[^]*% locker[^]*Richtwert 80:20/); await has(page, /lockeren Läufe waren oft intensiver/); await has(page, /\d+ Einheiten zählen hier noch nach den Pulszonen deiner Uhr: Zone 3 beginnt dort bei Puls 132, in deinem Profil bei 144[^]*nach und nach/); await has(page, /Laufen bei Puls 1\d\d[^]*min\/km[^]*Rad bei Puls 1\d\d[^]*W/); await has(page, /Alkohol getrunken[^]*kürzer geschlafen[^]*kein Beweis/); });
+  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Karten`, async () => { await has(page, /Diese Woche[^]*% locker[^]*Richtwert 80:20/); await has(page, /lockeren Läufe waren oft intensiver/); await has(page, /\d+ Einheiten zählen hier noch nach den Pulszonen deiner Uhr: Zone 3 beginnt dort bei Puls 132, in deinem Profil bei 144[^]*nach und nach/); await area(page, 'endurance'); await has(page, /Laufen bei Puls 1\d\d[^]*min\/km[^]*Rad bei Puls 1\d\d[^]*W/); await inspect(page, `${tag}-ausdauer`); await area(page, 'recovery'); await has(page, /Alkohol getrunken[^]*kürzer geschlafen[^]*kein Beweis/); await inspect(page, `${tag}-erholung`); await area(page, 'week'); });
   await page.evaluate(() => document.querySelector('#main details').open = true); await inspect(page, `${tag}-karten`);
   // Danach liest der Server die Originaldateien: Es gilt das Profil, der Hinweis zur Uhr verschwindet
   for (const a of list) if (a.averageHR) s.garmin.files[a.activityId] = fitZip(Array.from({ length: a.duration / 10 }, (_, i) => [i * 10, i % 10 < 8 ? 130 : 150]));
@@ -536,7 +571,7 @@ if (mine()) {
   await step('Verbinden mit falschem Passwort', async () => { await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); assert.equal(await page.inputValue('[name=url]'), 'server.test/'); });
   await inspect(page, 'start-fehler');
   await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
-  await step('Verbunden', () => has(page, /Gut erholt|Teilweise erholt|Wenig erholt/));
+  await step('Verbunden', () => has(page, /gut erholt|teilweise erholt|wenig erholt/));
 
   await step('Kein Alles-gut-Knopf', async () => assert.equal(await page.locator('[data-act=allgood]').count(), 0));
   await page.click('#main [data-act=check]'); await page.waitForTimeout(320); await inspect(page, 'check-leer'); await page.click('#check .btn.main');
@@ -552,9 +587,9 @@ if (mine()) {
   await inspect(page, 'nach-check');
 
   await page.click('#main [data-act=weight]'); await page.fill('[name=kg]', '12'); await page.click('#weight .btn.main'); await step('Gewicht zu klein', async () => assert.match(await page.innerText('#sheet .error'), /25 und 300/));
-  await page.fill('[name=kg]', '81,4'); await page.click('#weight .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Gewicht mit Komma', () => has(page, /81,4 kg/));
+  await page.fill('[name=kg]', '81,4'); await page.click('#weight .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Gewicht mit Komma', () => has(page, /81,4\s?kg/));
 
-  await page.click('#tabs [data-tab=stats]'); await page.locator('[data-chart=hrv]').tap(); await step('Wert antippen', async () => assert.match(await text(page), /\d+\. \S+: \d+ ms/)); await inspect(page, 'diagramm-wert');
+  await area(page, 'recovery'); await page.locator('[data-chart=hrv]').tap(); await step('Wert antippen', async () => assert.match(await text(page), /\d+\. \S+: \d+ ms/)); await inspect(page, 'diagramm-wert');
   await page.click('#tabs [data-tab=more]'); await page.click('[data-goal=strengthGoal][data-d="1"]'); await page.waitForTimeout(1000);
   await step('Ziel gespeichert', async () => assert.equal((await s.get('/v1/settings')).data.settings.strengthGoal, 3));
   await page.click('[data-act=export]'); await page.waitForSelector('[data-act=savefile]'); await page.waitForTimeout(320); await inspect(page, 'export');
@@ -586,12 +621,12 @@ if (mine()) { // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
 if (mine()) { // Fremder Text darf nie als Programm laufen
   const s = await normal(), last = (await s.get('/v1/summary')).data; last.recommendation.good = ['<img src=x onerror=alert(1)>']; last.recovery.parts[0].text = '<b>x</b>';
   const page = await open(s, { last }); page.net.down = true; await page.goto(HOME); await settle(page);
-  await step('Texte escapen', async () => { assert.equal(await page.locator('#main img').count(), 0); await has(page, /<img src=x/); }); await page.context().close();
+  await step('Texte escapen', async () => { await page.click('#main .line-top summary'); assert.equal(await page.locator('#main img').count(), 0); await has(page, /<img src=x/); }); await page.context().close();
 }
 if (mine()) { // Fenster: Seite dahinter bleibt stehen
   const page = await open(await normal()); await page.goto(HOME); await settle(page);
-  await page.evaluate(() => scrollTo(0, 500)); await page.waitForTimeout(100); await page.evaluate(() => document.querySelector('#main [data-act=weight]').click()); await page.waitForTimeout(300);
-  await step('Fenster sperrt die Seite', async () => { assert.equal(await page.evaluate(() => document.body.classList.contains('locked')), true); await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => Math.round(scrollY)), 500); });
+  await page.evaluate(() => scrollTo(0, 300)); await page.waitForTimeout(100); await page.evaluate(() => document.querySelector('#main [data-act=weight]').click()); await page.waitForTimeout(300);
+  await step('Fenster sperrt die Seite', async () => { assert.equal(await page.evaluate(() => document.body.classList.contains('locked')), true); await page.keyboard.press('Escape'); await page.waitForTimeout(100); assert.equal(await page.evaluate(() => Math.round(scrollY)), 300); });
   await page.context().close();
 }
 for (const [width, theme] of [[320, 'light'], [375, 'dark'], [390, 'light'], [1280, 'dark']]) if (mine()) { // Kraft

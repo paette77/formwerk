@@ -14,7 +14,7 @@ import { applyOption, restore } from './adapt.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.14.0';
+const VERSION = '1.15.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
