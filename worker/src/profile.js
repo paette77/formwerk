@@ -85,5 +85,6 @@ export function zones(perf) {
   if (perf.lthrRun) add('lthrRun', 'Laufen nach Puls', 'bpm', rising([85, 90, 95, 100], perf.lthrRun));
   if (perf.css) add('css', 'Schwimmen nach Pace', 'min/100 m', falling([12, 6, 2, -3].map(s => perf.css + s)));
   if (perf.hrMax && !perf.lthrRide && !perf.lthrRun) add('hrMax', 'Puls nach Maximalpuls', 'bpm', rising([60, 70, 80, 90], perf.hrMax));
+  if (perf.ftp) out.ftp = perf.ftp; // für eigene Prozentwerte, geht nicht mit in die Antwort an die App
   return out;
 }

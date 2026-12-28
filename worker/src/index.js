@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, openAi, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -9,13 +9,14 @@ import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
+import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.17.1';
+const VERSION = '1.18.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -327,6 +328,8 @@ export class Store {
       return json({ ok: true, summary: await this.summary() });
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
+    'GET /v1/library': () => this.library(),
+    'POST /v1/library': (q, b) => this.saveLibrary(b),
     'POST /v1/adapt': (q, b) => this.adapt(b),
     'GET /v1/unit': q => this.unitDetail(q),
     'POST /v1/privacy': (q, b) => this.savePrivacy(b),
@@ -641,8 +644,12 @@ export class Store {
     const today = this.today();
     if (b.delete !== undefined) await this.db.delete('p:' + text(b.delete, 64));
     else {
-      const plan = cleanPlan(b, today);
-      const id = text(b.id, 64);
+      // library: eine Einheit aus der Bibliothek einplanen. build: Ablauf oder Übungen aus dem Baukasten. Ohne beides bleibt der Ablauf, wie er ist.
+      const from = b.library !== undefined ? await this.db.get('u:' + text(b.library, 64)) : null;
+      if (b.library !== undefined && !from) throw new BadRequest('Diese Einheit gibt es in der Bibliothek nicht mehr.');
+      const built = from ? fromPlan(from) : b.build === true ? cleanUnit(b, this.finder(await this.custom())) : null;
+      const plan = { ...cleanPlan(from ? { ...from, date: b.date } : b, today), ...built };
+      const id = from ? '' : text(b.id, 64);
       const old = id ? await this.db.get('p:' + id) : null;
       if (id && !old) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
       const all = Object.values(await this.listAll('p:'));
@@ -650,8 +657,9 @@ export class Store {
       if (!old && all.length >= 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');
       const key = old ? id : crypto.randomUUID();
       // Der genaue Ablauf bleibt beim Ändern und Verschieben stehen. steps: null oder eine andere Sportart entfernen ihn.
-      const keep = old && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
-      if (old?.ai || old?.fromAi) keep.fromAi = true; // zählt als eigene Einheit, „KI-Plan entfernen“ findet sie trotzdem
+      const keep = old && !built && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
+      if (old && madeByAi(old)) keep.fromAi = true; // zählt als eigene Einheit, „KI-Plan entfernen“ findet sie trotzdem
+      else if (built || old?.own) keep.own = true; // eigener Ablauf: „KI-Plan entfernen“ lässt sie stehen
       // Original und Grund einer Anpassung bleiben erhalten. Wer eine ausgesetzte Einheit ändert, plant sie damit wieder ein.
       for (const k of ['orig', 'adapt']) if (old?.[k]) keep[k] = old[k];
       await this.db.put('p:' + key, { ...plan, ...keep, id: key, created: old?.created ?? this.now() });
@@ -882,6 +890,26 @@ export class Store {
     return { input, own, phase: input.phase, frame, first };
   }
 
+  // Trainingsbibliothek (seit 1.18): Einheiten ohne Tag, selbst gebaut oder aus dem Kalender gespeichert. Zielwerte kommen erst beim Lesen dazu.
+  async library() {
+    const z = zones((await this.db.get('profile'))?.perf), items = Object.values(await this.listAll('u:')).sort((a, b) => b.created - a.created);
+    return json({ items: items.map(u => withTargets(u, z)) });
+  }
+  async saveLibrary(b) {
+    if (b.delete !== undefined) { await this.db.delete('u:' + text(b.delete, 64)); return this.library(); }
+    const plan = b.plan !== undefined ? await this.db.get('p:' + text(b.plan, 64)) : null, id = text(b.id, 64), old = id ? await this.db.get('u:' + id) : null;
+    if (b.plan !== undefined ? !plan : id && !old) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
+    const unit = plan ? fromPlan(plan) : cleanUnit(b, this.finder(await this.custom()));
+    if (!unit) throw new BadRequest('Bitte eine Sportart wählen.');
+    if (!unit.name) { if (!plan) throw new BadRequest('Bitte einen Titel angeben.'); unit.name = 'Einheit ohne Titel'; }
+    const all = Object.values(await this.listAll('u:')).filter(u => u.id !== old?.id);
+    if (all.some(u => sameUnit(u, unit))) throw new BadRequest('Genau diese Einheit liegt schon in der Bibliothek.');
+    if (!old && all.length >= MAX_UNITS) throw new BadRequest('Die Bibliothek ist voll. Lösche zuerst eine Einheit.');
+    const key = old?.id || crypto.randomUUID();
+    await this.db.put('u:' + key, { ...unit, id: key, ai: plan ? madeByAi(plan) : !!old?.ai, created: old?.created ?? this.now() });
+    return this.library();
+  }
+
   // Eigene Übungen, von der KI vorgeschlagen und vom Nutzer aufgenommen.
   async custom() { return (await this.db.get('uebungen')) || []; }
   finder(custom) { return strengthFrame({ today: this.today(), monday: this.today(), custom }).find; }
@@ -976,7 +1004,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });

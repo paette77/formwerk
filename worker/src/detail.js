@@ -105,11 +105,12 @@ export function intervals(stream, plan, sport) {
   const inside = new Uint8Array(n); for (const f of found) inside.fill(1, f.a, f.e);
   const rest = x.filter((v, i) => !inside[i] && stream[signal][i] !== null), hard = mean(found.map(f => avg(f.a, f.e)));
   if (rest.length * STEP < 60 || hard < mean(rest) * 1.08 || found.some(f => avg(f.a, f.e) < expected(f.r.s) * 0.7)) return { reason: 'unclear' };
+  const room = t => (t.from === t.to ? 0.05 : 0.02); // Spielraum, bei einem einzelnen eigenen Wert mehr
   return {
     list: found.map(({ r, a, e }) => {
       const v = avg(a, e), t = target(r.s), lo = speed(t.from), hi = speed(t.to);
       const hr = stream.hr ? stream.hr.slice(a, e).filter(Boolean) : [];
-      const state = lo && v < lo * 0.98 ? 'low' : hi && v > hi * 1.02 ? 'high' : 'ok'; // 2 % Spielraum
+      const state = lo && v < lo * (1 - room(t)) ? 'low' : hi && v > hi * (1 + room(t)) ? 'high' : 'ok';
       return { set: r.nr, start: a * STEP, sec: (e - a) * STEP, value: Math.round(sport === 'run' ? 1000 / v : v), from: t.from, to: t.to, hr: hr.length ? Math.max(...hr) : null, state };
     }),
   };
@@ -225,7 +226,7 @@ export function planned(plan, sport, perf) {
   if (!plan || plan.sport !== sport) return null;
   const out = { dist: plan.dist || null, dur: plan.dur || null, about: false, factor: null, points: null }, mid = MID[sport], steps = plan.steps || [], pace = sport === 'run' && perf?.runPace ? 1000 / perf.runPace : sport === 'swim' && perf?.css ? 100 / perf.css : null;
   if (!mid || !steps.length || steps.some(s => !s.seconds && !(s.meters && pace))) return out;
-  const parts = steps.flatMap(s => { const f = mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, sport === 'swim' ? 0 : mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
+  const parts = steps.flatMap(s => { const f = s.pct ? (s.pct[0] + s.pct[1]) / 200 : mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, sport === 'swim' ? 0 : mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
   const sum = parts.reduce((n, [t, f]) => n + t * f * f, 0), work = parts.reduce((n, [t, f]) => n + (f ? t : 0), 0);
   if (!out.dist && pace) { out.dist = Math.round(parts.reduce((n, [t, f]) => n + t * f * pace, 0)); out.about = true; if (Math.abs(sec - (out.dur || sec)) > 60) out.dur = Math.round(sec); }
   return { ...out, factor: round(Math.sqrt(sum / work), 2), points: points(work, Math.sqrt(sum / work)), ...(sport === 'swim' && pace ? { v: round(parts.reduce((n, [t, f]) => n + t * f * pace, 0) / work, 3) } : {}) };

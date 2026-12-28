@@ -685,6 +685,47 @@ await test('Planen: anlegen, verschieben, löschen', async () => {
   eq((await s.get('/v1/export')).data.plans.length, 1);
   r = await s.post('/v1/plan', { delete: p.id }); eq(found().length, 0); eq((await s.get('/v1/export')).data.plans.length, 0);
 });
+await test('Baukasten: Prozent der FTP, Summen und eigene Kennung', async () => {
+  const s = setup(); await s.get('/v1/summary'); await s.call('PUT', '/v1/profile', { perf: { ftp: 200 } });
+  const step = o => ({ part: 'main', repeat: 1, seconds: 600, meters: 0, zone: 0, rest: 0, text: '', ...o }), day = addDays(T, 2);
+  const made = async (steps, o = {}) => { const r = await s.post('/v1/plan', { date: day, sport: 'ride', name: 'Eigen', build: true, steps, ...o }); eq(r.status, 200); return [...s.storage.map.values()].filter(p => p?.name === (o.name || 'Eigen')).at(-1); };
+  let p = await made([step({ part: 'warmup', zone: 1 }), step({ repeat: 5, seconds: 240, rest: 120, pct: [94, 88], zone: 1, targets: [{ from: 1 }], fremd: 1 }), step({ pct: [60] }), step({ pct: [5, 999] })]);
+  eq(p.dur, 600 + 5 * 240 + 4 * 120 + 600 + 600); eq(p.own, true); eq('fromAi' in p, false);
+  assert.deepEqual(p.steps.map(x => [x.zone, x.pct]), [[1, undefined], [4, [88, 94]], [2, [60, 60]], [0, undefined]]); assert.ok(!/targets|fremd/.test(JSON.stringify(p)));
+  const shown = (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(x => x.id === p.id);
+  assert.deepEqual(shown.steps.map(x => x.targets.map(t => [t.key, t.from, t.to])), [[['ftp', null, 111]], [['ftp', 176, 188]], [['ftp', 120, 120]], []]);
+  // Ohne build bleibt der Ablauf: So schicken ältere Apps und das Verschieben die Einheit.
+  await s.post('/v1/plan', { ...shown, date: addDays(T, 3), steps: [] }); let q = s.storage.map.get('p:' + p.id); eq(q.steps.length, 4); eq(q.own, true); assert.deepEqual(q.steps[1].pct, [88, 94]);
+  // Nur Rad kennt Prozent der FTP, Strecken ergeben die Distanz.
+  p = await made([step({ pct: [90], zone: 2, seconds: 0, meters: 400, repeat: 10 })], { sport: 'run', name: 'Lauf', dur: 3000 }); eq('pct' in p.steps[0], false); eq(p.steps[0].zone, 2); assert.deepEqual([p.dist, p.dur], [4000, 3000]);
+  // Kraft: nur bekannte Übungen, Namen aus der Datenbank
+  p = await made(undefined, { sport: 'strength', name: 'Beine', dur: 2400, exercises: [{ id: 'squat_bw', name: '<b>', sets: 9, count: 12, rest: 60 }, { id: 'gibtsnicht', sets: 3 }] }); eq(p.exercises.length, 1); assert.deepEqual([p.exercises[0].name, p.exercises[0].sets, p.exercises[0].count], ['Kniebeuge', 5, 12]);
+  // „KI-Plan entfernen“ lässt Eigenes stehen, auch mit Ablauf. Eine umgebaute KI-Einheit zählt weiter zur KI.
+  await s.storage.put('p:ki', { id: 'ki', date: day, sport: 'run', name: 'KI', note: '', dur: 1800, dist: 0, steps: [step({ sport: 'run', zone: 2 })], ai: true, created: 1 });
+  await s.post('/v1/plan', { id: 'ki', date: day, sport: 'run', name: 'KI neu', build: true, steps: [step({ zone: 3 })] }); eq(s.storage.map.get('p:ki').fromAi, true); eq(s.storage.map.get('p:ki').steps[0].zone, 3);
+  eq((await s.post('/v1/ai-clear', {})).data.removed, 1); eq([...s.storage.map.keys()].filter(k => k.startsWith('p:')).length, 3);
+  eq((await s.post('/v1/plan', { date: day, sport: 'golf', build: true, steps: [] })).status, 400);
+});
+await test('Trainingsbibliothek: speichern, ändern, einplanen, löschen', async () => {
+  const s = setup(); await s.get('/v1/summary'); const lib = async b => s.post('/v1/library', b), steps = [{ part: 'main', repeat: 4, seconds: 480, rest: 120, pct: [100, 105] }];
+  assert.deepEqual((await s.get('/v1/library')).data, { items: [] });
+  for (const bad of [{ sport: 'golf', name: 'x' }, { sport: 'ride' }, { sport: 'ride', name: 'x', id: 'weg' }, { plan: 'weg' }]) eq((await lib(bad)).status, 400);
+  let r = await lib({ sport: 'ride', name: 'Schwelle <b>', steps }); eq(r.data.items.length, 1); const [u] = r.data.items; assert.deepEqual([u.dur, u.ai, u.steps[0].targets], [4 * 480 + 3 * 120, false, []]);
+  eq((await lib({ sport: 'ride', name: 'Schwelle <b>', steps })).status, 400); // genau dieselbe noch einmal
+  await s.call('PUT', '/v1/profile', { perf: { ftp: 200 } }); assert.deepEqual((await s.get('/v1/library')).data.items[0].steps[0].targets, [{ key: 'ftp', unit: 'W', from: 200, to: 210 }]); assert.ok(!JSON.stringify(s.storage.map.get('u:' + u.id)).includes('targets'));
+  r = await lib({ ...u, name: 'Neu' }); assert.deepEqual(r.data.items.map(x => [x.id, x.name]), [[u.id, 'Neu']]);
+  // Aus dem Kalender: ohne Tag, Anpassung und Grund einer Übung
+  await s.storage.put('p:k', { id: 'k', date: addDays(T, 1), sport: 'strength', name: '', note: '', dur: 2400, dist: 0, ai: true, adapt: { reasons: ['geheim'] }, created: 1, exercises: [{ id: 'squat_bw', name: 'Kniebeuge', part: 'main', sets: 3, count: 10, time: null, reps: '10', reserve: null, rest: 60, why: 'schont das Knie' }] });
+  s.later(1); r = await lib({ plan: 'k' }); const k = r.data.items.find(x => x.sport === 'strength'); eq(k.ai, true); eq(k.name, 'Einheit ohne Titel'); assert.ok(!/Knie"|schont|geheim|adapt/.test(JSON.stringify(k)));
+  // Einplanen: eigene Kopie, die „KI-Plan entfernen“ und das Löschen aus der Bibliothek überlebt
+  eq((await s.post('/v1/plan', { library: u.id, date: 'x' })).status, 400); eq((await s.post('/v1/plan', { library: 'weg', date: T })).status, 400);
+  await s.post('/v1/plan', { library: k.id, date: addDays(T, 2) }); await s.post('/v1/plan', { library: u.id, date: addDays(T, 2) });
+  const plans = () => [...s.storage.map.entries()].filter(([id]) => id.startsWith('p:') && id !== 'p:k').map(([, p]) => p); assert.deepEqual(plans().map(p => [p.name, p.own, p.date]), [['Einheit ohne Titel', true, addDays(T, 2)], ['Neu', true, addDays(T, 2)]]); assert.deepEqual(plans()[1].steps[0].pct, [100, 105]);
+  await s.post('/v1/ai-clear', {}); eq(plans().length, 2); eq(s.storage.map.has('p:k'), false);
+  eq((await s.get('/v1/export')).data.library.length, 2); assert.ok(!(await s.get('/v1/summary')).text.includes('"library"'));
+  eq((await lib({ delete: u.id })).data.items.length, 1); eq(plans().length, 2);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
 await test('Export ohne Zugangsdaten', async () => {
   const s = setup(); await s.get('/v1/summary'); await s.post('/v1/checkin', { feel: 3 }); await s.post('/v1/weight', { kg: 80 });
   const { data, text } = await s.get('/v1/export');

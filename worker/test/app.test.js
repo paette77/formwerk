@@ -382,6 +382,49 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 
+// ---------- Baukasten und Bibliothek ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const tag = `bau-${width}`, s = await normal(), page = await open(s, { width, theme }); page.on('dialog', d => d.dismiss());
+  await s.call('PUT', '/v1/profile', { perf: { ftp: 200, runPace: 300, css: 100 } }); await page.goto(HOME); await settle(page); await go(page, 'cal');
+  const box = i => page.locator(`#bsteps .bstep[data-i="${i}"]`), f = (i, k) => box(i).locator(`[data-f=${k}]`), sport = k => page.locator(`#sheet .chip:has([name=bsport][value=${k}])`).click(), saveIt = async () => { await page.click('#build .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); };
+  await page.click('[data-cal=library]'); await step('Bibliothek leer', async () => { await page.waitForSelector('[data-b=new]'); await has(page, /Noch ist nichts gespeichert/); }); await inspect(page, `${tag}-leer`);
+  await page.click('[data-b=new]'); await page.waitForTimeout(320); await inspect(page, `${tag}-neu`);
+  await page.click('#bsteps [data-part=warmup][data-b=add]'); await f(0, 'value').fill('10'); await page.click('#bsteps [data-part=main][data-b=add]');
+  await f(1, 'value').fill('4:30'); await f(1, 'repeat').fill('5'); await f(1, 'rest').fill('2'); await f(1, 'zone').selectOption('4');
+  await step('Zone mit eigenen Watt', async () => { assert.match(await f(1, 'zone').locator('option:checked').innerText(), /Zone 4, Schwelle/); assert.match(await box(1).innerText(), /Bei dir 182 bis 211 W/); assert.match(await box(1).locator('summary').innerText(), /5 × 4:30 min · Zone 4 · 2 min Pause/); assert.match(await page.innerText('#bsum'), /Zusammen 0:41 h/); });
+  await inspect(page, `${tag}-zone`);
+  await f(1, 'zone').selectOption('pct'); await f(1, 'lo').fill('88'); await f(1, 'hi').fill('94');
+  await step('Eigene Prozent', async () => { assert.match(await box(1).innerText(), /Bei dir 176 bis 188 W/); assert.match(await box(1).locator('summary').innerText(), /88 bis 94 % der FTP/); }); await inspect(page, `${tag}-prozent`);
+  await box(1).locator('[data-b=copystep]').click(); await f(2, 'text').fill('zweiter <i>'); await f(2, 'lo').fill('9'); await page.click('#build .btn.main');
+  await step('Fehler am Block', async () => assert.match(await page.innerText('#sheet .error'), /20 bis 250/)); await inspect(page, `${tag}-fehler`);
+  await f(2, 'lo').fill('110'); await f(2, 'hi').fill(''); await box(2).locator('[data-b=up]').click(); await step('Verschoben', async () => assert.match(await box(1).locator('summary').innerText(), /110 % der FTP/));
+  await page.click('#build .btn.main'); await step('Titel fehlt', async () => assert.match(await page.innerText('#sheet .error'), /Titel/));
+  await page.click('#sheet header [data-act=close]'); await step('Schließen fragt nach', async () => { assert.match(await page.innerText('#sheet .error'), /Noch nicht gespeichert/); assert.equal(await page.locator('#build').count(), 1); });
+  await page.fill('#build [name=name]', 'Schwelle <b>'); await saveIt(); await step('Gespeichert', () => has(page, /Schwelle <b>/));
+  // Schwimmen mit Metern
+  await page.click('[data-b=new]'); await sport('swim'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('100'); await f(0, 'repeat').fill('8'); await f(0, 'zone').selectOption('3'); await page.fill('#build [name=name]', 'Bahnen'); await page.fill('#build [name=min]', '40');
+  await step('Schwimmen: Summe', async () => { assert.match(await page.innerText('#bsum'), /800 m/); assert.doesNotMatch(await f(0, 'zone').innerText(), /FTP/); }); await inspect(page, `${tag}-schwimmen`); await saveIt();
+  // Koppeltraining
+  await page.click('[data-b=new]'); await sport('multi'); for (const [i, k, v] of [[0, 'ride', '60'], [1, 'run', '20']]) { await page.click('#bsteps [data-part=main][data-b=add]'); await f(i, 'sport').selectOption(k); await f(i, 'unit').selectOption('min'); await f(i, 'value').fill(v); } await page.fill('#build [name=name]', 'Koppeln'); await inspect(page, `${tag}-koppeln`); await saveIt();
+  // Kraft
+  await page.click('[data-b=new]'); await sport('strength'); await page.click('#bsteps [data-part=ex]'); await f(0, 'id').selectOption('goblet'); await f(0, 'sets').fill('4'); await page.click('#bsteps [data-part=ex]'); await f(1, 'id').selectOption('goblet'); await page.fill('#build [name=name]', 'Beine'); await page.click('#build .btn.main');
+  await step('Doppelte Übung', async () => assert.match(await page.innerText('#sheet .error'), /doppelt/)); await f(1, 'id').selectOption('rdl'); await inspect(page, `${tag}-kraft`); await saveIt();
+  await step('Vier Einheiten, Filter', async () => { assert.equal(await page.locator('[data-b=open]').count(), 4); await page.click('[data-b=filter][data-sport=ride]'); assert.equal(await page.locator('[data-b=open]').count(), 1); }); await page.click('[data-b=filter][data-sport=""]'); await inspect(page, `${tag}-bibliothek`);
+  // Ansehen, einplanen, im Kalender ändern
+  await page.click('[data-b=open]:has-text("Schwelle")'); await page.waitForTimeout(320); await step('Einheit ansehen', async () => assert.match(await page.innerText('#sheet'), /110 % der FTP, Zone 5[^]*220 W[^]*88 bis 94 % der FTP, Zone 4[^]*176 bis 188 W/)); await inspect(page, `${tag}-einheit`);
+  await page.click('#libplan .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.click('[data-cal=week]'); await page.click('button.plan.s-ride:has-text("Schwelle")'); await page.waitForTimeout(320); await inspect(page, `${tag}-im-kalender`);
+  await page.click('#sheet [data-b=keep]'); await step('Doppelt speichern geht nicht', () => page.waitForFunction(() => /liegt schon/.test(document.querySelector('#toast').textContent)));
+  await page.click('#sheet [data-plan-edit]'); await page.waitForSelector('#plan'); await page.click('[data-b=fromplan]'); await page.waitForSelector('#build'); await box(0).locator('summary').click(); await f(0, 'value').fill('15'); await inspect(page, `${tag}-aus-plan`); await saveIt();
+  await step('Ablauf im Kalender geändert', async () => { const p = [...s.storage.map.entries()].filter(([k, p]) => k.startsWith('p:') && p.name === 'Schwelle <b>').map(([, p]) => p); assert.equal(p.length, 1); assert.equal(p[0].steps[0].seconds, 900); assert.equal(p[0].own, true); });
+  // Kraft einplanen: Übungen als selbst zusammengestellt
+  await page.click('[data-cal=library]'); await page.click('[data-b=open]:has-text("Beine")'); await page.click('#libplan .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.click('[data-cal=week]'); await page.click('button.plan.s-strength:has-text("Beine")'); await page.waitForSelector('#kplan .exrow'); await step('Eigene Übungen', async () => assert.match(await page.innerText('#sheet'), /selbst zusammengestellt[^]*Goblet Squat[^]*4 × 10/)); await page.click('#sheet [data-act=close]');
+  // Kopieren, ohne Netz, löschen
+  await page.click('[data-cal=library]'); await page.click('[data-b=open]:has-text("Bahnen")'); await page.click('[data-b=copy]'); page.net.down = true; await page.click('#build .btn.main'); await step('Ohne Netz bleibt alles stehen', async () => { await page.waitForFunction(() => document.querySelector('#sheet .error').textContent); assert.equal(await page.inputValue('#build [name=name]'), 'Bahnen (Kopie)'); }); page.net.down = false; await saveIt();
+  await page.click('[data-b=open]:has-text("Kopie")'); await page.click('[data-b=remove]'); await page.click('[data-b=remove]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Gelöscht', async () => assert.equal(await page.locator('[data-b=open]').count(), 4));
+  await page.context().close();
+}
+
 // ---------- Zustände ----------
 const noSync = (d, i) => (i === 0 ? { daily: { wellnessChronology: null } } : {});
 const skip = new Set([T]);
@@ -739,7 +782,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 53); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 54); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -775,7 +818,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 53); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 54); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');

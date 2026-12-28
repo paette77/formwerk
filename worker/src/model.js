@@ -568,7 +568,8 @@ function matchPlans(units, plans, date, today, sums) {
 }
 
 // Offene Einheiten der KI ab heute. fromAi steht an von Hand geänderten. Ältere geänderte erkennt der Server am genauen Ablauf, den nur die KI anlegt.
-const madeByAi = p => { const o = p.orig || p; return !!(p.ai || p.fromAi || o.steps?.length || o.exercises?.length); };
+// Seit 1.18 gibt es eigene Einheiten mit Ablauf, sie tragen own.
+export const madeByAi = p => { const o = p.orig || p; return !!(p.ai || p.fromAi || (!p.own && (o.steps?.length || o.exercises?.length))); };
 export const openAi = (cal, today) => cal.flatMap(w => w.days).filter(d => d.date >= today).flatMap(d => d.planned.filter(madeByAi));
 
 // ---------- Saisonplan ----------
