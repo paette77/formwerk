@@ -490,7 +490,7 @@ export const SPORTS = ['swim', 'ride', 'run', 'multi', 'strength', 'other'];
 // Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
 export const calendarSpan = today => ({ from: addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to: addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6) });
 // Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
-export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, today, tz }) {
+export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, pulse = {}, today, tz }) {
   const first = calendarSpan(today).from;
   return Array.from({ length: CALENDAR_WEEKS + CALENDAR_AHEAD }, (_, w) => {
     const monday = addDays(first, 7 * w);
@@ -500,12 +500,14 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, t
       // Kennung einer trainierten Einheit: „g“ und die Nummer von Garmin oder „s“ und die Nummer aus der Trainings-App.
       const units = list.map(a => {
         const twin = sportOf(a.type) === 'strength' && sessions.find(s => s.date === date && sameStrength(a, s, tz));
-        return { id: 'g' + a.id, rpe: (ratings['g' + a.id] || (twin && ratings['s' + twin.id]))?.rpe ?? null, split: split(a), sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
+        // Die eigene Angabe gilt vor der vom Garmin-Gerät.
+        const own = ratings['g' + a.id] || (twin && ratings['s' + twin.id]) || null, told = pulse[`${date}:${a.id}`];
+        return { id: 'g' + a.id, rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
       });
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of sessions) {
         if (s.date !== date || date > today || list.some(a => sportOf(a.type) === 'strength' && sameStrength(a, s, tz))) continue;
-        units.push({ id: 's' + s.id, rpe: ratings['s' + s.id]?.rpe ?? null, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
+        units.push({ id: 's' + s.id, rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
       }
       units.sort((a, b) => a.time.localeCompare(b.time));
       for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
@@ -678,7 +680,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     });
   }
 
-  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, today, tz });
+  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, pulse, today, tz });
   addChecks(cal);
   const plan = season({ races, targets, cal, today, time: profile?.time }), weeks = balance(cal, today), gaps = zoneGap(hr, z);
   const night = date => {

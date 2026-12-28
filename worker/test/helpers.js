@@ -28,7 +28,7 @@ export function fakeStorage() {
 
 // Baut eine Originaldatei wie von Garmin: ZIP mit FIT. samples: [Sekunde, Puls oder null] mit einem festen Punkt
 // oder ganze Messpunkte { t, hr, v, w, c, alt, lat, lon, d }, Fehlendes bleibt leer. laps: { start, sec, m, hr, w }. Alles erfunden.
-export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0, laps = [], kcal = 0 } = {}) {
+export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0, laps = [], kcal = 0, rpe = 255, feel = 255 } = {}) {
   const parts = [], bytes = (...b) => parts.push(Buffer.from(b)), n = (v, len) => { const b = Buffer.alloc(len); if (big) b.writeUIntBE(v, 0, len); else b.writeUIntLE(v, 0, len); return b; };
   const T0 = 1100000000;
   bytes(0x41, 0, big ? 1 : 0); parts.push(n(0, 2)); bytes(2, 4, 4, 0x86, 0, 1, 0); bytes(1); parts.push(n(T0, 4)); bytes(4); // file_id, wird übersprungen
@@ -51,7 +51,7 @@ export function fitZip(samples, { stored = false, big = false, short = false, na
     bytes(0x41, 0, big ? 1 : 0); parts.push(n(19, 2)); bytes(6, 253, 4, 0x86, 2, 4, 0x86, 8, 4, 0x86, 9, 4, 0x86, 15, 1, 2, 19, 2, 0x84);
     for (const l of laps) { bytes(1); parts.push(n(T0 + l.start + l.sec, 4), n(T0 + l.start, 4), n(l.sec * 1000, 4), n(l.m * 100, 4), n(l.hr ?? 255, 1), n(l.w ?? 65535, 2)); }
   }
-  if (kcal) { bytes(0x42, 0, big ? 1 : 0); parts.push(n(18, 2)); bytes(1, 11, 2, 0x84); bytes(2); parts.push(n(kcal, 2)); }
+  if (kcal || rpe < 255 || feel < 255) { bytes(0x42, 0, big ? 1 : 0); parts.push(n(18, 2)); bytes(3, 11, 2, 0x84, 192, 1, 2, 193, 1, 2); bytes(2); parts.push(n(kcal || 65535, 2)); bytes(feel, rpe); }
   const body = Buffer.concat(parts), head = Buffer.alloc(14); head[0] = 14; head[1] = 32; head.writeUInt32LE(body.length, 4); head.write('.FIT', 8);
   const fit = Buffer.concat([head, body, Buffer.alloc(2)]).subarray(0, cut ? -cut : undefined), data = stored ? fit : deflateRawSync(fit), file = Buffer.from(name);
   const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(file.length, 26);
@@ -94,6 +94,7 @@ export function fakeGarmin(clock, opts) {
     const hrv = d => ({ calendarDate: d, lastNightAvg: 58 + wave(d, 6), ...g.day(d, index(d)).hrv });
     if (p.startsWith('/download-service/files/activity/')) { const f = g.files[p.split('/').at(-1)]; return f ? new Response(f) : new Response('', { status: 404 }); }
     const J = x => new Response(JSON.stringify(x));
+    if (p.startsWith('/gear-service/')) return J(g.gear?.[q.get('activityId')] || []);
     if (p.startsWith('/hrv-service/hrv/daily')) return J({ hrvSummaries: nights.map(hrv) });
     if (p.startsWith('/hrv-service')) return has(a) ? J({ hrvSummary: hrv(a) }) : new Response(null, { status: 204 });
     if (p.includes('dailySleepSummariesByDate')) return J(nights.map(sleep));

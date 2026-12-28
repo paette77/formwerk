@@ -17,6 +17,7 @@ export const PATHS = {
   steps: (a, b) => `/usersummary-service/stats/steps/daily/${a}/${b}`,
   activities: (a, b, start = 0) => `/activitylist-service/activities/search/activities?start=${start}&limit=100&startDate=${a}&endDate=${b}`,
   file: id => `/download-service/files/activity/${id}`, // Originaldatei als ZIP
+  gear: id => `/gear-service/gear/filterGear?activityId=${id}`, // Ausrüstung; steht nicht in der Vorlage, kann also fehlen
   zones: () => '/biometric-service/heartRateZones/v2',
   weight: (a, b) => `/weight-service/weight/range/${a}/${b}?includeAll=true`,
 };

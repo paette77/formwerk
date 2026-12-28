@@ -1,6 +1,6 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
 import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
-import { mergeDay } from './normalize.js';
+import { mergeDay, normGear } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
 import { curves, DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, peaks, planned, pulseSeconds, showLaps, showPrivacy, stats, STEP, toLaps, toRoute, toSplits, toStream, unitLoad, zoneTimes } from './detail.js';
@@ -12,14 +12,14 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.11.0';
+const VERSION = '1.11.1';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
 const SHOW_DAYS = 125; // so weit zurück rechnet die Übersicht
 const FILES = 5, FILES_GAP = 20000, FILE_TRIES = 3; // Originaldateien je Durchgang, Abstand der Durchgänge, Versuche je Datei
-const DETAIL = 3, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr gelesen wird: dann werden sie einmal neu geladen
+const DETAIL = 4, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr gelesen wird: dann werden sie einmal neu geladen
 const AI_PER_DAY = 10; // Kostenbremse
 const DAY = 1440 * MIN;
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
@@ -453,7 +453,7 @@ export class Store {
 
   // ---------- Originaldateien ----------
   // Läuft als eigener Aufruf (Alarm) in kleinen Portionen, weil der kostenlose Plan 50 Anfragen nach außen je Aufruf erlaubt.
-  // Je Einheit (Tag + „:“ + Garmin-Nummer): „h:“ Sekunden je Pulswert und Pulsanstieg, „t:“ Verlauf ohne Ort, „g:“ Strecke ohne private Orte.
+  // Je Einheit (Tag + „:“ + Garmin-Nummer): „h:“ Sekunden je Pulswert, Pulsanstieg und Selbsteinschätzung vom Gerät, „t:“ Verlauf ohne Ort, „g:“ Strecke ohne private Orte.
   // In „h:“ steht auch, was gelesen ist: v = DETAIL, rev = Stand der Einstellungen zu privaten Orten, n = Fehlversuche.
   async privacy() { return { ...DEFAULT_PRIVACY, ...await this.db.get('privat') }; }
   fileState(acts, files, privacy) {
@@ -498,13 +498,21 @@ export class Store {
     if (epoch !== this.epoch) return;
     for (const k of gone) await this.deleteKeys(['h:' + k, 't:' + k, 'g:' + k]);
     await this.dropOld(from);
-    const get = this.client();
+    const get = this.client(); let noGear = 0;
     for (const { id, date, type } of open.slice(0, FILES)) {
       const at = `${date}:${id}`, key = 'h:' + at, old = { ...files[at], id, date }, n = old.n || 0;
       if (epoch !== this.epoch) return; // inzwischen wurde alles gelöscht
       await this.db.put(key, { ...old, n: n + 1 }); // vorher zählen, falls eine Datei den Server überfordert
       let file = null, error = null;
       try { file = await readFile(await get(PATHS.file(id), { raw: true })); } catch (e) { error = { kind: e.kind || 'other', status: e.status || 0 }; }
+      // Ausrüstung beim Rad. Verweigert Garmin sie, wird die Einheit trotzdem ausgewertet. Nur eine Bremse gilt wie bei der Datei.
+      let gear = null;
+      if (file && sportOf(type) === 'ride') {
+        try { gear = noGear ? { gearError: noGear } : { gear: normGear(await get(PATHS.gear(id))) }; } catch (e) {
+          if (e.kind === 'rate') error = { kind: 'rate', status: e.status };
+          else { gear = { gearError: e.status || 1 }; if (e.kind === 'key') noGear = e.status; }
+        }
+      }
       let privacy, turn; // erst jetzt lesen: Neue private Orte gelten auch für laufende Abrufe
       do { turn = this.privacyTurn; privacy = await this.privacy(); } while (turn !== this.privacyTurn);
       if (epoch !== this.epoch) return;
@@ -516,8 +524,8 @@ export class Store {
         return;
       }
       if (error) { await save({ ...old, n: n + 1 }); continue; }
-      const { samples, laps, kcal } = file, stream = toStream(samples), route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
-      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), v: DETAIL, rev: privacy.rev },
+      const { samples, laps, kcal, rpe, feel } = file, stream = toStream(samples), route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
+      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}), ...gear, v: DETAIL, rev: privacy.rev },
         { ...(stream ? { ['t:' + at]: { id, date, step: STEP, ...stream, laps: toLaps(samples, laps), splits: toSplits(samples, sportOf(type)), ...(kcal ? { kcal } : {}) } } : {}), ...(route ? { ['g:' + at]: { id, date, points: route } } : {}) });
       if (!route) await this.db.delete('g:' + at);
       await saving;
@@ -552,7 +560,7 @@ export class Store {
       route: privacy.on ? fromRoute(track?.points) : [], routeState: !privacy.on ? 'off' : ready && file.rev === privacy.rev ? 'ready' : 'wait',
       zones: z.find(x => x.key === (sport === 'run' ? 'lthrRun' : 'lthrRide'))?.rows.map(r => r.from) || null,
       curves: curves(stream, sport), stats: stats(stream, sport, act), laps: showLaps(saved), peaks: peaks(stream, sport), load: ready ? unitLoad(stream, sport, profile?.perf) : null,
-      times: zoneTimes({ stream, sec: ready ? file.sec : null, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, up: act.up || null,
+      times: zoneTimes({ stream, sec: ready ? file.sec : null, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, gear: file?.gear || null, gearError: file?.gearError || null, up: act.up || null,
     });
   }
 
@@ -643,17 +651,18 @@ export class Store {
     return json({ ok: true, summary: await this.summary() });
   }
 
-  // Wie anstrengend eine trainierte Einheit war, 1 bis 10. rpe: null löscht die Angabe.
+  // Wie anstrengend eine trainierte Einheit war, 1 bis 10, und wie es dir ging, 1 bis 5. rpe: null allein löscht beides.
   async saveRating(b) {
     const id = text(b.id, 80), today = this.today();
     const day = (await this.summary()).calendar.flatMap(w => w.days).find(d => d.units.some(u => u.id === id));
     if (!id || !day) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
-    if (b.rpe === null) await this.db.delete('e:' + id);
-    else {
-      const rpe = numIn(b.rpe, 1, 10);
-      if (!Number.isInteger(rpe)) throw new BadRequest('Bitte eine Zahl von 1 bis 10 wählen.');
-      await this.db.put('e:' + id, { id, date: day.date, rpe });
-    }
+    // Was fehlt, bleibt wie es war. null entfernt eine Angabe, ohne beide wird der Eintrag gelöscht.
+    if (b.rpe === undefined && b.feel === undefined) throw new BadRequest('Bitte wähle etwas aus.');
+    const value = (key, max, hint) => { if (b[key] === null) return null; const n = numIn(b[key], 1, max); if (!Number.isInteger(n)) throw new BadRequest(hint); return n; };
+    const before = (await this.db.get('e:' + id)) || {};
+    const rpe = b.rpe === undefined ? before.rpe : value('rpe', 10, 'Bitte eine Zahl von 1 bis 10 wählen.'), feel = b.feel === undefined ? (b.rpe === null ? null : before.feel) : value('feel', 5, 'Bitte wähle, wie es dir ging.');
+    if (!rpe && !feel) await this.db.delete('e:' + id);
+    else await this.db.put('e:' + id, { id, date: day.date, ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}) });
     const old = Object.values(await this.listAll('e:')).filter(e => e.date < addDays(today, -KEEP_SESSIONS));
     await this.deleteKeys(old.map(e => 'e:' + e.id));
     return json({ ok: true, summary: await this.summary() });

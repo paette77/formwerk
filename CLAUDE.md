@@ -16,7 +16,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung je Einheit, `h:` Sekunden je Pulswert und Stand der Originaldatei, `t:` Verlauf ohne Ort mit Runden und Kalorien, `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung und Befinden je Einheit, `h:` Sekunden je Pulswert, Stand der Originaldatei, Anstrengung, Befinden und Ausrüstung von Garmin, `t:` Verlauf ohne Ort mit Runden und Kalorien, `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -28,7 +28,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Ergebnisse der Trainingsanalyse, Strecken, private Orte), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Befinden, Ausrüstung von Garmin, Ergebnisse der Trainingsanalyse, Strecken, private Orte), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -78,6 +78,8 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Höhe steht nur in der Strecke (`g:`), nicht im Verlauf (`t:`), damit sie in privaten Bereichen fehlt.
   - `READABLE` in `index.js`: ab diesem Stand zeigt die App alte Auswertungen weiter, bis die Datei neu gelesen ist.
   - Balken „Einhaltung“: Grenzen 60, 80, 125 und 150 % passend zu `compare`.
+- Selbsteinschätzung vom Garmin-Gerät (seit 1.11.1): steht als `rpe` (1 bis 10) und `feel` (1 bis 5) in `h:`, gelesen aus der Originaldatei (Session, Felder 193 und 192). Beides ist in der App einstellbar (`e:`, `feel` seit 1.11.1), die eigene Angabe gilt je Wert immer vor. `feel` wird nur angezeigt. Kraft hat keine gelesene Datei, also auch keine Angabe vom Gerät. Später in Garmin Connect Geändertes steht vermutlich nicht in der Datei.
+- Ausrüstung beim Rad (seit 1.11.1): `gear` (Namen) oder `gearError` in `h:`. Der Abruf `gear-service` steht nicht in Garmins Vorlage zur persönlichen Schnittstelle und ist ungeprüft. Ein Fehler dort darf die Auswertung nie aufhalten. Spätere Änderungen in Garmin Connect holt der Server nicht nach.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

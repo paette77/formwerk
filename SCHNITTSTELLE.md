@@ -20,7 +20,7 @@ Aus dem Browser ist nur die Adresse in `ALLOWED_ORIGIN` erlaubt. Liegt die Train
 | `GET /v1/today` | kleine Fassung für andere Apps: Erholung, Empfehlung, Muskelgruppen |
 | `POST /v1/sessions` | Krafteinheiten schicken, ändern, löschen |
 | `GET /v1/checkin[?date=]`, `POST /v1/checkin` | Morgen-Check |
-| `POST /v1/rating` | Anstrengung einer trainierten Einheit, `{"id": "g123", "rpe": 6}` (1 bis 10); `"rpe": null` löscht |
+| `POST /v1/rating` | Anstrengung einer trainierten Einheit, `{"id": "g123", "rpe": 6, "feel": 4}` (`rpe` 1 bis 10, `feel` 1 sehr schwach bis 5 sehr stark, eines genügt); `"rpe": null` allein löscht beides |
 | `GET /v1/unit?id=g123&date=2026-03-09[&plan=]` | trainierte Einheit im Detail: Kurven, Runden, Zonen, Bestwerte, Belastung, Intervalle, Pulsanstieg, Strecke ohne private Bereiche |
 | `POST /v1/privacy` | Strecken: `on`, `ends` (0, 200, 400, 800, 1200, 1600 m), `add` (`name`, `lat`, `lon`, `r`), `remove` (Kennung) |
 | `GET /v1/weight`, `POST /v1/weight` | Gewicht, `{"date": "2026-03-09", "kg": 80.5}`; `"kg": null` löscht |

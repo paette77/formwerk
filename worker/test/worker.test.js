@@ -235,6 +235,35 @@ await test('Plan an die Erholung anpassen', async () => {
   await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } }); await s.post('/v1/race', { date: T, type: 'sprint', name: 'Rennen' }); eq((await A()).units.find(u => u.id === 'b').options.length, 0);
   for (const b of [{}, { id: 'gibtsnicht', action: 'rest' }, { id: 'b', action: 'quatsch' }]) eq((await s.post('/v1/adapt', b)).status, 400);
 });
+await test('Anstrengung und Befinden vom Garmin-Gerät', async () => {
+  const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '06:00', 'running', 60)], files: { 1: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 }), { rpe: 80, feel: 25 }), 2: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 })) } } });
+  const find = (d, id) => d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === id), of = u => [u.rpe, u.device.rpe, u.feel];
+  await s.get('/v1/summary'); await s.storage.put('p:a', { id: 'a', date: T, sport: 'run', name: 'Lauf', note: '', dur: 3600, dist: 0, created: 1, steps: [{ part: 'main', sport: 'run', repeat: 1, seconds: 3600, meters: 0, zone: 2, rest: 0, text: '' }] });
+  await s.alarm(); let d = (await s.get('/v1/summary')).data; assert.deepEqual(of(find(d, 'g1')), [8, true, 2]); eq(find(d, 'g1').check.felt, true); assert.deepEqual(of(find(d, 'g2')), [null, false, null]); assert.ok(!s.storage.map.has('e:g1'));
+  d = (await s.post('/v1/rating', { id: 'g1', rpe: 3 })).data.summary; assert.deepEqual(of(find(d, 'g1')), [3, false, 2]); // eigene Angabe geht vor
+  // Befinden selbst eintragen, auch allein und ohne Werte vom Gerät
+  d = (await s.post('/v1/rating', { id: 'g1', feel: 5 })).data.summary; let u = find(d, 'g1'); assert.deepEqual([u.rpe, u.feel, u.device], [3, 5, { rpe: false, feel: false }]);
+  d = (await s.post('/v1/rating', { id: 'g2', rpe: null, feel: 4 })).data.summary; u = find(d, 'g2'); assert.deepEqual([u.rpe, u.feel, u.own], [null, 4, true]); assert.deepEqual(s.storage.map.get('e:g2'), { id: 'g2', date: addDays(T, -1), feel: 4 });
+  for (const b of [{ feel: 0 }, { feel: 6 }, { feel: 2.5 }, { feel: '' }, { rpe: 5, feel: 9 }]) eq((await s.post('/v1/rating', { id: 'g2', ...b })).status, 400, JSON.stringify(b));
+  d = (await s.post('/v1/rating', { id: 'g2', rpe: null, feel: null })).data.summary; u = find(d, 'g2'); assert.deepEqual([u.rpe, u.feel, u.own], [null, null, false]); assert.ok(!s.storage.map.has('e:g2'));
+  d = (await s.post('/v1/rating', { id: 'g1', rpe: 3, feel: null })).data.summary; u = find(d, 'g1'); assert.deepEqual([u.rpe, u.feel, u.device], [3, 2, { rpe: false, feel: true }]);
+  const h = `h:${T}:1`; await s.storage.put(h, { ...s.storage.map.get(h), v: 3 }); await s.alarm(); assert.deepEqual(of(find((await s.get('/v1/summary')).data, 'g1')), [3, false, 2]); // auch nach neuem Einlesen
+  d = (await s.post('/v1/rating', { id: 'g1', rpe: null })).data.summary; assert.deepEqual(of(find(d, 'g1')), [8, true, 2]);
+  const x = (await s.get('/v1/export')).data.files.find(f => f.id === '1'); assert.deepEqual([x.rpe, x.feel], [8, 2]);
+  const ai = fakeAI(s); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
+  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'feel', 'nstrengung', 'efinden', 'device']) assert.ok(!sent.includes(t), t);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
+await test('Ausrüstung bei Radeinheiten', async () => {
+  const file = fitZip(loop({ sec: 900, speed: () => 8, hr: () => 130 })), make = (more = {}) => setup({ garmin: { acts: [activity(1, T, '06:00', 'road_biking', 15), activity(2, addDays(T, -1), '06:00', 'road_biking', 15), activity(3, addDays(T, -2), '06:00', 'running', 15)], files: { 1: file, 2: file, 3: file }, gear: { 1: [{ displayName: 'Testrad', customMakeModel: 'Marke X' }, { displayName: null, customMakeModel: 'Laufräder Y' }], 3: [{ displayName: 'Schuh' }] }, ...more } });
+  const unit = async (s, i) => (await s.get(`/v1/unit?id=g${i}&date=${addDays(T, 1 - i)}`)).data;
+  let s = make(); await s.get('/v1/summary'); await s.alarm();
+  assert.deepEqual((await unit(s, 1)).gear, ['Testrad', 'Laufräder Y']); assert.deepEqual((await unit(s, 2)).gear, []); eq((await unit(s, 3)).gear, null); assert.deepEqual((await s.get('/v1/export')).data.files.find(f => f.id === '1').gear, ['Testrad', 'Laufräder Y']);
+  for (const status of [401, 403, 404, 500]) { // verweigert: Auswertung läuft trotzdem durch
+    s = make({ fail: { 'gear-service': status } }); await s.get('/v1/summary'); await s.alarm(); const u = await unit(s, 1); assert.deepEqual([u.ready, u.current, u.gear, u.gearError], [true, true, null, status]); eq((await s.get('/v1/summary')).data.status.files.open, 0); eq((await s.get('/v1/summary')).data.status.files.error, null);
+  }
+  s = make({ fail: { 'gear-service': 429 } }); await s.get('/v1/summary'); await s.alarm(); eq((await s.get('/v1/summary')).data.status.files.open, 3); eq((await s.get('/v1/summary')).data.status.files.error.kind, 'rate');
+});
 await test('Trainingsanalyse und Anstrengung', async () => {
   const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '18:00', 'strength_training', 50)] } }); await s.get('/v1/summary');
   await s.storage.put('p:a', { id: 'a', date: T, sport: 'run', name: 'Dauerlauf', note: '', dur: 3600, dist: 0, created: 1, steps: [{ part: 'main', sport: 'run', repeat: 1, seconds: 3600, meters: 0, zone: 2, rest: 0, text: '' }] });
@@ -263,10 +292,10 @@ await test('Pulsverlauf aus den Originaldateien', async () => {
   await s.call('PUT', '/v1/profile', { perf: { lthrRun: 157, lthrRide: 157 } });
   let d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 0, open: 8, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 1440 });
   const before0 = d; eq(files().length, 0); eq(s.storage.alarm, s.clock.now + 1000); const at = s.storage.alarm; await get(); eq(s.storage.alarm, at); // nicht im selben Aufruf, nur ein Wecker
-  const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 5); eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
+  const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 6); eq(s.garmin.calls.filter(c => c.includes('gear-service')).length, 1); /* fünf Dateien und die Ausrüstung der Radfahrt */  eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
   d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 8, open: 0, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 900, own: true }); eq(d.analysis.weeks.at(-1).easy, 75); eq(d.analysis.weeks.at(-1).watch, 0); eq(s.storage.alarm, null);
   // Alles am selben Punkt liegt im Umkreis von Start und Ziel: keine Strecke gespeichert.
-  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 3, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
+  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 4, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
   assert.ok(d.load.today !== before0.load.today, 'Belastung nach Profil');
   // Neue Schwelle im Profil: gilt sofort für alles, ohne neuen Abruf
   await s.call('PUT', '/v1/profile', { perf: { lthrRun: 140 } }); eq(unit(await get(), 'g1').split.hard, 3600); eq(files().length, 8);

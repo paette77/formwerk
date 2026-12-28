@@ -410,6 +410,11 @@ test('Strecke ohne Start, Ziel und private Orte', () => {
   assert.deepEqual(D.showPrivacy(p), { on: true, ends: 400, places: [{ id: 'a', name: 'Test', r: 800 }] }); eq(D.mergePrivacy(p, { remove: 'a' }).places.length, 0);
   for (const b of [{ ends: 300 }, { on: 'ja' }, { add: {} }, { add: { name: 'x', lat: 95, lon: 1, r: 400 } }, { add: { name: 'x', lat: null, lon: 1, r: 400 } }, { add: { name: 'x', lat: 1, lon: 1, r: 1 } }]) assert.throws(() => D.mergePrivacy(p, b, 'c'), e => /\S/.test(e.message), JSON.stringify(b));
 });
+test('Selbsteinschätzung vom Garmin-Gerät', async () => {
+  const read = async o => { const { rpe, feel } = await readFile(fitZip([130, 131], o)); return [rpe, feel]; };
+  assert.deepEqual(await read({ rpe: 70, feel: 75 }), [7, 4]); assert.deepEqual(await read({ rpe: 10, feel: 0 }), [1, 1]); assert.deepEqual(await read({ rpe: 100, feel: 100, big: true }), [10, 5]);
+  assert.deepEqual(await read({}), [null, null]); assert.deepEqual(await read({ kcal: 500 }), [null, null]); assert.deepEqual(await read({ rpe: 0, feel: 0 }), [null, null]); assert.deepEqual(await read({ feel: 50 }), [null, 3]); assert.deepEqual(await read({ rpe: 200, feel: 200 }), [null, null]);
+});
 test('Runden, Kurven, Zonen und Bestwerte', () => {
   const track = loop({ sec: 3600, speed: t => (t < 1800 ? 2.5 : 3), hr: t => (t < 1800 ? 130 : 150) }), st = D.fromStream(D.toStream(track)), act = { dist: 9900, dur: 3600, zones: [0, 3600, 0, 0, 0] };
   const s = D.toSplits(track, 'run'); eq(s.length, 10); assert.deepEqual(s[0], [0, 400, 1000, 130, null]); assert.ok(s[9][2] > 850 && s[9][2] < 950); eq(D.toSplits(track, 'swim').length, 0); eq(D.toSplits([], 'run').length, 0);
