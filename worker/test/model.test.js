@@ -60,7 +60,26 @@ test('Uhr-Krafttraining nicht doppelt', () => {
   const s = { date: T, start: end - HMS, end, exercises: [] };
   eq(r(M.muscleFatigue({ acts, tz: TZ, now: end }).chest), 44);
   eq(M.muscleFatigue({ acts, sessions: [s], tz: TZ, now: end }).chest, 0);
-  eq(r(M.muscleFatigue({ acts, sessions: [{ ...s, start: end + 4 * HMS, end: end + 5 * HMS }], tz: TZ, now: end }).chest), 44);
+  const late = { ...s, id: 'b', start: end + 4 * HMS, end: end + 5 * HMS }; // je eine am Tag gehört zusammen, bei mehreren zählt der Abstand
+  eq(M.muscleFatigue({ acts, sessions: [late], tz: TZ, now: end }).chest, 0);
+  eq(r(M.muscleFatigue({ acts, sessions: [late, { ...late, id: 'c' }], tz: TZ, now: end }).chest), 44);
+});
+test('Uhr und Krafttraining zusammenfügen', () => {
+  const at = t => M.localToUtc(T, t, TZ), act = (id, time, type = 'strength_training', min = 60) => ({ id, date: T, time, type, dur: min * 60, name: 'Uhr', avgHr: 120 }), ses = (id, from, to, more) => ({ id, date: T, start: at(from), end: at(to), name: 'App ' + id, exercises: [], ...more });
+  const pairs = (list, sessions) => { const { of, done } = M.strengthPairs(list, sessions, TZ); return [[...of].map(([a, s]) => a + s.id).sort(), [...done].sort()]; };
+  assert.deepEqual(pairs([act('1', '10:00')], [ses('a', '10:05', '11:02')]), [['1a'], ['a']]);
+  assert.deepEqual(pairs([act('1', '10:00')], [ses('a', '18:00', '19:00')]), [['1a'], ['a']]); // je genau eine am Tag
+  assert.deepEqual(pairs([act('1', '10:00')], [ses('a', '18:00', '18:10', { quick: true })]), [[], []]); // Quick Session am Abend ist ein eigenes Training
+  assert.deepEqual(pairs([act('1', '10:00', 'indoor_cardio')], [ses('a', '10:10', '11:10')]), [['1a'], ['a']]);
+  assert.deepEqual(pairs([act('1', '10:00', 'indoor_cardio')], [ses('a', '10:50', '11:50')]), [[], []]);
+  for (const t of ['running', 'cycling', 'walking']) assert.deepEqual(pairs([act('1', '10:00', t)], [ses('a', '10:00', '11:00')]), [[], []]);
+  assert.deepEqual(pairs([act('1', '10:00'), act('2', '16:00')], [ses('a', '16:05', '17:00'), ses('b', '10:05', '11:00')]), [['1b', '2a'], ['a', 'b']]);
+  assert.deepEqual(pairs([act('1', '10:00')], [ses('a', '10:00', '11:00'), ses('b', '11:30', '12:30')]), [['1a'], ['a']]); // die zweite bleibt sichtbar
+  assert.deepEqual(pairs([act('1', '10:00', undefined, 20), act('2', '10:25', undefined, 35)], [ses('a', '10:00', '11:00')]), [['1a', '2a'], ['a']]);
+  const acts = { [T]: [act('1', '10:00', 'indoor_cardio')] }, sessions = [ses('a', '10:05', '11:00')], day = M.calendar({ acts, sessions, today: T, tz: TZ }).flatMap(w => w.days).find(d => d.date === T);
+  assert.deepEqual(day.units.map(u => [u.id, u.log, u.sport, u.name, u.time, u.dur, u.avgHr]), [['g1', 'a', 'strength', 'App a', '10:00', 3600, 120]]);
+  eq(M.joinStrength(acts, sessions, TZ)[T][0].type, 'strength_training'); eq(acts[T][0].type, 'indoor_cardio');
+  eq(M.dayTrimp(T, { days: {}, acts, sessions, hr: {}, tz: TZ }), M.dayTrimp(T, { days: {}, acts, sessions: [], hr: {}, tz: TZ })); // zählt nicht doppelt
 });
 
 test('Erholung 77 grün', () => { const x = rec(night(60, 52)); eq(x.score, 77); eq(x.color, 'green'); eq(x.provisional, false); eq(x.parts.length, 3); });

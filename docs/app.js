@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.18.2'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.18.3'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -593,7 +593,7 @@ function doneSheet({ u, date }) {
   const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
   openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
     ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
-    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${u.log && u.id[0] === 'g' ? '<p class="soft small">Zusammengefügt: Zeit, Dauer und Puls von der Uhr, Übungen und Sätze aus dem Krafttraining.</p>' : ''}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
       <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
       <fieldset><legend>Wie ging es dir?</legend><div class="chips">${FEELS.slice(1).map((l, i) => `<label class="chip"><input type="radio" name="feel" value="${i + 1}" ${u.feel === i + 1 ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${u.device?.rpe || u.device?.feel ? `<p class="soft small">${u.device?.rpe && u.device?.feel ? 'Beide Angaben kommen' : u.device?.rpe ? 'Die Anstrengung kommt' : 'Das Befinden kommt'} von deinem Garmin-Gerät. Speicherst du hier etwas anderes, gilt deine Angabe.</p>` : ''}

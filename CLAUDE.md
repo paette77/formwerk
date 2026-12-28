@@ -52,6 +52,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 ## Festlegungen, die im Auftrag offen waren
 - Das Belastungsverhältnis vergleicht TRIMP einschließlich heute und braucht mindestens 14 Tage Daten.
 - Krafteinheiten aus einer Trainings-App ohne passende Uhr-Aktivität zählen zur Belastung mit Minuten × 1,5.
+- Uhr und Krafttraining zusammenfügen (`strengthPairs` in `model.js`, seit 1.18.3 erweitert, vom Nutzer so gewünscht), nur beim Rechnen, gespeichert bleiben beide: Kraft auf der Uhr gehört zur Krafteinheit bei höchstens 3 h Abstand oder wenn es an dem Tag je genau eine gibt. Hat die Uhr eine Sportart „Sonstiges“ (z. B. Cardio), müssen sich beide zur Hälfte überschneiden, dann zählt sie überall als Kraft (`joinStrength`). Titel und Übungen kommen aus der App, Zeit, Dauer, Puls und Belastung von der Uhr. Je Uhr-Einheit höchstens eine Krafteinheit, außer sie überschneiden sich zur Hälfte. Grenzen sind Annahmen.
 - HRV und Ruhepuls zählen erst ab je 5 Basis-Werten.
 - Wurde noch nie Kraft trainiert, zählt die Zeit seit dem ersten Datentag für „Wiedereinstieg“.
 - Wettkämpfe A, B, C (`prio`, seit 1.15.1, vom Nutzer so gewünscht): A = Plan läuft darauf zu, B = nur die Wettkampfwoche hat 70 % der Stunden (`B_WEEK`, Annahme) und ersetzt eine Entlastungswoche direkt daneben, C = keine Änderung. `main` bleibt gespeichert und heißt A; ältere Einträge ohne `prio`: `main` ja = A, nein = C. Ohne A läuft der Plan auf den nächsten zu. Die KI erfährt nur den A-Wettkampf, eine B-Woche heißt dort „Entlastung“.

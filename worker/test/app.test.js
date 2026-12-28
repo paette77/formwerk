@@ -45,6 +45,8 @@ async function open(server, { width = 390, theme = 'dark', connected = true, las
     return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body });
   });
   await page.clock.setFixedTime(server.clock.now);
+  // Safari auf dem iPhone zeichnet Datumsfelder von sich aus breiter. Hier mit niedrigstem Vorrang nachgestellt.
+  await page.addInitScript(() => addEventListener('DOMContentLoaded', () => { const css = new CSSStyleSheet(); css.replaceSync(':where(input[type=date]) { min-width: 420px; }'); document.adoptedStyleSheets = [css]; }));
   await page.addInitScript(([c, url, pass, theme, last]) => {
     if (sessionStorage.getItem('da')) return; sessionStorage.setItem('da', '1');
     localStorage.setItem('fremd', 'bleibt');
@@ -64,6 +66,7 @@ async function inspect(page, name) {
   const found = await page.evaluate(() => {
     const out = [], root = document.querySelector('#sheet:not([hidden]) .panel') || document.querySelector('#workout:not([hidden])') || document.querySelector('#root');
     if (document.documentElement.scrollWidth > innerWidth) out.push(`seitliches Scrollen (${document.documentElement.scrollWidth} px)`);
+    if (root.scrollWidth > root.clientWidth) out.push(`Fenster ist seitlich verschiebbar (${root.scrollWidth} statt ${root.clientWidth} px)`);
     const texts = [];
     for (const e of root.querySelectorAll('*')) {
       const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
@@ -381,6 +384,15 @@ for (const width of [375, 1280]) {
   await page.click('#sheet .foot [data-act=aidiscard]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Verworfen', async () => assert.equal((await s.get('/v1/ai-draft')).data.draft, null));
   await page.click('[data-cal=season]'); await step('Ziel in der Saison', async () => has(page, /Schwimmen 30 %/)); await inspect(page, `${tag}-saison`);
   await page.context().close();
+}
+
+// ---------- Uhr und Krafttraining zusammengefügt ----------
+if (mine()) {
+  const y = addDays(T, -1), at = t => localToUtc(y, t, 'Europe/Berlin'), s = await normal({ garmin: { acts: [activity(77, y, '18:00', 'indoor_cardio', 55, { name: 'Cardio' })] } });
+  await s.post('/v1/sessions', { sessions: [{ id: 'fw-uhr', date: y, start: at('18:04'), end: at('18:52'), name: 'Kraft A', sig: '1', exercises: [{ id: 'goblet_squat', name: 'Goblet Squat', muscles: { primary: ['quads'] }, sets: [{ reps: 10, kg: 20, rir: 2 }] }] }] });
+  const page = await open(s, { width: 375 }); await page.goto(HOME); await settle(page); await go(page, 'cal'); const row = page.locator(`[data-date="${y}"] .unit.s-strength`);
+  await step('Eine Einheit statt zwei', async () => { assert.equal(await row.count(), 1); assert.match(await row.innerText(), /Kraft A[^]*0:55 h/); assert.doesNotMatch(await page.locator(`[data-date="${y}"]`).innerText(), /Cardio/); });
+  await row.click(); await page.waitForTimeout(500); await step('Uhr und Übungen in einem Fenster', async () => assert.match(await page.innerText('#sheet'), /18:00 Uhr[^]*Zusammengefügt[^]*Goblet Squat/)); await inspect(page, 'kraft-uhr'); await page.context().close();
 }
 
 // ---------- Baukasten und Bibliothek ----------
