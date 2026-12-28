@@ -243,6 +243,8 @@ const actSpan = (a, tz) => {
   return { start, end: start + (a.dur || 0) * 1000 };
 };
 // Gehört eine Uhr-Einheit zu einer Einheit aus der Trainings-App? Gleicher Tag, höchstens 3 h Abstand.
+// Eine kurze Quick Session (Dehnen, Rumpf …) ermüdet Muskeln, zählt aber nicht als Krafteinheit der Woche und erfüllt keinen Plan. Grenze ist eine Annahme.
+export const isShort = s => !!s?.quick && s.end - s.start < 25 * 60000;
 function sameStrength(act, session, tz) {
   if (act.date !== session.date) return false;
   const { start, end } = actSpan(act, tz);
@@ -515,12 +517,12 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
         const twin = sportOf(a.type) === 'strength' && sessions.find(s => s.date === date && sameStrength(a, s, tz));
         // Die eigene Angabe gilt vor der vom Garmin-Gerät.
         const own = ratings['g' + a.id] || (twin && ratings['s' + twin.id]) || null, told = pulse[`${date}:${a.id}`];
-        return { id: 'g' + a.id, ...(twin ? { log: twin.id } : {}), rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), ...(sportOf(a.type) === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
+        return { id: 'g' + a.id, ...(twin ? { log: twin.id } : {}), ...(isShort(twin) ? { short: true } : {}), rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), ...(sportOf(a.type) === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
       });
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of sessions) {
         if (s.date !== date || date > today || list.some(a => sportOf(a.type) === 'strength' && sameStrength(a, s, tz))) continue;
-        units.push({ id: 's' + s.id, log: s.id, rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
+        units.push({ id: 's' + s.id, log: s.id, ...(isShort(s) ? { short: true } : {}), rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
       }
       units.sort((a, b) => a.time.localeCompare(b.time));
       for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
@@ -544,7 +546,7 @@ function matchPlans(units, plans, date, today, sums) {
   list.forEach((p, i) => {
     if (p.off) return; // heute ausgesetzt: bleibt sichtbar, zählt aber nicht
     (sums[p.sport] || sums.other).plan += p.dur || 0;
-    for (const u of units) if (u.sport === p.sport) pairs.push({ u, p, i, gap: gap(u, p) });
+    for (const u of units) if (u.sport === p.sport && !u.short) pairs.push({ u, p, i, gap: gap(u, p) });
   });
   pairs.sort((a, b) => (a.gap === b.gap ? 0 : a.gap - b.gap) || a.i - b.i || b.u.dur - a.u.dur);
   const done = new Set();
@@ -643,8 +645,8 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   const groups = muscleGroups(muscleFatigue({ sessions, acts, hr, tz, now }), check);
 
   const strength = [
-    ...sessions.map(s => ({ date: s.date, end: s.end })),
-    ...Object.values(acts).flat().filter(a => sportOf(a.type) === 'strength').map(a => ({ date: a.date, end: actSpan(a, tz).end })),
+    ...sessions.filter(s => !isShort(s)).map(s => ({ date: s.date, end: s.end })),
+    ...Object.values(acts).flat().filter(a => sportOf(a.type) === 'strength' && !sessions.some(s => isShort(s) && sameStrength(a, s, tz))).map(a => ({ date: a.date, end: actSpan(a, tz).end })),
   ].filter(s => s.date <= today).sort((a, b) => b.end - a.end);
   const strengthDates = new Set(strength.map(s => s.date));
 

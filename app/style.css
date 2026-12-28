@@ -162,7 +162,7 @@ button.unit { width: 100%; min-height: 44px; }
 @media (min-width: 900px) {
   body { padding-left: 200px; }
   main { max-width: 1240px; align-items: start; }
-  main.v-cal, main.v-home, main.v-strength, main.v-stats, main.v-sleep, main.v-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  main.v-cal, main.v-home, main.v-stats, main.v-sleep, main.v-more { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   main > .head, main > .banner, main > .seg, main > .wide { grid-column: 1 / -1; }
   main.v-empty, main.start { max-width: 560px; }
   .sums { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
@@ -224,3 +224,5 @@ body.training { overflow: hidden; } #workout { position: fixed; inset: 0; z-inde
 .setrow { display: grid; gap: 8px; } .setrow > * { display: grid; justify-items: center; align-content: center; min-height: 56px; border-radius: 13px; background: var(--track); font-size: 13px; color: var(--soft); text-align: center; border: 2px solid transparent; } .setrow b { font-size: 14px; color: var(--text); } .setrow .now { stroke: none; border-color: var(--accent); } .setrow .ok { background: color-mix(in srgb, var(--green) 20%, transparent); } .setrow .ok b { color: var(--green-t); }
 .stepper { display: grid; grid-template-columns: 46px minmax(0, 1fr) 46px; align-items: center; background: var(--track); border-radius: 15px; } .stepper button { min-height: 56px; text-align: center; font-size: 24px; color: var(--accent-text); } .field .stepper input { min-height: 56px; padding: 0; border: 0; background: none; text-align: center; font-size: 20px; font-weight: 680; }
 .rest { position: sticky; bottom: 0; z-index: 1; display: flex; align-items: center; gap: 8px; background: var(--btn); color: #fff; border-radius: 18px; padding: 10px 14px; } .rest div { flex: 1; display: grid; } .rest b { font-size: 30px; line-height: 1.1; } .rest button { min-width: 64px; min-height: 44px; padding: 0 12px; border-radius: 12px; background: rgba(255, 255, 255, .18); text-align: center; font-weight: 620; } .hold { display: grid; justify-items: center; } .hold b { font-size: 64px; line-height: 1.1; letter-spacing: -.03em; }
+.go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .go button { display: flex; align-items: center; gap: 10px; min-height: 64px; padding: 10px 12px; border-radius: 14px; background: var(--track); font-weight: 620; line-height: 1.25; text-align: left; } .go i { flex: none; width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent-text); } .go .ic { width: 21px; height: 21px; }
+#kplan .foot { margin-bottom: 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }

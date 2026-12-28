@@ -314,6 +314,21 @@ await test('Krafttraining in der App', async () => {
   await s.post('/v1/sessions', { deleted: ['fw-1'] }); assert.ok(!s.storage.map.has('s:fw-1') && !s.storage.map.has('e:sfw-1'));
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
+await test('Kraft im Kalender: geplant, vorgezogen, kurze Einheit', async () => {
+  const s = setup(), get = async () => (await s.get('/v1/summary')).data, at = addDays(T, 2), start = Date.parse(T + 'T04:00:00Z');
+  const plan = async (b = {}) => { await s.post('/v1/plan', { date: at, sport: 'strength', name: 'Kraft', dur: 2700, ...b }); return [...s.storage.map.values()].filter(p => p?.sport === 'strength' && p.created).at(-1).id; };
+  const days = d => Object.fromEntries(d.calendar.flatMap(w => w.days).map(x => [x.date, x])), send = (id, min, x = {}) => s.post('/v1/sessions', { sessions: [session(id, T, { start, end: start + min * 60000, ...x })] });
+  const id = await plan();
+  // Dehnen zählt weder als Krafteinheit noch erfüllt es einen Plan
+  const today = await plan({ date: T }); await send('q1', 10, { quick: true }); let d = await get();
+  eq(d.week.strength.done, 0); eq(days(d)[T].units[0].short, true); eq(days(d)[T].units[0].plan, undefined); assert.notEqual(d.recommendation.level, 'done'); await s.post('/v1/plan', { delete: today });
+  // Heute statt in zwei Tagen: Der Plan zieht mit um und ist erfüllt. Kommt die Einheit noch einmal, bleibt ein neuer Tag stehen.
+  await send('fw-9', 45, { unit: id }); d = await get(); eq(s.storage.map.get('p:' + id).date, T); eq(days(d)[at].planned.length, 0); eq(days(d)[T].units.find(u => u.log === 'fw-9').plan.id, id); eq(d.week.strength.done, 1);
+  await s.post('/v1/plan', { id, date: at, sport: 'strength', name: 'Kraft', dur: 2700 }); await send('fw-9', 45, { unit: id }); eq(s.storage.map.get('p:' + id).date, at);
+  // Unbekannte, fremde oder unlesbare Kennung ändert nichts
+  await s.post('/v1/plan', { date: at, sport: 'run', dur: 1800 }); const run = [...s.storage.map.values()].find(p => p?.sport === 'run').id;
+  for (const [k, unit] of [['a1', run], ['a2', 'gibtsnicht'], ['a3', { x: 1 }], ['a4', 'p:x']]) eq((await send(k, 45, { unit })).data.saved, 1); eq(s.storage.map.get('p:' + run).date, at); eq('unit' in s.storage.map.get('s:a4'), false);
+});
 await test('Pulsverlauf aus den Originaldateien', async () => {
   const day = i => addDays(T, -i), secs = (n, hr) => Array.from({ length: n }, (_, i) => [i, hr(i)]);
   const file = fitZip(secs(3600, i => (i < 2700 ? 135 : 150))); // Uhr: 40 % intensiv, Profil ab 141: 25 %
@@ -449,10 +464,10 @@ await test('Athletenprofil', async () => {
   await s.post('/v1/race', { name: 'Geheimrennen', date: addDays(T, 60), type: 'middle', goal: { total: 17999 } });
   eq((await s.post('/v1/ai-draft', { monday, hours: 10 })).status, 200);
   // Nichts aus dem Profil an die KI.
-  // Freigegeben sind nur Zeiten je Tag, Obergrenze, Krafterfahrung und Geräte.
+  // Freigegeben sind nur Zeiten je Tag und Obergrenze. Kraftübungen wählt die App, deshalb gehen Erfahrung und Geräte nicht mit.
   const sent = ai.calls[0].body.messages[0].content, input = JSON.parse(sent);
   assert.doesNotMatch(sent, /ftp|200|1980|180|xxx|Alt|17999|Geheim|profil/i);
-  eq(input.obergrenze_stunden_pro_woche, 20); assert.deepEqual(input.krafttraining, { erfahrung: '', 'geräte': 'Hantel' });
+  eq(input.obergrenze_stunden_pro_woche, 20); assert.equal('krafttraining' in input, false); assert.doesNotMatch(JSON.stringify(ai.calls[0].body), /Hantel|"exercises"|"reps"/);
   assert.deepEqual(input.zu_planende_tage.slice(0, 3), [{ datum: monday, wochentag: 'Montag', ruhetag: true }, { datum: addDays(monday, 1), wochentag: 'Dienstag', 'höchstens_minuten': 90, schwimmtag: true, 'zwei_einheiten_möglich': true }, { datum: addDays(monday, 2), wochentag: 'Mittwoch', schwimmtag: false, 'zwei_einheiten_möglich': false }]);
   // Zielzeiten: ältere App ohne „goal“ lässt sie stehen, null löscht sie.
   const race = async b => (await s.post('/v1/race', b)).data.summary.season.races[0];
@@ -507,7 +522,8 @@ await test('KI-Plan: Ablauf, eigene Werte, Hinweise', async () => {
   eq(swim.dist, 1800); eq(swim.dur, 2700); assert.deepEqual(swim.steps[1].targets, [{ key: 'css', unit: 'min/100 m', from: 102, to: 98 }]); assert.deepEqual(swim.steps[2].targets, []);
   eq(run.dur, 2400); assert.deepEqual(run.steps[0].targets.map(t => t.key), ['runPace', 'lthrRun']);
   eq(multi.sport, 'multi'); eq(multi.dur, 900 + 4 * 480 + 3 * 180 + 1200 + 300); assert.deepEqual(multi.steps[1].targets[0], { key: 'ftp', unit: 'W', from: 182, to: 211 }); eq(multi.steps[2].targets[0].key, 'runPace');
-  eq(power.dur, 2700); assert.deepEqual(power.exercises, [{ name: 'Kniebeuge', sets: 3, reps: '8 bis 10', reserve: 2, rest: 120 }, { name: 'Unterarmstütz', sets: 3, reps: '45 Sekunden', reserve: null, rest: 60 }]);
+  // Kraft: Übungen der KI zählen nicht, die wählt die App.
+  eq(power.dur, 2700); eq('exercises' in power, false); eq('steps' in power, false);
   const h = r.data.hints.join('|');
   assert.match(h, /Montag ist in deinem Profil ein Ruhetag/); assert.match(h, /Dienstag ist dein Schwimmtag/); assert.match(h, /Freitag ist dein Schwimmtag/); assert.doesNotMatch(h, /Donnerstag|mehr als eine/);
   // Gespeichert werden nur Zonen; die eigenen Werte folgen dem Profil.
@@ -519,6 +535,8 @@ await test('KI-Plan: Ablauf, eigene Werte, Hinweise', async () => {
   // Verschieben behält den Ablauf, andere Sportart oder steps: null entfernen ihn.
   await s.post('/v1/plan', { ...m, date: day(3) }); m = await find('multi'); eq(m.date, day(3)); eq(m.steps.length, 4);
   await s.post('/v1/plan', { id: m.id, date: day(3), sport: 'ride', name: 'Rad', dur: 600 }); eq('steps' in await find('ride'), false);
+  // Pläne von vor 1.14 behalten ihre Übungen.
+  const old = [...s.storage.map.values()].find(p => p?.sport === 'strength' && p.ai); await s.storage.put('p:' + old.id, { ...old, exercises: [{ name: 'Kniebeuge', sets: 3, reps: '8', reserve: 2, rest: 120 }, { name: 'Unterarmstütz', sets: 3, reps: '45 Sekunden', reserve: null, rest: 60 }] });
   const k = await find('strength'); await s.post('/v1/plan', { ...k, steps: undefined, exercises: undefined }); eq((await find('strength')).exercises.length, 2);
   await s.post('/v1/plan', { ...k, steps: null }); eq('exercises' in await find('strength'), false);
 });

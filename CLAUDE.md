@@ -15,7 +15,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/strength.js` Krafttraining: Einstellungen prüfen, zusätzliche Angaben je Einheit, letzte Werte je Übung
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
-- `app/kraft/`: Bereich „Kraft“, ES-Module, erst beim Öffnen geladen. `kraft.js` Oberfläche und Trainingsbegleiter · `logic.js` reine Rechenregeln · `data.js`, `plan.js`, `anim.js`, `anims.js`, `musclemap.js`, `bilder/` aus der Athletik-App (nur Bildpfade geändert, Bilder verkleinert). Änderungen an Übungen möglichst in beiden Apps gleich halten.
+- `app/kraft/`: Krafttraining, ES-Module, laden gleich nach dem Start im Hintergrund. `kraft.js` Karten für Übersicht, Kalender, Analyse und „Mehr“ samt Trainingsbegleiter · `logic.js` reine Rechenregeln · `data.js`, `plan.js`, `anim.js`, `anims.js`, `musclemap.js`, `bilder/` aus der Athletik-App (nur Bildpfade geändert, Bilder verkleinert). Änderungen an Übungen möglichst in beiden Apps gleich halten.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben. Ausnahme `app/kraft/`: Übungsauswahl und Gewichtsvorschlag laufen auf dem Gerät, weil das Training ohne Netz gehen muss.
 
@@ -32,7 +32,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Befinden, Räder, Ergebnisse der Trainingsanalyse, Wochenrückblick, Strecken, private Orte, alles unter `kraft` samt Schwachstellen, Übungen und Gewichte aus dem Bereich Kraft), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Befinden, Räder, Ergebnisse der Trainingsanalyse, Wochenrückblick, Strecken, private Orte, alles unter `kraft` samt Schwachstellen, Übungen und Gewichte aus dem Krafttraining), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte (die letzten zwei gehen seit 1.14 nicht mehr mit, weil die App die Übungen wählt). Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -98,14 +98,17 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Nachtwerte: Schnitt ab 4 vollständigen Nächten. Schritte ohne heute.
   - Höchstens je zwei Sätze („Gut gelaufen“, „Darauf kannst du achten“). In Tapering, Wettkampf- und Erholungswochen keine Sätze zu 80:20 oder gekürzten Einheiten. Nie zum Nachholen auffordern.
   - App: Wischen mit Scroll-Snap in einer Reihe mit `direction: rtl`, damit „Diese Woche“ ohne Zutun zuerst steht. Ohne `review` (älterer Server) zeigt sie die alte Karte.
-- Kraft (seit 1.14, Stufe 1), Regeln der Athletik-App, alle Grenzen sind Annahmen. Ändert nie den Kalenderplan und geht nie an die KI.
+- Kraft (seit 1.14), Regeln der Athletik-App, alle Grenzen sind Annahmen. Geht nie an die KI.
+  - Kein eigener Punkt in der Leiste (Entscheidung des Nutzers): Übersicht mit „Heute geplant“ und „Jetzt trainieren“ (nur Krafteinheit und Quick Session, kein „Planen“), Übungen im Fenster der geplanten Einheit, Auswertung unter Analyse („Ausdauer | Kraft“), Einstellungen unter „Mehr“.
+  - Der Kalender legt Tag und Dauer fest. `assign` in `logic.js` gibt den offenen Krafteinheiten einer Woche der Reihe nach A, B, C; `fit` kürzt auf die Dauer, nach „leichter“ auf etwa zwei Drittel der Sätze. Die Übungen werden nicht im Plan gespeichert. Pläne mit eigenen `exercises` (KI bis 1.13) bleiben, bis der Nutzer umstellt.
+  - `unit` an einer Krafteinheit ist die Kennung des erfüllten Plans. Steht er an einem anderen Tag, zieht der Server ihn beim ersten Speichern einmalig um. Beim spontanen Start fragt die App vorher.
+  - Quick Sessions unter 25 Minuten (`isShort` in `model.js`) ermüden Muskeln, zählen aber nicht als Krafteinheit und erfüllen keinen Plan.
   - Einheiten liegen wie die einer Trainings-App unter `s:` (`fw-…` aus der App, `ath-…` aus der Athletik-App) mit `rpe`, `note`, `plan`, `quick`. `rpe` steht zusätzlich unter `e:s…`, eine spätere eigene Angabe gilt vor. Mit der Einheit wird auch `e:s…` gelöscht. `log` an einer Einheit im Kalender ist die Nummer der Krafteinheit, auch wenn die Uhr sie aufgezeichnet hat.
   - Phase nach dem nächsten Hauptwettkampf, zwei Wochen danach Übergang, außer der nächste ist in höchstens 8 Wochen. Zahl der Einheiten nach dem Wochenziel, höchstens 3.
   - Muskeln (`muscles` in `logic.js`): Hauptmuskel und große Muskeln voll, Helfer halb, Dehnen nichts.
   - Ohne Netz: `formwerk_kraft_offen` (Einheiten), `formwerk_kraft_setup` (Änderungen), `formwerk_kraft_lauf` (laufendes Training, 48 Stunden). Sie bleiben, wenn die Anmeldung abläuft; beim Abmelden warnt die App.
   - Schwachstellen sind Gesundheitsangaben und freiwillig. Immer der Hinweis „keine Behandlung“.
-  - Schlaf steht nicht mehr unten in der Leiste, sondern öffnet sich über die Kachel in der Übersicht.
-  - Offen für Stufe 2: gemeinsamer Plan mit dem Kalender, Fortschritt, Athletik-Tests. Kraftübungen aus dem KI-Plan stehen bis dahin getrennt im Kalender.
+  - Offen für Stufe 2: Fortschritt, Athletik-Tests.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

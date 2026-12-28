@@ -1,7 +1,7 @@
 // Krafttraining: reine Rechenregeln der App. Läuft auf dem Gerät, damit im Studio alles auch ohne Netz geht.
 // data.js, plan.js, anim.js, anims.js und musclemap.js stammen unverändert aus der Athletik-App (Bilder verkleinert).
 import { byId, EQUIPMENT, WEAK_SPOTS } from './data.js';
-import { buildWeek, PHASES } from './plan.js';
+import { buildWeek, estimateMinutes } from './plan.js';
 import { MUSCLES } from './anims.js';
 
 export const WEIGHTED = new Set(['kh', 'gym', 'stange']);
@@ -47,7 +47,28 @@ export const weekOf = (a, today) => buildWeek(a, noon(today));
 export const dateOf = noon;
 // Welche Einheiten der Woche sind schon trainiert? Quick Sessions zählen nicht.
 export const doneKeys = (logs, today) => new Set(logs.filter(l => l.plan && !l.quick && l.date >= mondayOf(today) && l.date <= today).map(l => l.plan.key));
-export const phaseName = key => PHASES[key]?.name.replace(/ \(.*/, '') || '';
+// Der Kalender legt Tag und Dauer fest, die Übungen kommen von hier: Die offenen Krafteinheiten einer Woche bekommen der Reihe nach A, B und C.
+// Einheiten mit eigenen Übungen (KI-Pläne bis 1.13) bleiben, wie sie sind. trained: Pläne, deren Training noch auf Netz wartet.
+export const isOpen = p => p.sport === 'strength' && !p.off && !p.missed && !p.exercises?.length;
+export function assign({ a, today, monday, plans, logs, trained = new Set() }) {
+  const now = monday === mondayOf(today), ref = now ? today : monday, done = now ? doneKeys(logs, today) : new Set();
+  const open = plans.filter(p => isOpen(p) && !trained.has(p.id)).sort((x, y) => x.date.localeCompare(y.date) || (x.created || 0) - (y.created || 0));
+  const w = weekOf({ ...a, sessionsPerWeek: Math.min(3, Math.max(a.sessionsPerWeek, open.length + done.size)) }, ref);
+  const free = w.sessions.filter(s => !done.has(s.key)), list = free.length ? free : w.sessions;
+  return { phase: w.phase, of: Object.fromEntries(open.map((p, i) => [p.id, fit(list[i % list.length], p)])) };
+}
+// Passt eine Einheit an die geplante Dauer an: erst weniger Sätze in den hinteren Übungen, dann weniger Dehnen und Aktivieren, zuletzt weniger Übungen.
+// Nach „leichter“ aus der Erholung bleiben etwa zwei Drittel der Sätze. Länger als die Regeln macht sie nie.
+export function fit(s, { dur = 0, adapt = null } = {}) {
+  let items = s.items.map(x => ({ ...x }));
+  if (adapt?.kind === 'light') items = items.map(x => (x.part === 'main' ? { ...x, sets: Math.max(1, Math.round(x.sets * 2 / 3)) } : x));
+  const over = () => dur > 0 && estimateMinutes({ items }) > dur / 60 + 2, main = () => items.filter(x => x.part === 'main');
+  const drop = x => { items = items.filter(y => y !== x); };
+  for (const x of main().reverse()) while (over() && x.sets > 2) x.sets--;
+  for (const part of ['cool', 'act', 'warm']) while (over() && items.filter(x => x.part === part).length > 1) drop(items.filter(x => x.part === part).at(-1));
+  while (over() && main().length > 3) drop(main().at(-1));
+  return { ...s, items };
+}
 
 // ---------- Gewicht ----------
 // Doppelte Steigerung: erst alle Sätze mit der Ziel-Wiederholungszahl schaffen, dann bei Anstrengung bis 8 das Gewicht erhöhen.
@@ -95,7 +116,7 @@ export function toSession(w, { now, tz, rpe, note }) {
   const min = Math.max(1, Math.min(240, Math.round((now - w.startedAt) / 60000)));
   // Über Mitternacht zählt der Tag, an dem du angefangen hast.
   return {
-    id: w.id, date: localDate(now - min * 60000, tz), start: now - min * 60000, end: now, name: w.title, sig: '1', plan: { phase: w.phaseKey, key: w.key }, ...(w.quick ? { quick: true } : {}),
+    id: w.id, date: localDate(now - min * 60000, tz), start: now - min * 60000, end: now, name: w.title, sig: '1', plan: { phase: w.phaseKey, key: w.key }, ...(w.quick ? { quick: true } : {}), ...(w.unit ? { unit: w.unit } : {}),
     ...(rpe ? { rpe } : {}), ...(note ? { note } : {}), exercises: w.results.filter(r => r.sets.length).map(r => exercise(r.exId, r.sets)),
   };
 }

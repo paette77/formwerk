@@ -1,5 +1,5 @@
 // Krafttraining in der App: Einstellungen prüfen, letzte Werte je Übung. Die Übungen selbst wählt die App aus (app/kraft), damit das auch ohne Netz geht.
-import { addDays, mondayOf } from './model.js';
+import { addDays } from './model.js';
 import { BadRequest, isObj, list, numIn, text } from './input.js';
 
 export const EQUIPMENT = ['band', 'kh', 'stange', 'gym'];
@@ -34,7 +34,7 @@ function patch(old, b, key, clean) {
 // Zusätzliche Angaben zu einer Einheit, die in der App selbst trainiert wurde. Fremde Trainings-Apps schicken sie nicht.
 export function sessionExtras(s) {
   const rpe = numIn(s.rpe, 1, 10), note = text(s.note, 300), plan = isObj(s.plan) ? { phase: text(s.plan.phase, 12), key: text(s.plan.key, 2) } : null;
-  return { ...(Number.isInteger(rpe) ? { rpe } : {}), ...(note ? { note } : {}), ...(plan ? { plan } : {}), ...(s.quick === true ? { quick: true } : {}) };
+  return { ...(Number.isInteger(rpe) ? { rpe } : {}), ...(note ? { note } : {}), ...(plan ? { plan } : {}), ...(s.quick === true ? { quick: true } : {}), ...(/^[\w-]{1,64}$/.test(s.unit) ? { unit: s.unit } : {}) }; // unit: Kennung der geplanten Einheit
 }
 
 // Die eigene Angabe zur Anstrengung kann später geändert worden sein, dann gilt sie (`e:`).
@@ -42,10 +42,10 @@ const withRating = (s, ratings) => ({ ...s, rpe: ratings['s' + s.id] ? ratings['
 export const allLogs = (sessions, ratings) => [...sessions].sort((a, b) => b.end - a.end).map(s => withRating(s, ratings));
 
 export function strengthView({ setup, sessions, ratings, today }) {
-  const logs = allLogs(sessions, ratings), last = {}, monday = mondayOf(today);
+  const logs = allLogs(sessions, ratings), last = {}, week = addDays(today, -6);
   for (const s of logs) for (const e of s.exercises || []) {
     if (last[e.id] || !e.sets?.length || s.date < addDays(today, -400)) continue;
     last[e.id] = { at: s.end, rpe: s.rpe, sets: e.sets.map(x => ({ reps: x.reps, kg: x.kg, sec: x.sec })) };
   }
-  return { setup: setup ? { ...DEFAULT, ...setup } : null, last, logs: logs.filter((s, i) => i < RECENT || s.date >= monday) };
+  return { setup: setup ? { ...DEFAULT, ...setup } : null, last, logs: logs.filter((s, i) => i < RECENT || s.date >= week) };
 }

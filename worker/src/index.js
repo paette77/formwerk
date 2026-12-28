@@ -606,10 +606,16 @@ export class Store {
       const c = cleanSession(s, now, today, this.tz);
       if (c) put['s:' + c.id] = c; else rejected.push(text(s?.id, 64) || null);
     }
+    // Gehört die Einheit zu einer geplanten an einem anderen Tag, zieht der Plan einmalig mit um.
+    for (const s of Object.values(put)) {
+      const p = s.unit && await this.db.get('p:' + s.unit);
+      if (p?.sport !== 'strength' || (p.date === s.date && !p.off) || await this.db.get('s:' + s.id)) continue;
+      const { off, ...rest } = p; put['p:' + p.id] = { ...rest, date: s.date };
+    }
     // Mit der Einheit verschwindet auch die Angabe dazu.
     await this.deleteKeys(del.filter(id => typeof id === 'string' && id.length <= 64).flatMap(id => ['s:' + id, 'e:s' + id]));
     // Die Anstrengung aus der App gilt wie eine eigene Angabe. Eine spätere Änderung bleibt, auch wenn die Einheit noch einmal kommt.
-    const rated = Object.values(put).filter(s => s.rpe);
+    const rated = Object.entries(put).filter(([k, s]) => k.startsWith('s:') && s.rpe).map(([, s]) => s);
     if (rated.length) {
       const known = await this.listAll('e:');
       for (const s of rated) if (!known['s' + s.id]) put['e:s' + s.id] = { id: 's' + s.id, date: s.date, rpe: s.rpe };
@@ -792,7 +798,8 @@ export class Store {
       const { input, own, phase } = await this.aiInput({ monday, hours, dates, goal });
       const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null);
       const draft = await weekDraft({ apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, input, dates, onCost });
-      return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units: this.cleanUnits(draft.units, dates), own, style: goal.style || '', phase });
+      return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units: this.cleanUnits(draft.units, dates).map(({ steps, exercises, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps })), own, // Kraftübungen wählt die App
+        style: goal.style || '', phase });
     } catch (e) {
       if (!(e instanceof AiError)) { await put({ state: 'error', monday, hours, at, message: 'Auf dem Server ist etwas schiefgegangen.' }); throw e; }
       console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
@@ -801,7 +808,7 @@ export class Store {
   }
 
   async aiInput({ monday, hours, dates, goal }) {
-    const today = this.today(), summary = await this.summary(), { time, body } = summary.profile || {};
+    const today = this.today(), summary = await this.summary(), { time } = summary.profile || {};
     const week = summary.calendar.find(w => w.monday === monday);
     const season = summary.season.weeks.find(w => w.monday === monday);
     const race = summary.season.races.find(r => r.id === (season?.race ?? summary.season.main));
@@ -816,9 +823,8 @@ export class Store {
       phase: season ? (season.easy ? 'Entlastung' : season.phase) : null,
       stunden_diese_woche: hours,
       ...(time?.max ? { obergrenze_stunden_pro_woche: time.max } : {}),
-      // Aus dem Profil gehen nur diese Angaben an die KI: Zeiten je Tag, Obergrenze, Krafterfahrung und Geräte.
+      // Aus dem Profil gehen nur diese Angaben an die KI: Zeiten je Tag und Obergrenze.
       zu_planende_tage: dates.map(d => ({ datum: d, wochentag: new Date(d + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' }), ...dayRules(time, d) })),
-      ...(body?.strength || body?.gear ? { krafttraining: { erfahrung: { neu: 'neu dabei', etwas: 'etwas Erfahrung', viel: 'viel Erfahrung' }[body.strength] || '', 'geräte': body.gear || '' } } : {}),
       diese_woche_schon_trainiert: perSport(week),
       // Selbst geplante Einheiten bleiben beim Übernehmen stehen. Titel und Notizen werden nicht gesendet.
       bereits_geplant: own.map(p => ({ datum: p.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist })),

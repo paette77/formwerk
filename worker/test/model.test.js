@@ -10,6 +10,7 @@ import { zones as profileZones } from '../src/profile.js';
 import { fitZip, poolSwim, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import * as K from '../../app/kraft/logic.js';
+import { estimateMinutes } from '../../app/kraft/plan.js';
 import { EXERCISES, byId } from '../../app/kraft/data.js';
 import { mergeSetup } from '../src/strength.js';
 import { TAU } from '../src/model.js';
@@ -525,6 +526,20 @@ test('Kraft: Wettkampf, Phase und Woche', () => {
   const w = at(null, null, 3); eq(w.sessions.length, 3); assert.ok(w.sessions.every(x => x.items.length > 5 && x.items.every(i => byId[i.exId].eq === 'koerper')));
   assert.ok(at({ equipment: ['gym'] }, null).sessions[0].items.some(i => byId[i.exId].eq === 'gym')); eq(K.athlete({ setup: null, today: T, experience: 'viel' }).level, 3); eq(K.athlete({ setup: { level: 1 }, today: T, experience: 'viel' }).level, 1);
   const log = (date, key, quick) => ({ date, plan: { key }, quick }); assert.deepEqual([...K.doneKeys([log(T, 'A'), log(T, 'B', true), log('2026-03-08', 'C')], T)], ['A']);
+});
+test('Kraft: Kalender bekommt Übungen', () => {
+  const a = (perWeek = 2) => K.athlete({ setup: { level: 2, equipment: ['kh'] }, season: null, today: T, perWeek }), plan = (id, date, x = {}) => ({ id, date, sport: 'strength', dur: 0, ...x });
+  const go = (plans, x = {}) => K.assign({ a: a(x.perWeek), today: T, monday: x.monday || '2026-03-09', plans, logs: x.logs || [], trained: new Set(x.trained) }).of, keys = o => Object.fromEntries(Object.entries(o).map(([k, s]) => [k, s.key]));
+  assert.deepEqual(keys(go([plan('b', '2026-03-13'), plan('a', '2026-03-11'), plan('l', '2026-03-12', { sport: 'run' })])), { a: 'A', b: 'B' });
+  assert.deepEqual(keys(go([plan('b', '2026-03-13')], { logs: [{ date: '2026-03-09', plan: { key: 'A' } }] })), { b: 'B' });
+  assert.deepEqual(keys(go([plan('n', '2026-03-17')], { monday: '2026-03-16', logs: [{ date: '2026-03-09', plan: { key: 'A' } }] })), { n: 'A' });
+  assert.deepEqual(keys(go([plan('o', T, { off: true }), plan('m', '2026-03-09', { missed: true }), plan('k', T, { exercises: [{ name: 'x' }] }), plan('w', T), plan('z', '2026-03-12')], { trained: ['w'] })), { z: 'A' });
+  assert.deepEqual(keys(go([1, 2, 3].map(i => plan('p' + i, '2026-03-1' + i)), { perWeek: 1 })), { p1: 'A', p2: 'B', p3: 'C' }); eq(Object.keys(go([1, 2, 3, 4].map(i => plan('p' + i, '2026-03-1' + i)))).length, 4);
+});
+test('Kraft: Dauer aus dem Kalender', () => {
+  const s = K.weekOf(K.athlete({ setup: { level: 3, equipment: ['kh', 'gym'] }, season: null, today: T, perWeek: 2 }), T).sessions[0], full = estimateMinutes(s), n = x => x.items.filter(i => i.part === 'main').reduce((a, i) => a + i.sets, 0), before = JSON.stringify(s);
+  for (const min of [60, 45, 40, 30]) { const f = K.fit(s, { dur: min * 60 }); assert.ok(estimateMinutes(f) <= Math.max(min + 2, 25), `${min}: ${estimateMinutes(f)}`); assert.ok(f.items.filter(i => i.part === 'main').length >= 3); assert.ok(['warm', 'main', 'cool'].every(p => f.items.some(i => i.part === p))); }
+  eq(estimateMinutes(K.fit(s, { dur: 7200 })), full); eq(estimateMinutes(K.fit(s)), full); eq(JSON.stringify(s), before); assert.ok(n(K.fit(s, { adapt: { kind: 'light' } })) <= n(s) * 0.7); eq(n(K.fit(s, { adapt: { kind: 'keep' } })), n(s));
 });
 test('Kraft: Gewicht', () => {
   const it = { exId: 'goblet', sets: 3, reps: 8 }, last = (reps, kg, rpe, at = 100) => ({ at, rpe, sets: reps.map(r => ({ reps: r, kg })) }), w = (...a) => K.suggestion(it, last(...a)).weight;
