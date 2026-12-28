@@ -781,23 +781,23 @@ export class Store {
     const hours = numIn(b.hours, 0.5, 40);
     if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
     await this.checkMax(hours);
-    const goal = await this.db.get('goal'), focus = cleanFocus(b.focus), pain = focus ? text(b.pain, 500) : ''; // focus null: ältere App, dann wählt die App die Übungen
+    const goal = await this.db.get('goal'), focus = cleanFocus(b.focus), note = focus ? text(b.note, 500) : ''; // focus null: ältere App, dann wählt die App die Übungen
     if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
-    if (pain && b.painOk !== true) throw new BadRequest('Bitte stimme zu, dass deine Beschwerden an Anthropic gehen.');
+    if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
     if (aiBudget !== null && usd >= aiBudget) return fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern.');
     const used = await this.db.get('ki');
     const n = used?.date === today ? used.n : 0;
     if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
     if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
-    const job = this.runDraft({ monday: b.monday, hours, dates, goal, focus, pain, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
+    const job = this.runDraft({ monday: b.monday, hours, dates, goal, focus, note, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
     this.job = job;
     if (b.async === true) { job.catch(e => console.error(e?.stack)); this.ctx.waitUntil?.(job.catch(() => {})); return json({ ok: true, running: true }); }
     const d = await job;
     return d.state === 'ready' ? json({ ok: true, ...await this.draftView(d) }) : fail(502, 'ai', d.message);
   }
 
-  async runDraft({ monday, hours, dates, goal, focus, pain, used }) {
+  async runDraft({ monday, hours, dates, goal, focus, note, used }) {
     const epoch = this.epoch, at = this.now();
     const put = async d => { if (epoch === this.epoch) await this.db.put('entwurf', d); return d; };
     await this.db.put({ ki: used, entwurf: { state: 'running', monday, hours, at } });
@@ -807,7 +807,7 @@ export class Store {
       const draft = await weekDraft({ ...ask, input, dates, ids: frame && frame.all.map(e => e.id) });
       let units = this.cleanUnits(list(draft.units, 20).map(u => (isObj(u) ? { ...u, exercises: undefined, ex: u.exercises } : u)), dates, null, true), check = {};
       units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
-      if (frame) ({ units, check } = await this.coach({ units, frame, first, focus, pain, ask }));
+      if (frame) ({ units, check } = await this.coach({ units, frame, first, focus, note, ask }));
       else units = units.map(({ ex, ...u }) => u); // Kraftübungen wählt die App
       return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units, own, style: goal.style || '', phase, ...check });
     } catch (e) {
@@ -817,17 +817,17 @@ export class Store {
     }
   }
 
-  // Prüft die Übungen der Krafteinheiten. Bei Beschwerden sieht sie ein zweiter KI-Aufruf durch. Klappt er nicht, fallen die Krafteinheiten weg statt ungeprüft zu bleiben.
-  async coach({ units, frame, first, focus, pain, ask }) {
+  // Prüft die Übungen der Krafteinheiten. Mit Freitext (Beschwerden, Ergänzungen zum Krafttraining) sieht sie ein zweiter KI-Aufruf durch. Klappt er nicht, fallen die Krafteinheiten weg statt ungeprüft zu bleiben.
+  async coach({ units, frame, first, focus, note, ask }) {
     const minutes = (ex, extra = []) => coachedMinutes(ex, id => extra.find(e => e.id === id) || frame.find(id)) * 60, notes = [];
     const power = units.filter(u => u.sport === 'strength'), rest = units.filter(u => u.sport !== 'strength').map(({ ex, ...u }) => u);
-    const back = (l, check = {}) => ({ units: [...rest, ...l.map(({ ex, ...u }) => u)].sort((a, b) => a.date.localeCompare(b.date)), check: { focus, pain, notes, ...check } });
+    const back = (l, check = {}) => ({ units: [...rest, ...l.map(({ ex, ...u }) => u)].sort((a, b) => a.date.localeCompare(b.date)), check: { focus, note, notes, ...check } });
     let ready = power.map((u, i) => { const exercises = fitCoached(u.ex, frame, first + i); return { ...u, exercises, dur: exercises.length ? minutes(exercises) : u.dur }; }).filter(u => u.exercises.length);
     if (ready.length < power.length) notes.push('Eine Krafteinheit hatte keine passenden Übungen und fehlt deshalb im Entwurf.');
-    if (!pain) return back(ready);
-    if (rest.length) notes.push('Die Ausdauereinheiten berücksichtigen deine Beschwerden nicht. Lass weg, was wehtut.');
-    if (!ready.length) { notes.push('Es ist keine Krafteinheit geplant. Deine Beschwerden gingen deshalb nicht an die KI.'); return back(ready); }
-    const input = { beschwerden: pain, ...strengthInput(frame, first, focus), einheiten: ready.map((u, i) => ({ nr: i + 1, minuten: u.dur / 60, übungen: u.exercises.map(e => ({ id: e.id, name: e.name, part: e.part, sets: e.sets, reps: e.count || 0, seconds: e.time || 0, rest: e.rest })) })) };
+    if (!note) return back(ready);
+    if (rest.length) notes.push('Dein Text gilt nur fürs Krafttraining. Hast du Beschwerden, lass beim Schwimmen, Rad und Laufen weg, was wehtut.');
+    if (!ready.length) { notes.push('Es ist keine Krafteinheit geplant. Dein Text ging deshalb nicht an die KI.'); return back(ready); }
+    const input = { angaben: note, ...strengthInput(frame, first, focus), einheiten: ready.map((u, i) => ({ nr: i + 1, minuten: u.dur / 60, übungen: u.exercises.map(e => ({ id: e.id, name: e.name, part: e.part, sets: e.sets, reps: e.count || 0, seconds: e.time || 0, rest: e.rest })) })) };
     let r;
     try { r = await physioCheck({ ...ask, input, ids: input.übungen.map(e => e.id), nrs: ready.map((_, i) => i + 1) }); } catch (e) {
       if (!(e instanceof AiError)) throw e;

@@ -166,7 +166,7 @@ const sets = list => {
 function swapSheet() {
   const live = shown.list === 'run', s = live ? wo : ctx.s, items = s.items, it = live ? items[wo.i] : shown.it;
   const alts = slotAlternatives(it, me(), equipmentOf(s), items.map(x => x.exId));
-  F.openSheet('Übung tauschen', `<p class="soft">Statt ${esc(byId[it.exId].name)}. ${s.quick ? 'Gilt nur für dieses Training.' : s.coach ? 'Gilt nur für diese Einheit.' : 'Der Tausch gilt auch für die nächsten Wochen.'}</p>${it.why ? '<p class="banner">Diese Übung kommt aus der Prüfung wegen deiner Beschwerden. Eine andere ist nicht geprüft.</p>' : ''}${F.ERR}<div class="stack">${alts.map(a => `<button class="btn line left" data-k="swapto" data-id="${a.id}"><span>${esc(a.name)}<br><span class="soft small">${esc(EQUIPMENT[a.eq])}, ${esc(LEVELS[a.level])}</span></span></button>`).join('') || '<p>Mit deiner Ausrüstung gibt es keine andere passende Übung.</p>'}</div>`);
+  F.openSheet('Übung tauschen', `<p class="soft">Statt ${esc(byId[it.exId].name)}. ${s.quick ? 'Gilt nur für dieses Training.' : s.coach ? 'Gilt nur für diese Einheit.' : 'Der Tausch gilt auch für die nächsten Wochen.'}</p>${it.why ? '<p class="banner">Diese Übung kommt aus der Prüfung mit deinen Angaben. Eine andere ist nicht geprüft.</p>' : ''}${F.ERR}<div class="stack">${alts.map(a => `<button class="btn line left" data-k="swapto" data-id="${a.id}"><span>${esc(a.name)}<br><span class="soft small">${esc(EQUIPMENT[a.eq])}, ${esc(LEVELS[a.level])}</span></span></button>`).join('') || '<p>Mit deiner Ausrüstung gibt es keine andere passende Übung.</p>'}</div>`);
 }
 async function swapTo(id, b) {
   const ex = byId[id], live = shown.list === 'run';

@@ -94,7 +94,7 @@ Früher lief die App unter `https://dein-github-name.github.io/formwerk/`. Dort 
 
 ## KI-Trainingsplan (freiwillig, kostet Geld)
 
-Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent je Entwurf, mit Prüfung bei Beschwerden etwas mehr (geschätzt). Unter „Mehr“ siehst du die ungefähren Kosten des Monats und kannst eine Grenze setzen.
+Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent je Entwurf, mit Text zu Beschwerden oder Ergänzungen etwas mehr (geschätzt). Unter „Mehr“ siehst du die ungefähren Kosten des Monats und kannst eine Grenze setzen.
 
 1. Öffne **platform.claude.com** und lege ein Konto an. Es ist getrennt von einem Konto bei claude.ai.
 2. Lade unter **Billing** ein kleines Guthaben auf, zum Beispiel 5 US-Dollar. Schalte automatisches Aufladen nicht ein, dann kann nie mehr als das Guthaben weg sein.
