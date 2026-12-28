@@ -206,6 +206,22 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 
+// ---------- Wettkämpfe A, B und C ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const s = await normal(), page = await open(s, { width, theme }), tag = `abc-${width}-${theme}`; await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.click('[data-cal=season]');
+  const save = async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); }, chosen = () => page.locator('#sheet [name=prio]:checked').evaluateAll(l => l.map(x => x.value).join());
+  const pick = async p => { const c = page.locator(`#sheet .chip:has([value=${p}])`); await c.evaluate(e => e.scrollIntoView({ block: 'center' })); await c.click(); }; // sonst liegt der Knopf unter der festen Leiste
+  const add = async (name, days, p) => { await page.click('[data-act=race]'); await page.waitForTimeout(320); await page.fill('#sheet [name=name]', name); await page.fill('#sheet [name=date]', addDays(T, days)); if (p) await pick(p); };
+  await add('Eins <b>', 90); await step(`${tag}: erster ist A`, async () => assert.equal(await chosen(), 'A')); await inspect(page, `${tag}-fenster`); await save();
+  await add('Zwei', 160); await step(`${tag}: zweiter wird gewählt`, async () => { assert.equal(await chosen(), ''); await page.click('#sheet .btn.main'); assert.match(await page.locator('#sheet .error').innerText(), /A, B oder C/); }); await pick('A'); await save();
+  await add('Drei', 40, 'B'); await save(); await add('Vier', 50, 'C'); await save();
+  await step(`${tag}: Rollen`, () => has(page, /Drei[^]*B-Wettkampf\s+Wettkampfwoche wird leichter[^]*Vier[^]*C-Wettkampf\s+Plan ändert sich nicht[^]*Eins <b>[^]*A-Wettkampf\s+Plan läuft darauf zu[^]*Zwei[^]*A-Wettkampf\s+Plan läuft darauf zu[^]*Wochen bis Eins <b>[^]*B-Wettkampf, leichtere Woche[^]*Tapering[^]*Wettkampfwoche[^]*Wochen bis Zwei[^]*Erholung[^]*Tapering/)); await inspect(page, `${tag}-plan`);
+  await page.click('[data-race]:has-text("Eins")'); await page.waitForTimeout(320); await step(`${tag}: erster bleibt A`, async () => assert.equal(await chosen(), 'A')); await page.click('#sheet [data-act=close]'); await page.waitForTimeout(300);
+  await add('Fünf', 91, 'A'); await save(); await step(`${tag}: gleiche Woche`, () => has(page, /Fünf[^]*⚠️ Der Plan lässt ihn aus: „Eins <b>“ ist in derselben Woche/)); await inspect(page, `${tag}-hinweis`);
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Athletenprofil ----------
 for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
   if (!mine()) continue;
@@ -243,7 +259,7 @@ for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
   await page.click('[data-act=seasonview]');
   const race = async (name, days, times) => {
     await page.click('[data-act=race]'); await page.waitForTimeout(320); await page.click('#sheet .chip:has-text("Mitteldistanz")'); await fill({ name, date: addDays(T, days), peak: '18' });
-    if (times) { await page.click('#sheet summary'); await inspect(page, `${tag}-zielzeiten`); await fill(times); } await ok();
+    if (times) { await page.click('#sheet summary'); await inspect(page, `${tag}-zielzeiten`); await fill(times); } await page.locator('#sheet .chip:has([value=A])').evaluate(e => e.scrollIntoView({ block: 'center' })); await page.click('#sheet .chip:has([value=A])'); await ok();
   };
   await step('Zwei Hauptwettkämpfe', async () => {
     await race('Frühlingsrennen', 100, { t_total: '5:00', t_run: '1:45:30' }); await race('Sommerrennen', 163);

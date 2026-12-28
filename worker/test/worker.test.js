@@ -452,6 +452,15 @@ await test('Saison: Wettkampf und Wochenziel', async () => {
   const x = (await s.get('/v1/export')).data; eq(x.races.length, 1); eq(x.weekTargets.length, 1);
   r = await s.post('/v1/race', { delete: race.id }); eq(r.data.summary.season.main, null);
 });
+await test('Wettkampf A, B oder C', async () => {
+  const s = setup(), post = async b => (await s.post('/v1/race', { type: 'sprint', ...b })).data, by = (r, n) => r.summary.season.races.find(x => x.name === n), pick = x => [x.prio, x.main];
+  let r = await post({ name: 'Eins', date: addDays(T, 60), prio: 'A' }); r = await post({ name: 'Zwei', date: addDays(T, 130), prio: 'A' }); assert.deepEqual([pick(by(r, 'Eins')), pick(by(r, 'Zwei'))], [['A', true], ['A', true]]); eq(new Set(r.summary.season.weeks.map(w => w.race)).size, 2);
+  r = await post({ name: 'Drei', date: addDays(T, 25), prio: 'B' }); const three = by(r, 'Drei'); assert.deepEqual(pick(three), ['B', false]); eq(r.summary.season.weeks.filter(w => w.b === three.id).length, 1);
+  // Eine ältere App schickt nur „main“
+  r = await post({ id: three.id, name: 'Drei', date: three.date, main: false }); assert.deepEqual(pick(by(r, 'Drei')), ['B', false]); r = await post({ id: three.id, name: 'Drei', date: three.date, main: true }); assert.deepEqual(pick(by(r, 'Drei')), ['A', true]);
+  eq((await s.post('/v1/race', { type: 'sprint', name: 'X', date: addDays(T, 9), prio: 'D' })).status, 400); assert.deepEqual((await s.get('/v1/export')).data.races.map(x => x.prio), ['A', 'A', 'A']);
+  const old = s.storage.map.get('r:' + three.id); delete old.prio; old.main = false; await s.storage.put('r:' + three.id, old); assert.deepEqual(pick(by({ summary: (await s.get('/v1/summary')).data }, 'Drei')), ['C', false]);
+});
 await test('Athletenprofil', async () => {
   const s = setup(), put = b => s.call('PUT', '/v1/profile', b);
   eq((await s.get('/v1/summary')).data.profile, null);

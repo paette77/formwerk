@@ -51,7 +51,8 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Krafteinheiten aus einer Trainings-App ohne passende Uhr-Aktivität zählen zur Belastung mit Minuten × 1,5.
 - HRV und Ruhepuls zählen erst ab je 5 Basis-Werten.
 - Wurde noch nie Kraft trainiert, zählt die Zeit seit dem ersten Datentag für „Wiedereinstieg“.
-- Mehrere Hauptwettkämpfe: Der Saisonplan läuft der Reihe nach auf jeden zu, dazwischen 1 bis 3 Wochen Erholung, dann 85 % der zuvor erreichten Stunden.
+- Wettkämpfe A, B, C (`prio`, seit 1.15.1, vom Nutzer so gewünscht): A = Plan läuft darauf zu, B = nur die Wettkampfwoche hat 70 % der Stunden (`B_WEEK`, Annahme) und ersetzt eine Entlastungswoche direkt daneben, C = keine Änderung. `main` bleibt gespeichert und heißt A; ältere Einträge ohne `prio`: `main` ja = A, nein = C. Ohne A läuft der Plan auf den nächsten zu. Die KI erfährt nur den A-Wettkampf, eine B-Woche heißt dort „Entlastung“.
+- Mehrere A-Wettkämpfe: Der Saisonplan läuft der Reihe nach auf jeden zu, dazwischen 1 bis 3 Wochen Erholung, dann 85 % der zuvor erreichten Stunden.
 - Die Obergrenze aus dem Profil begrenzt Vorschläge; neue Wochenziele und KI-Stunden darüber lehnt der Server ab.
 - Zonen: Leistung nach Coggan, Puls und Laufpace nach Friel, Schwimmen als Abstand zur CSS (Annahme).
 - Anmeldung: endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr, höchstens 20 Geräte. Ändern von `APP_PASSWORD` beendet alle.

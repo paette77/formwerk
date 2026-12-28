@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -14,7 +14,7 @@ import { applyOption, restore } from './adapt.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.15.0';
+const VERSION = '1.15.1';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -116,13 +116,16 @@ function cleanPlan(b, today) {
     dur: Math.round(numIn(b.dur, 0, 86400) ?? 0), dist: Math.round(numIn(b.dist, 0, 1_000_000) ?? 0),
   };
 }
-function cleanRace(b, today) {
+function cleanRace(b, today, old) {
+  if (b.prio !== undefined && !PRIOS.includes(b.prio)) throw new BadRequest('Bitte A, B oder C wählen.');
   if (!goodDate(b.date, addDays(today, 400)) || b.date < addDays(today, -KEEP_SESSIONS)) throw new BadRequest('Dieses Datum ist nicht möglich.');
   if (!Object.hasOwn(RACE_TYPES, b.type)) throw new BadRequest('Bitte eine Distanz wählen.');
   const name = text(b.name, 80);
   if (!name) throw new BadRequest('Bitte einen Namen angeben.');
   const peak = numIn(b.peak, 1, 40) ?? RACE_TYPES[b.type].peak;
-  return { date: b.date, type: b.type, name, peak, main: b.main !== false, ...('goal' in b ? { goal: cleanTimes(b.goal) } : {}) };
+  // Ältere Apps schicken nur „main“. Das Feld bleibt, weil auch ältere Einträge und das Krafttraining damit rechnen.
+  const prio = PRIOS.includes(b.prio) ? b.prio : b.main !== false ? 'A' : ['B', 'C'].includes(old?.prio) ? old.prio : 'C';
+  return { date: b.date, type: b.type, name, peak, prio, main: prio === 'A', ...('goal' in b ? { goal: cleanTimes(b.goal) } : {}) };
 }
 function cleanGoal(b, old) {
   if (!Object.hasOwn(AIMS, b.aim)) throw new BadRequest('Bitte ein Ziel wählen.');
@@ -723,9 +726,9 @@ export class Store {
     const today = this.today();
     if (b.delete !== undefined) await this.db.delete('r:' + text(b.delete, 64));
     else {
-      const race = cleanRace(b, today);
       const id = text(b.id, 64);
       const old = id ? await this.db.get('r:' + id) : null;
+      const race = cleanRace(b, today, old);
       if (id && !old) throw new BadRequest('Diesen Wettkampf gibt es nicht mehr.');
       if (!old && Object.keys(await this.listAll('r:')).length >= 50) throw new BadRequest('Es sind schon zu viele Wettkämpfe eingetragen.');
       // Beginn und Ausgangsumfang werden einmal festgehalten, damit sich vergangene Wochenziele nicht verschieben.

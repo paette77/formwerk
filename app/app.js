@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.15.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.15.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -395,7 +395,16 @@ function findPlan(id) {
 // ---------- Saison ----------
 const RACES = { sprint: ['Sprint', 7], olympic: ['Olympisch', 9], middle: ['Mitteldistanz', 12], long: ['Langdistanz', 16], other: ['Andere', 8] };
 const PHASES = { recover: 'Erholung', base: 'Grundlage', build: 'Aufbau', taper: 'Tapering', race: 'Wettkampfwoche' };
-const phaseName = w => (w.easy && w.phase !== 'recover' ? 'Entlastung' : PHASES[w.phase]);
+const PRIO = { A: ['Hauptziel', 'Der Plan läuft darauf zu, mit Tapering davor und Erholung danach.'], B: ['Wichtig', 'Nur die Wettkampfwoche wird leichter, danach geht der Plan weiter.'], C: ['Training', 'Der Plan ändert sich nicht.'] };
+const prio = r => (PRIO[r.prio] ? r.prio : r.main === false ? 'C' : 'A'); // ältere Server kennen nur „main“
+// Was der Plan aus einem Wettkampf macht. warn: Er lässt einen A-Wettkampf aus.
+function raceRole(r, season) {
+  const p = prio(r), planned = season.weeks.some(w => (w.race ?? season.main) === r.id), monday = [...season.weeks].reverse().find(w => w.monday <= r.date)?.monday;
+  if (planned) return { text: p === 'A' ? 'Plan läuft darauf zu' : 'Plan läuft darauf zu, weil kein A-Wettkampf eingetragen ist' };
+  if (p === 'A') { const other = season.races.find(x => x.id !== r.id && prio(x) === 'A' && x.date >= monday && x.date <= r.date); return { warn: true, text: `Der Plan lässt ihn aus${other ? `: „${other.name}“ ist in derselben Woche` : ''}. Setze einen der beiden auf B oder C.` }; }
+  return { text: p === 'C' ? 'Plan ändert sich nicht' : season.weeks.some(w => w.b === r.id) ? 'Wettkampfwoche wird leichter' : 'Plan ändert sich hier nicht' };
+}
+const phaseName = w => (w.b ? 'B-Wettkampf, leichtere Woche' : w.easy && w.phase !== 'recover' ? 'Entlastung' : PHASES[w.phase]);
 const hours = sec => `${num(sec / 3600, sec % 3600 ? 1 : 0)} h`;
 const daysTo = date => Math.round((Date.parse(date + 'T12:00:00Z') - Date.parse(S.data.today + 'T12:00:00Z')) / 864e5);
 const countdown = date => { const n = daysTo(date); return n === 0 ? 'heute' : n === 1 ? 'morgen' : n > 0 ? `in ${n} Tagen` : 'vorbei'; };
@@ -404,13 +413,13 @@ function raceCard() {
   const r = mainRace();
   if (!r) return '';
   const w = S.data.season.weeks.find(x => x.monday <= S.data.today && daysTo(x.monday) > -7);
-  return card(`<div class="row"><p class="names"><span class="soft small">Nächster Wettkampf</span><br><b>${esc(r.name)}</b></p><p class="right small">${countdown(r.date)}${w ? `<br><span class="soft">${phaseName(w)}, Ziel ${hours(w.target)}</span>` : ''}</p></div>`);
+  return card(`<div class="row"><p class="names"><span class="soft small">Nächster ${prio(r) === 'A' ? 'A-' : ''}Wettkampf</span><br><b>${esc(r.name)}</b></p><p class="right small">${countdown(r.date)}${w ? `<br><span class="soft">${phaseName(w)}, Ziel ${hours(w.target)}</span>` : ''}</p></div>`);
 }
 function seasonView() {
   const s = S.data.season;
   if (!s) return card('<p class="soft">Der Saisonplan erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
   const main = mainRace(), planned = new Set(s.weeks.map(w => w.race ?? s.main)), upcoming = s.races.filter(r => r.date >= S.data.today);
-  const races = upcoming.map(r => `<li><button class="unit ${planned.has(r.id) ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)}${planned.has(r.id) ? ' · Plan läuft darauf zu' : ''}</span>${paceText(r) ? `<span class="soft small">${paceText(r)}</span>` : ''}</button></li>`).join('');
+  const races = upcoming.map(r => `<li><button class="unit ${planned.has(r.id) ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)} · ${prio(r)}-Wettkampf</span>${(x => `<span class="small ${x.warn ? '' : 'soft'}">${x.warn ? '⚠️ ' : ''}${esc(x.text)}</span>`)(raceRole(r, s))}${paceText(r) ? `<span class="soft small">${paceText(r)}</span>` : ''}</button></li>`).join('');
   const top = Math.max(1, ...s.weeks.map(w => Math.max(w.target, w.done)));
   const rows = id => s.weeks.filter(w => (w.race ?? s.main) === id).map(w => {
     const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
@@ -420,13 +429,14 @@ function seasonView() {
     + (main ? upcoming.filter(r => planned.has(r.id)).map((r, i) => card(`<div class="stack"><h2>Wochen bis ${esc(r.name)}</h2>${i ? '' : `<p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).${S.data.profile?.time?.max ? ` Deine Obergrenze: ${plain(S.data.profile.time.max)} h.` : ''}</p>`}<ul class="units">${rows(r.id)}</ul></div>`, 'wide names')).join('') : '');
 }
 function raceSheet(r = {}) {
-  const type = RACES[r.type] ? r.type : 'olympic';
+  const type = RACES[r.type] ? r.type : 'olympic', chosen = r.id ? prio(r) : S.data.season?.races.some(x => x.date >= S.data.today && prio(x) === 'A') ? '' : 'A'; // gibt es schon einen A-Wettkampf, soll bewusst gewählt werden
   openSheet(r.id ? 'Wettkampf ändern' : 'Wettkampf eintragen', `<form id="race" class="stack" data-id="${esc(r.id || '')}">
     <label class="field">Name<input name="name" type="text" maxlength="80" autocomplete="off" value="${esc(r.name || '')}" required></label>
     <label class="field">Tag<input name="date" type="date" value="${esc(r.date || '')}" required></label>
     <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
     <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${num(r.peak ?? RACES[type][1], (r.peak ?? 0) % 1 ? 1 : 0)}"></label>
-    <div class="chips"><label class="chip"><input type="checkbox" name="main" ${r.main === false ? '' : 'checked'}>Hauptwettkampf</label></div>
+    <fieldset><legend>Wie wichtig ist er?</legend><div class="chips">${Object.entries(PRIO).map(([k, [l]]) => `<label class="chip"><input type="radio" name="prio" value="${k}" ${k === chosen ? 'checked' : ''}>${k} · ${l}</label>`).join('')}</div>
+      ${Object.entries(PRIO).map(([k, [, t]]) => `<p class="soft small"><b>${k}</b> ${t}</p>`).join('')}<p class="soft small">Du kannst mehrere A-Wettkämpfe haben. Der Plan läuft der Reihe nach auf jeden zu.</p></fieldset>
     <details ${r.goal ? 'open' : ''}><summary>Zielzeiten (freiwillig)</summary>${timeFields(r.goal)}</details>
     <div class="foot">${ERR}<button class="btn main">Speichern</button>${r.id ? `<button type="button" class="btn t-red" data-act="racedel" data-id="${esc(r.id)}">Löschen</button>` : ''}</div></form>`);
 }
@@ -1145,7 +1155,7 @@ const views = {
         <p>Diese Grenzen sind eine Festlegung von Formwerk. Dass so eine Steuerung Verletzungen verhindert, ist nicht belegt: Bei 482 Nachwuchsfußballern half sie nicht. Häuften sich bei 25 Sportlern Erkrankungen, hatten sie meist ihre persönliche Belastungsgrenze überschritten. Bei 5.205 Läufern gab es mehr Überlastungsverletzungen, wenn ein Lauf mehr als 10 % länger war als der längste der letzten 30 Tage.</p>
         <p class="small">Quellen (PubMed): ${[['Dalen-Lorentsen 2021', '10.1136/bjsports-2020-103003'], ['Impellizzeri 2020', '10.1123/ijspp.2019-0864'], ['Foster 1998', '10.1097/00005768-199807000-00023'], ['Schuster Brandt Frandsen 2025', '10.1136/bjsports-2024-109380']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar.</p>
-        <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Nach einem Hauptwettkampf folgen ein bis drei Wochen Erholung, dann geht es auf den nächsten zu. Deine Obergrenze aus dem Profil gilt für jede Woche. Er ersetzt keinen Trainer.</p>
+        <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom A-Wettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Nach einem A-Wettkampf folgen ein bis drei Wochen Erholung, dann geht es auf den nächsten zu. In der Woche eines B-Wettkampfs sind es etwa 30 % weniger Stunden (eine Annahme), eine Entlastungswoche direkt daneben entfällt dafür. C-Wettkämpfe ändern nichts. Deine Obergrenze aus dem Profil gilt für jede Woche. Er ersetzt keinen Trainer.</p>
         <h3>Trainingsprinzip 80:20</h3><p>Dein Server zählt die geplanten Minuten beim Schwimmen, Radfahren und Laufen. Zone 1 und 2 und die Pausen zwischen Wiederholungen gelten als locker, Zone 3 bis 5 als intensiv. Bei Strecken ohne Zeitangabe schätzt er die Minuten. Kraft, selbst geplante und schon trainierte Einheiten zählen nicht mit. So rechnet nur der KI-Entwurf, für trainierte Einheiten gilt die Trainingsanalyse.</p>
         <p>In Studien trainieren Ausdauersportler meist zu einem großen Teil locker. Dass 80:20 schneller macht als andere Aufteilungen, ist nicht gesichert. Bei wenigen Stunden pro Woche bringt mehr Intensives ähnlich viel. Die Grenze zwischen locker und intensiv ist aus deinen Leistungswerten geschätzt, nicht gemessen.</p>
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung von Formwerk. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
@@ -1332,7 +1342,8 @@ const forms = {
   async race(f, btn) {
     const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
     if (peak !== null && !(peak >= 1 && peak <= 40)) { sheetErr().textContent = 'Bitte zwischen 1 und 40 Stunden angeben.'; return; }
-    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, main: d.has('main'), goal: readTimes(d) };
+    if (!d.get('prio')) { sheetErr().textContent = 'Bitte wähle A, B oder C.'; return; }
+    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, prio: d.get('prio'), main: d.get('prio') === 'A', goal: readTimes(d) };
     if (!body.goal) return;
     if (await submit(btn, sheetErr(), () => post('/v1/race', body))) closeSheet();
   },

@@ -578,6 +578,22 @@ export function startHours(cal, today) {
   const last = cal.filter(w => w.monday < mondayOf(today)).slice(-4);
   return last.length ? halfHours(last.reduce((s, w) => s + w.total, 0) / last.length / 3600) : 0;
 }
+// Wichtigkeit eines Wettkampfs: Auf A läuft der Plan zu, bei B wird nur die Wettkampfwoche leichter, C ändert nichts.
+// Bis 1.15.0 gab es nur „main“ (Hauptwettkampf ja oder nein): ja ist A, nein ist C.
+export const PRIOS = ['A', 'B', 'C'];
+export const prioOf = r => (PRIOS.includes(r.prio) ? r.prio : r.main ? 'A' : 'C');
+const EASY = 0.65; // Entlastungswoche
+const B_WEEK = 0.7; // Annahme: Anteil der üblichen Stunden in der Woche eines B-Wettkampfs
+// Macht die Woche leichter. Eine Entlastungswoche direkt daneben entfällt, sonst wären es zwei leichte Wochen hintereinander.
+function lighterWeek(weeks, i, id) {
+  const w = weeks[i];
+  if (!w || !['base', 'build'].includes(w.phase)) return; // Tapering und Erholung sind schon leicht
+  if (!w.easy) {
+    w.hours *= B_WEEK; w.easy = true;
+    for (const x of [weeks[i - 1], weeks[i + 1]]) if (x?.easy && !x.b && x.phase !== 'recover') { x.easy = false; x.hours /= EASY; }
+  }
+  w.b = id;
+}
 // prev: der Hauptwettkampf davor mit den dort erreichten Stunden.
 function proposal(race, n, { max, normal, prev }) {
   const { taper } = RACE_TYPES[race.type] || RACE_TYPES.other, peak = Math.min(race.peak, max || Infinity);
@@ -599,21 +615,21 @@ function proposal(race, n, { max, normal, prev }) {
     if (w.phase === 'race') w.hours = reached * 0.35;
     else if (w.phase === 'recover') w.hours = Math.min(peak, prev.reached * [0.4, 0.6, 0.7][w.nr]);
     else if (w.phase === 'taper') w.hours = reached * (taper === 1 ? 0.6 : w.left === 2 ? 0.7 : 0.55);
-    else if (w.easy) w.hours = reached * 0.65;
+    else if (w.easy) w.hours = reached * EASY;
     else w.hours = reached = Math.min(peak, base + step * idx++);
   }
   return { weeks, reached };
 }
 export function season({ races = [], targets = {}, cal, today, time = null }) {
-  const sorted = [...races].sort((a, b) => a.date.localeCompare(b.date)).map(r => ({ ...r, pace: paces(r.type, r.goal) }));
+  const sorted = [...races].sort((a, b) => a.date.localeCompare(b.date)).map(r => ({ ...r, prio: prioOf(r), pace: paces(r.type, r.goal) }));
   const next = sorted.filter(r => r.date >= today);
-  const main = next.find(r => r.main) || next[0];
+  const main = next.find(r => r.prio === 'A') || next[0];
   if (!main) return { races: sorted, main: null, weeks: [] };
   const known = Object.fromEntries(cal.map(w => [w.monday, w]));
   const { max, normal } = time || {}, weeks = [];
   let prev = null;
   // Alle Hauptwettkämpfe der Reihe nach, auch vergangene: Sonst verschöben sich nach dem ersten die Wochen des zweiten.
-  for (const race of main.main ? sorted.filter(r => r.main) : [main]) {
+  for (const race of main.prio === 'A' ? sorted.filter(r => r.prio === 'A') : [main]) {
     const raceMonday = mondayOf(race.date), after = prev && addDays(prev.monday, 7);
     if (after > raceMonday) continue; // zwei Wettkämpfe in einer Woche
     let start = race.start < raceMonday ? race.start : raceMonday;
@@ -621,10 +637,12 @@ export function season({ races = [], targets = {}, cal, today, time = null }) {
     if (linked) start = after;
     const plan = proposal(race, weeksBetween(start, raceMonday) + 1, { max, normal, prev: linked ? prev : null });
     prev = { type: race.type, monday: raceMonday, reached: plan.reached };
+    // B zählt ab der Woche, in der er eingetragen wurde, damit sich vergangene Wochenziele nicht verschieben.
+    for (const b of sorted) if (b.prio === 'B' && b.id !== race.id && b.date >= start && !(mondayOf(b.date) < b.start)) lighterWeek(plan.weeks, weeksBetween(start, mondayOf(b.date)), b.id);
     if (race.date < today) continue;
     plan.weeks.forEach((w, i) => {
       const monday = addDays(start, 7 * i), c = known[monday];
-      weeks.push({ monday, race: race.id, phase: w.phase, easy: !!w.easy, target: Math.round((targets[monday] ?? Math.min(max || Infinity, halfHours(w.hours))) * 3600), own: monday in targets, done: c?.total ?? 0, planned: c?.planTotal ?? 0 });
+      weeks.push({ monday, race: race.id, phase: w.phase, easy: !!w.easy, ...(w.b && { b: w.b }), target: Math.round((targets[monday] ?? Math.min(max || Infinity, halfHours(w.hours))) * 3600), own: monday in targets, done: c?.total ?? 0, planned: c?.planTotal ?? 0 });
     });
   }
   return { races: sorted, main: main.id, weeks: weeks.filter(w => w.monday >= cal[0].monday) }; // ältere Wochen kennt der Kalender nicht mehr

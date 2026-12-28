@@ -207,6 +207,22 @@ test('Zwei Hauptwettkämpfe', () => {
   eq(go(T, two, null, { '2026-03-16': 3 }).weeks[1].target, 3 * 3600);
   eq(go(T, [race('a', '2026-07-26', { base: 0 })], { normal: 12 }).weeks[0].target, 12 * 3600);
 });
+test('A-, B- und C-Wettkämpfe', () => {
+  const race = (id, days, prio, over = {}) => ({ id, date: M.addDays(T, days), type: 'middle', name: id, peak: 12, base: 8, start: M.mondayOf(T), prio, main: prio === 'A', ...over }), cal = M.calendar({ today: T, tz: TZ });
+  const go = (...races) => M.season({ races, cal, today: T }), h = s => s.weeks.map(w => w.target), a = race('a', 84, 'A'), z = race('z', 160, 'A'), plain = go(a, z);
+  assert.deepEqual([plain.main, [...new Set(plain.weeks.map(w => w.race))].join()], ['a', 'a,z']);
+  // C ändert nichts, B macht nur seine Woche leichter und ersetzt eine Entlastung direkt daneben
+  assert.deepEqual(h(go(a, z, race('c', 20, 'C'))), h(plain));
+  const b = go(a, z, race('b', 41, 'B')), i = plain.weeks.findIndex(w => w.monday === M.mondayOf(M.addDays(T, 41)));
+  assert.ok(b.weeks[i].target < plain.weeks[i].target || plain.weeks[i].easy); eq(b.weeks[i].b, 'b'); eq(b.weeks.filter(w => w.b).length, 1);
+  for (let d = 6; d < 180; d += 7) { const s = go(a, z, race('b', d, 'B')); s.weeks.forEach((w, n) => { const v = s.weeks[n + 1]; if (w.b || v?.b) assert.ok(!(w.easy && v?.easy && v.phase !== 'recover' && w.phase !== 'recover'), 'zwei leichte Wochen: ' + d); }); }
+  for (const d of [75, 84, 90, 160]) { const s = go(a, z, race('b', d, 'B')); assert.deepEqual(h(s), h(plain)); eq(s.weeks.some(w => w.b), false); } // Tapering, Wettkampfwoche, Erholung
+  assert.deepEqual(h(go(a, z, race('b', 27, 'B', { start: M.addDays(M.mondayOf(T), 70) }))), h(plain)); // Vergangenes verschiebt sich nicht
+  // Ohne A läuft der Plan auf den nächsten zu. Ältere Einträge kennen nur „main“.
+  eq(go(race('b', 60, 'B'), race('c', 90, 'C')).main, 'b');
+  assert.deepEqual([{ main: true }, { main: false }, {}, { main: false, prio: 'B' }].map(M.prioOf), ['A', 'C', 'C', 'B']);
+  assert.deepEqual(go(race('x', 84, undefined, { main: false }), z).weeks.at(-1).race, 'z');
+});
 test('Zielzeit in Tempo', () => {
   const t = P.cleanTimes({ total: 18000, swim: 2280, run: 6330, change: 390 }), p = P.paces('middle', t);
   eq(p.derived, 'ride'); eq(p.ride.sec, 9000); eq(p.ride.kmh, 36); eq(p.run.perKm, 300); eq(p.swim.per100, 120); eq(p.rest, 0);
