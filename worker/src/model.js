@@ -2,7 +2,7 @@
 import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
 import { adaptPlan } from './adapt.js';
-import { addChecks, analysisHints, balance, habits, progress, split, splitter, zoneGap } from './analysis.js';
+import { addChecks, analysisHints, balance, habits, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
 
 // ---------- Datum und Zeit ----------
 // Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
@@ -490,7 +490,7 @@ export const SPORTS = ['swim', 'ride', 'run', 'multi', 'strength', 'other'];
 // Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
 export const calendarSpan = today => ({ from: addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to: addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6) });
 // Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
-export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, today, tz, parts = split }) {
+export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, today, tz }) {
   const first = calendarSpan(today).from;
   return Array.from({ length: CALENDAR_WEEKS + CALENDAR_AHEAD }, (_, w) => {
     const monday = addDays(first, 7 * w);
@@ -500,7 +500,7 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, t
       // Kennung einer trainierten Einheit: „g“ und die Nummer von Garmin oder „s“ und die Nummer aus der Trainings-App.
       const units = list.map(a => {
         const twin = sportOf(a.type) === 'strength' && sessions.find(s => s.date === date && sameStrength(a, s, tz));
-        return { id: 'g' + a.id, rpe: (ratings['g' + a.id] || (twin && ratings['s' + twin.id]))?.rpe ?? null, split: parts(a), sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
+        return { id: 'g' + a.id, rpe: (ratings['g' + a.id] || (twin && ratings['s' + twin.id]))?.rpe ?? null, split: split(a), sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
       });
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of sessions) {
@@ -609,8 +609,10 @@ export function season({ races = [], targets = {}, cal, today, time = null }) {
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, aiBudget: null }; // aiBudget: Grenze für KI-Kosten im Monat in US-Dollar, null = keine
 
-export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, style = '', now, tz }) {
+export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, style = '', now, tz }) {
   const today = localDate(now, tz);
+  // Belastung und Analyse zählen nach den Pulszonen im Profil, sobald die Originaldatei gelesen ist.
+  const z = zones(profile?.perf), acts = ownZones(watchActs, pulse, z);
   const goals = { ...DEFAULT_SETTINGS, ...settings };
   const check = checks[today] || null;
   const rec = recovery(days, today, { checks, tz });
@@ -676,9 +678,7 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
     });
   }
 
-  const z = zones(profile?.perf);
-  const parts = splitter(pulse, z);
-  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, today, tz, parts });
+  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, today, tz });
   addChecks(cal);
   const plan = season({ races, targets, cal, today, time: profile?.time }), weeks = balance(cal, today), gaps = zoneGap(hr, z);
   const night = date => {
@@ -714,7 +714,7 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
     calendar: cal, season: plan,
     analysis: {
       weeks, hints: analysisHints({ cal, weeks, season: plan, races, gaps, style, today }), zoneGap: gaps,
-      progress: progress({ acts, split: parts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY, night }),
+      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY, night }), long: longOnes({ acts, pulse, today }),
     },
   };
 }

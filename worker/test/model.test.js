@@ -1,8 +1,11 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
 import * as A from '../src/adapt.js';
 import * as Y from '../src/analysis.js';
-import { readPulse } from '../src/fit.js';
-import { fitZip } from './helpers.js';
+import { readFile } from '../src/fit.js';
+import * as D from '../src/detail.js';
+import { withTargets } from '../src/session.js';
+import { zones as profileZones } from '../src/profile.js';
+import { fitZip, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
@@ -335,6 +338,7 @@ test('Gewohnheiten erst ab je fünf Nächten', () => {
   eq(run(4, 9)[0].sleep, null); assert.deepEqual(run(5, 0, 5).map(h => [h.key, h.without, h.sleep]), [['alc', 5, -50], ['late', 0, null]]); assert.deepEqual(run(0, 9), []);
   assert.deepEqual(Y.habits({ checks: { [T]: { alc: true } }, keys: [], night: () => null }), []);
 });
+const readPulse = async f => D.pulseSeconds(await readFile(f));
 await testAsync('Originaldatei: Sekunden je Puls', async () => {
   const run = [[0, 120], [1, 120], [2, 121], [10, 121], [200, 140], [201, null], [211, 141]], want = { 120: 2, 121: 9, 140: 1, 141: 1 };
   for (const o of [{}, { stored: true }, { big: true }]) assert.deepEqual(await readPulse(fitZip(run, o)), want, JSON.stringify(o));
@@ -342,12 +346,13 @@ await testAsync('Originaldatei: Sekunden je Puls', async () => {
   assert.deepEqual(await readPulse(fitZip([[0, null], [1, 5]])), {});
   for (const f of [new ArrayBuffer(0), new ArrayBuffer(50), fitZip(run, { name: 'x.gpx' }), fitZip(run, { cut: 20 })]) await assert.rejects(readPulse(f), e => e.kind === 'file');
 });
-test('Pulswerte nach dem Profil teilen', () => {
+test('Belastung und Verteilung nach dem Profil', () => {
   const today = '2026-03-10';
-  const zones = [{ key: 'lthrRun', rows: [{}, {}, { from: 141 }] }, { key: 'lthrRide', rows: [{}, {}, { from: 130 }] }], a = (type, o = {}) => ({ id: '1', date: today, type, dur: 1000, zones: [0, 0, 1000, 0, 0], ...o });
-  const sec = { 129: 200, 135: 500, 141: 300 }, f = Y.splitter({ [`${today}:1`]: { sec } }, zones);
+  const zones = [{ key: 'lthrRun', rows: [null, 121, 141, 150, 160].map(from => ({ from })) }, { key: 'lthrRide', rows: [null, 110, 130, 145, 155].map(from => ({ from })) }], a = (type, o = {}) => ({ id: '1', date: today, type, dur: 1000, zones: [0, 0, 1000, 0, 0], ...o });
+  const sec = { 129: 200, 135: 500, 141: 300 }, own = (x, z = zones) => Y.ownZones({ [today]: [x] }, { [`${today}:1`]: { sec } }, z)[today][0], f = x => Y.split(own(x));
+  assert.deepEqual(own(a('running')).zones, [0, 700, 300, 0, 0]); eq(M.trimp(own(a('running'))) < M.trimp(a('running')), true); // zählt auch für die Belastung
   assert.deepEqual(f(a('running')), { sec: 1000, hard: 300, own: true }); assert.deepEqual(f(a('road_biking')).hard, 800); assert.deepEqual(f(a('lap_swimming')).hard, 800);
-  assert.deepEqual(f(a('strength_training')), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { id: '2' })), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { dur: 5000, zones: [] })), null); assert.deepEqual(Y.splitter({ [`${today}:1`]: { sec } }, [])(a('running')).own, undefined);
+  assert.deepEqual(f(a('strength_training')), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { id: '2' })), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { dur: 5000, zones: [] })), null); eq(own(a('running'), []).own, undefined);
 });
 test('Pulszonen der Uhr gegen Profil', () => {
   const zones = [{ key: 'lthrRun', rows: [{}, {}, { from: 150 }] }, { key: 'lthrRide', rows: [{}, {}, { from: 143 }] }], z = f => Y.zoneGap({ floors: [95, 114, f, 152, 171] }, zones);
@@ -355,5 +360,54 @@ test('Pulszonen der Uhr gegen Profil', () => {
   const read = o => readZones([{ sport: 'DEFAULT', maxHeartRateUsed: 188, ...o }]); assert.deepEqual(read({ zone1Floor: 94, zone2Floor: 113, zone3Floor: 132, zone4Floor: 150, zone5Floor: 169 }).floors, [94, 113, 132, 150, 169]);
   eq(read({ zone1Floor: 94, zone2Floor: 90, zone3Floor: 132, zone4Floor: 150, zone5Floor: 169 }).floors, undefined); eq(read({}).floors, undefined);
   eq(readActs([{ activityId: 1, startTimeLocal: '2026-03-01 10:00:00', elevationGain: 120.4 }])['2026-03-01'][0].up, 120);
+});
+await testAsync('Originaldatei: alle Messwerte', async () => {
+  const rows = [{ t: 0, hr: 120, v: 3, w: 200, alt: 12.4, lat: -10.5, lon: 20.25, d: 0 }, { t: 1, hr: null, v: null, w: 0, alt: -3, lat: null, lon: null, d: 4 }];
+  for (const big of [false, true]) {
+    const [a, b] = await readFile(fitZip(rows, { big }));
+    assert.ok(Math.abs(a.lat + 10.5) < 1e-6 && Math.abs(a.lon - 20.25) < 1e-6); assert.deepEqual([a.hr, a.v, a.w, a.alt, a.d], [120, 3, 200, 12.4, 0]);
+    assert.deepEqual([b.hr, b.v, b.w, b.alt, b.lat, b.lon, b.d], [0, 4, 0, -3, null, null, 4]); // Tempo aus der Strecke
+  }
+  const s = D.fromStream(D.toStream(loop({ sec: 100, speed: () => 3 }))); eq(s.v.length, 20); eq(s.v[7], 3); eq(s.w, null);
+  const gap = D.fromStream(D.toStream([{ t: 0, hr: 120, v: 3, w: null }, { t: 10, hr: 130, v: 3, w: null }, { t: 100, hr: 140, v: 3, w: null }])); assert.deepEqual([gap.hr[0], gap.hr[1], gap.hr[2], gap.hr[3], gap.hr[20]], [120, 120, 130, null, 140]);
+  eq(D.toStream([]), null);
+});
+const streamOf = o => D.fromStream(D.toStream(loop(o)));
+test('Ausdauer bei langen Einheiten', () => {
+  const run = (o = {}) => D.drift(streamOf({ sec: 5400, speed: () => 3, hr: t => (t < 3000 ? 140 : 147), ...o }), 'run');
+  assert.deepEqual(run(), { pct: 5, hr: [140, 147], out: [333, 333] });
+  eq(run({ hr: () => 140 }).pct, 0); eq(run({ sec: 3500 }), null); // zu kurz
+  eq(run({ speed: t => (t % 1200 < 600 ? 2.4 : 3.6) }), null); // nicht gleichmäßig
+  eq(D.drift(streamOf({ sec: 7200, speed: () => 8 }), 'ride'), null); // ohne Watt
+  const ride = sec => D.drift(streamOf({ sec, speed: () => 8, watts: t => (t % 30 ? 180 : 0), hr: t => (t < (sec + 600) / 2 ? 130 : 136) }), 'ride'); eq(ride(7200).pct, 4.6); eq(ride(5000), null); eq(D.drift(null, 'run'), null);
+  const acts = { '2026-03-01': [{ id: '1', date: '2026-03-01', type: 'running', dist: 15000, up: 50, dur: 5400 }, { id: '2', date: '2026-03-01', type: 'running', dist: 15000, up: 400, dur: 5400 }] }, d = { drift: { pct: 5 } };
+  assert.deepEqual(Y.longOnes({ acts, pulse: { '2026-03-01:1': d, '2026-03-01:2': d }, today: '2026-03-10' }), [{ id: 'g1', date: '2026-03-01', sport: 'run', dur: 5400, pct: 5 }]);
+});
+test('Intervalle finden', () => {
+  const z = profileZones({ ftp: 250, runPace: 300 }), step = (o = {}) => ({ part: 'main', sport: 'ride', repeat: 5, seconds: 240, meters: 0, zone: 4, rest: 120, text: '', ...o });
+  // 15 Minuten einfahren, 5 × 4 Minuten, die letzte zu schwach
+  const on = t => (t >= 900 && t < 900 + 5 * 360 && (t - 900) % 360 < 240 ? Math.floor((t - 900) / 360) + 1 : 0);
+  const watts = t => { const k = on(t); return (k ? (k === 5 ? 210 : 250) : 140) + (t % 7) - 3; }, st = streamOf({ sec: 3600, speed: () => 8, watts, hr: t => (on(t) ? 160 : 125) });
+  const find = (steps, s = st, sport = 'ride', zz = z) => D.intervals(s, withTargets({ sport, steps }, zz), sport), r = find([step()]);
+  eq(r.list.length, 5); r.list.forEach((x, i) => assert.ok(Math.abs(x.start - (900 + i * 360)) <= 5, `Beginn ${i}`)); assert.deepEqual(r.list.map(x => x.state), ['ok', 'ok', 'ok', 'ok', 'low']); assert.ok(Math.abs(r.list[4].value - 210) <= 3); eq(r.list[0].hr, 160); eq(r.list[0].sec, 240);
+  eq(find([step({ seconds: 30 })]).reason, 'short'); eq(find([step()], st, 'ride', []).reason, 'target'); eq(find([step()], streamOf({ sec: 3600, speed: () => 8 })).reason, 'signal');
+  eq(find([step()], streamOf({ sec: 3600, speed: () => 8, watts: () => 240 })).reason, 'unclear'); eq(find([step()], streamOf({ sec: 3600, speed: () => 8, watts: () => 120 })).reason, 'unclear'); eq(find([step()], streamOf({ sec: 600, speed: () => 8, watts: () => 250 })).reason, 'unclear');
+  eq(find([step({ zone: 2 })]), null); eq(D.intervals(st, null, 'ride'), null); eq(find([step({ sport: 'swim' })], st, 'swim'), null);
+  // Laufen nach Strecke: 4 × 1000 m, die zweite zu langsam, die dritte zu schnell
+  const pace = [298, 330, 260, 298]; const laps = []; for (let i = 0; i < 900; i++) laps.push(2.6); for (const p of pace) { for (let i = 0; i < p; i++) laps.push(1000 / p); for (let i = 0; i < 120; i++) laps.push(2); } for (let i = 0; i < 600; i++) laps.push(2.6);
+  const w = find([step({ sport: 'run', repeat: 4, seconds: 0, meters: 1000, zone: 4 })], streamOf({ sec: laps.length, speed: t => laps[t] }), 'run'); assert.deepEqual(w.list.map(x => x.state), ['ok', 'low', 'high', 'ok']); w.list.forEach((x, i) => assert.ok(Math.abs(x.value - pace[i]) <= 4, `${x.value} statt ${pace[i]}`));
+});
+test('Strecke ohne Start, Ziel und private Orte', () => {
+  const track = loop({ sec: 3600, speed: () => 3 }), r = (p, t = track) => D.fromRoute(D.toRoute(t, p)), far = (a, b) => Math.hypot((a.lat - b.lat) * 111195, (a.lon - b.lon) * 111195 * Math.cos(a.lat * Math.PI / 180));
+  const all = r({ ends: 0 }); eq(all.length, 1); assert.ok(all[0].length > 350 && all[0].length <= 361); eq(all[0][1].t, 10); eq(all[0][1].hr, 140);
+  for (const ends of D.RADII) for (const q of r({ ends }).flat()) assert.ok(far(q, track[0]) > ends - 2 && far(q, track.at(-1)) > ends - 2, `${ends}`);
+  eq(D.toRoute(track, null), D.toRoute(track, { ends: 400 })); // ohne Einstellung gilt die Voreinstellung
+  const spot = track[1800], hidden = r({ ends: 0, places: [{ lat: spot.lat, lon: spot.lon, r: 800 }] }); eq(hidden.length, 2); assert.ok(hidden.flat().every(q => far(q, spot) > 798));
+  eq(D.toRoute(track, { on: false }), ''); eq(D.toRoute(loop({ sec: 200, speed: () => 1 }), { ends: 400 }), ''); eq(D.toRoute([], {}), ''); assert.deepEqual(D.fromRoute(''), []);
+  assert.ok(r({ ends: 0 }, loop({ sec: 30000, speed: () => 3 })).flat().length <= 1502); // lange Einheiten: gröber
+  // Einstellungen prüfen
+  const p = D.mergePrivacy(null, { add: { name: ' Test ', lat: '10.123456', lon: 20, r: 800 } }, 'a'); assert.deepEqual(p.places, [{ id: 'a', name: 'Test', lat: 10.12346, lon: 20, r: 800 }]); eq(p.rev, 2); eq(D.mergePrivacy(p, { on: true, ends: 400 }, 'b').rev, 2);
+  assert.deepEqual(D.showPrivacy(p), { on: true, ends: 400, places: [{ id: 'a', name: 'Test', r: 800 }] }); eq(D.mergePrivacy(p, { remove: 'a' }).places.length, 0);
+  for (const b of [{ ends: 300 }, { on: 'ja' }, { add: {} }, { add: { name: 'x', lat: 95, lon: 1, r: 400 } }, { add: { name: 'x', lat: null, lon: 1, r: 400 } }, { add: { name: 'x', lat: 1, lon: 1, r: 1 } }]) assert.throws(() => D.mergePrivacy(p, b, 'c'), e => /\S/.test(e.message), JSON.stringify(b));
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

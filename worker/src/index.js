@@ -2,7 +2,8 @@
 import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
-import { readPulse } from './fit.js';
+import { readFile } from './fit.js';
+import { DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, pulseSeconds, showPrivacy, STEP, toRoute, toStream } from './detail.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
@@ -11,13 +12,14 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.9.1';
+const VERSION = '1.10.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
 const SHOW_DAYS = 125; // so weit zurück rechnet die Übersicht
 const FILES = 5, FILES_GAP = 20000, FILE_TRIES = 3; // Originaldateien je Durchgang, Abstand der Durchgänge, Versuche je Datei
+const DETAIL = 2; // erhöhen, wenn aus den Originaldateien mehr gelesen wird: dann werden sie einmal neu geladen
 const AI_PER_DAY = 10; // Kostenbremse
 const DAY = 1440 * MIN;
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
@@ -191,7 +193,7 @@ export class Store {
   async fetch(request) {
     const url = new URL(request.url);
     try {
-      if (url.pathname === '/cron') { await this.refresh('cron'); await this.pulseSoon(); return json({ ok: true }); }
+      if (url.pathname === '/cron') { await this.refresh('cron'); await this.filesSoon(); return json({ ok: true }); }
       if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request, url);
       const access = await this.access(request, url);
       if (access.denied) return access.denied;
@@ -314,6 +316,8 @@ export class Store {
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
     'POST /v1/adapt': (q, b) => this.adapt(b),
+    'GET /v1/unit': q => this.unitDetail(q),
+    'POST /v1/privacy': (q, b) => this.savePrivacy(b),
     'POST /v1/rating': (q, b) => this.saveRating(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
@@ -352,7 +356,8 @@ export class Store {
       if (this.running) await this.running;
       await this.db.put('meta', { ...await this.meta(), paused: false, normVersion: 0, fullTries: 0, lastTry: 0 });
       // Auch Dateien, die bisher nicht zu lesen waren, noch einmal versuchen.
-      await this.deleteKeys(['puls', ...Object.entries(await this.listAll('h:')).filter(([, h]) => !h.sec).map(([k]) => 'h:' + k)]);
+      await this.db.delete('puls');
+      await this.putAll(Object.fromEntries(Object.entries(await this.listAll('h:')).filter(([, h]) => h.n).map(([k, { n, ...h }]) => ['h:' + k, h])));
       await this.db.deleteAlarm();
       await this.refresh('force');
       return json({ ok: true, summary: await this.summary() });
@@ -446,63 +451,117 @@ export class Store {
     if (gone.length) await this.deleteKeys(gone);
   }
 
-  // ---------- Pulsverlauf aus den Originaldateien ----------
+  // ---------- Originaldateien ----------
   // Läuft als eigener Aufruf (Alarm) in kleinen Portionen, weil der kostenlose Plan 50 Anfragen nach außen je Aufruf erlaubt.
-  // Unter „h:“ + Tag + „:“ + Garmin-Nummer stehen nur Sekunden je Pulswert oder die Zahl der Versuche.
-  pulseState(acts, pulse) {
-    const wanted = Object.values(acts).flat().filter(a => a.avgHr > 0 && a.dur >= 300 && ['swim', 'ride', 'run', 'multi'].includes(sportOf(a.type)));
-    const keys = new Set(wanted.map(a => `${a.date}:${a.id}`)), tries = a => pulse[`${a.date}:${a.id}`];
+  // Je Einheit (Tag + „:“ + Garmin-Nummer): „h:“ Sekunden je Pulswert und Pulsanstieg, „t:“ Verlauf ohne Ort, „g:“ Strecke ohne private Orte.
+  // In „h:“ steht auch, was gelesen ist: v = DETAIL, rev = Stand der Einstellungen zu privaten Orten, n = Fehlversuche.
+  async privacy() { return { ...DEFAULT_PRIVACY, ...await this.db.get('privat') }; }
+  fileState(acts, files, privacy) {
+    const wanted = Object.values(acts).flat().filter(a => a.dur >= 300 && ['swim', 'ride', 'run', 'multi'].includes(sportOf(a.type)));
+    const keys = new Set(wanted.map(a => `${a.date}:${a.id}`)), of = a => files[`${a.date}:${a.id}`];
+    const ready = a => of(a)?.v === DETAIL && (!privacy.on || of(a).rev === privacy.rev);
     return {
-      all: wanted.length, done: wanted.filter(a => tries(a)?.sec).length,
-      open: wanted.filter(a => !tries(a)?.sec && (tries(a)?.tries || 0) < FILE_TRIES).sort((a, b) => b.date.localeCompare(a.date)),
-      gone: Object.keys(pulse).filter(k => !keys.has(k)), // bei Garmin gelöscht oder verschoben
+      all: wanted.length, done: wanted.filter(ready).length,
+      open: wanted.filter(a => !ready(a) && (of(a)?.n || 0) < FILE_TRIES).sort((a, b) => b.date.localeCompare(a.date)),
+      gone: Object.keys(files).filter(k => !keys.has(k)), // bei Garmin gelöscht oder verschoben
     };
   }
-  async pulseSoon(state) {
+  async filesSoon(state) {
     if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
     const from = addDays(this.today(), -SHOW_DAYS);
-    const { open, gone } = state || this.pulseState(await this.listAll('a:', from), await this.listAll('h:', from));
+    const { open, gone } = state || this.fileState(await this.listAll('a:', from), await this.listAll('h:', from), await this.privacy());
     if ((open.length || gone.length) && (await this.db.getAlarm()) === null) await this.db.setAlarm(this.now() + 1000);
   }
   async alarm() {
-    try { await this.loadPulse(); } catch (e) { console.error(e?.stack); } // nur der Programmfehler, keine Werte
+    try { await this.loadFiles(); } catch (e) { console.error(e?.stack); } // nur der Programmfehler, keine Werte
   }
-  async loadPulse() {
+  // Verlauf und Strecke bleiben nur so lange, wie die App sie zeigen kann.
+  async dropOld(from) {
+    for (const prefix of ['t:', 'g:']) {
+      const old = [];
+      for (const k of (await this.db.list({ prefix, end: prefix + from, limit: 20 })).keys()) old.push(k);
+      if (old.length) await this.deleteKeys(old);
+    }
+  }
+  async deleteRoutes() {
+    for (;;) {
+      const keys = [...(await this.db.list({ prefix: 'g:', limit: 50 })).keys()];
+      if (!keys.length) return;
+      await this.deleteKeys(keys);
+    }
+  }
+  async loadFiles() {
     if (this.running) await this.running;
     const epoch = this.epoch, from = addDays(this.today(), -SHOW_DAYS);
     if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
-    const pulse = await this.listAll('h:', from), { open, gone } = this.pulseState(await this.listAll('a:', from), pulse);
+    const files = await this.listAll('h:', from), acts = await this.listAll('a:', from), { open, gone } = this.fileState(acts, files, await this.privacy());
     if (epoch !== this.epoch) return;
-    if (gone.length) await this.deleteKeys(gone.map(k => 'h:' + k));
+    for (const k of gone) await this.deleteKeys(['h:' + k, 't:' + k, 'g:' + k]);
+    await this.dropOld(from);
     const get = this.client();
-    for (const { id, date } of open.slice(0, FILES)) {
-      const key = `h:${date}:${id}`, tries = pulse[`${date}:${id}`]?.tries || 0;
+    for (const { id, date, type } of open.slice(0, FILES)) {
+      const at = `${date}:${id}`, key = 'h:' + at, old = { ...files[at], id, date }, n = old.n || 0;
       if (epoch !== this.epoch) return; // inzwischen wurde alles gelöscht
-      await this.db.put(key, { id, date, tries: tries + 1 }); // vorher zählen, falls eine Datei den Server überfordert
-      let sec = null, error = null;
-      try { sec = await readPulse(await get(PATHS.file(id), { raw: true })); } catch (e) { error = { kind: e.kind || 'other', status: e.status || 0 }; }
+      await this.db.put(key, { ...old, n: n + 1 }); // vorher zählen, falls eine Datei den Server überfordert
+      let samples = null, error = null;
+      try { samples = await readFile(await get(PATHS.file(id), { raw: true })); } catch (e) { error = { kind: e.kind || 'other', status: e.status || 0 }; }
+      let privacy, turn; // erst jetzt lesen: Neue private Orte gelten auch für laufende Abrufe
+      do { turn = this.privacyTurn; privacy = await this.privacy(); } while (turn !== this.privacyTurn);
       if (epoch !== this.epoch) return;
+      const save = (value, more = {}) => this.db.put({ [key]: value, puls: { error, at: this.now() }, ...more });
       // Sperre, Bremse oder Störung bei Garmin: Das liegt nicht an der Datei, also später weiter.
-      const save = value => this.db.put({ [key]: { id, date, ...value }, puls: { error, at: this.now() } });
       if (error && (['key', 'rate'].includes(error.kind) || (error.kind === 'other' && (!error.status || error.status >= 500)))) {
-        await save({ tries });
+        await save({ ...old, n });
         await this.db.setAlarm(this.now() + (error.kind === 'key' ? DAY : 60 * MIN));
         return;
       }
-      await save(error ? { tries: tries + 1 } : Object.keys(sec).length ? { sec } : { tries: FILE_TRIES }); // ohne Puls nicht noch einmal
+      if (error) { await save({ ...old, n: n + 1 }); continue; }
+      const stream = toStream(samples), route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
+      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), v: DETAIL, rev: privacy.rev },
+        { ...(stream ? { ['t:' + at]: { id, date, step: STEP, ...stream } } : {}), ...(route ? { ['g:' + at]: { id, date, points: route } } : {}) });
+      if (!route) await this.db.delete('g:' + at);
+      await saving;
     }
     if (open.length > FILES) await this.db.setAlarm(this.now() + FILES_GAP);
+  }
+  // Neue Einstellungen: Alle Strecken sofort löschen und mit den neuen privaten Orten neu lesen.
+  async savePrivacy(b) {
+    const old = await this.privacy(), next = mergePrivacy(old, b, crypto.randomUUID().slice(0, 8));
+    if (next.rev !== old.rev) {
+      await this.db.put('privat', next);
+      this.privacyTurn = (this.privacyTurn || 0) + 1; // laufende Abrufe lesen die Einstellungen neu
+      await this.deleteRoutes();
+      const reset = Object.entries(await this.listAll('h:')).filter(([, h]) => h.n || h.gps).map(([k, { n, gps, ...h }]) => ['h:' + k, h]);
+      await this.putAll(Object.fromEntries(reset));
+    }
+    return json({ ok: true, summary: await this.summary() });
+  }
+  // Eine trainierte Einheit im Detail. plan ist die Kennung der geplanten Einheit.
+  async unitDetail(q) {
+    const id = /^g(\d{1,20})$/.exec(q.get('id') || '')?.[1], date = q.get('date') || '';
+    if (!id || !goodDate(date, this.today())) throw new BadRequest('Diese Einheit gibt es nicht.');
+    const at = `${date}:${id}`, act = ((await this.db.get('a:' + date)) || []).find(a => a.id === id);
+    if (!act) return fail(404, 'notfound', 'Diese Einheit gibt es nicht.');
+    const [file, saved, track, privacy, profile, plan] = await Promise.all([this.db.get('h:' + at), this.db.get('t:' + at), this.db.get('g:' + at), this.privacy(), this.db.get('profile'), text(q.get('plan'), 64) ? this.db.get('p:' + text(q.get('plan'), 64)) : null]);
+    const sport = sportOf(act.type), z = zones(profile?.perf);
+    return json({
+      ready: file?.v === DETAIL, failed: (file?.n || 0) >= FILE_TRIES,
+      intervals: file?.v === DETAIL && plan ? intervals(fromStream(saved), withTargets(plan, z), sport) : null,
+      drift: sport === 'run' && act.up > act.dist * 0.015 ? null : file?.drift || null,
+      route: privacy.on ? fromRoute(track?.points) : [], routeState: !privacy.on ? 'off' : file?.v === DETAIL && file.rev === privacy.rev ? 'ready' : 'wait',
+      zones: z.find(x => x.key === (sport === 'run' ? 'lthrRun' : 'lthrRide'))?.rows.map(r => r.from) || null,
+    });
   }
 
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -SHOW_DAYS);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'), this.db.get('privat'),
     ]);
-    const files = this.pulseState(acts, pulse);
-    await this.pulseSoon(files);
+    const files = this.fileState(acts, pulse, { ...DEFAULT_PRIVACY, ...privat });
+    await this.filesSoon(files);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
@@ -513,7 +572,8 @@ export class Store {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
         ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }),
-        pulse: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien mit Puls
+        files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
+        privacy: showPrivacy(privat),
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
@@ -775,7 +835,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), pulseSeconds: await values('h:'), weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
       settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });

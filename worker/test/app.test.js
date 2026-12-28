@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activity, fakeAI, fitZip, PASSWORD, setup } from './helpers.js';
+import { activity, fakeAI, fitZip, loop, PASSWORD, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
@@ -362,6 +362,42 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await page.context().close();
 }
 
+// ---------- Einheit im Detail: Intervalle, Ausdauer, Strecke, private Orte ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const bend = l => l.map(q => ({ ...q, lat: q.lat + 0.004 * Math.sin((q.lon - 20) * 700), alt: 100 + Math.round(35 * Math.sin(q.d / 1100) + 12 * Math.sin(q.d / 300)) })); // erfundene Runde mit Kurven
+  const on = t => (t >= 900 && t < 900 + 5 * 360 && (t - 900) % 360 < 240 ? Math.floor((t - 900) / 360) + 1 : 0), wave = t => Math.sin(t / 90);
+  const hard = bend(loop({ sec: 3900, speed: t => (on(t) ? (on(t) === 5 ? 3.0 : 3.4) : 2.4) + wave(t) * 0.05, hr: t => (on(t) ? 164 : 132) + Math.round(wave(t) * 5) }));
+  const ride = bend(loop({ sec: 9000, speed: t => 8 + wave(t) * 2, watts: t => Math.round(180 + wave(t) * 25), hr: t => Math.round((t < 4800 ? 134 : 143) + wave(t) * 5) }));
+  const acts = [activity(1, T, '05:00', 'running', 65, { distance: 10600 }), activity(2, addDays(T, -1), '09:00', 'road_biking', 150, { distance: 72000 }), activity(3, addDays(T, -1), '18:00', 'running', 20, { distance: 3000 })];
+  const s = setup({ iso: ISO, garmin: { acts, files: { 1: fitZip(hard), 2: fitZip(ride), 3: fitZip([[0, 130], [600, 130]]) } } }), page = await open(s, { width, theme }), tag = `detail-${width}-${theme}`;
+  const st = (part, repeat, seconds, zone, rest = 0) => ({ part, sport: 'run', repeat, seconds, meters: 0, zone, rest, text: '' }), text = sel => page.innerText(sel), tab = t => page.click(`#tabs [data-tab=${t}]`);
+  await s.call('PUT', '/v1/profile', { perf: { runPace: 300, ftp: 240, lthrRun: 165, lthrRide: 160 } });
+  await s.storage.put('p:iv', { id: 'iv', date: T, sport: 'run', name: 'Intervalle <b>', note: '', dist: 0, dur: 3900, created: 1, steps: [st('warmup', 1, 900, 1), st('main', 5, 240, 4, 120), st('cooldown', 1, 900, 1)] });
+  await page.goto(HOME); await settle(page); await tab('home'); await page.click('#main [data-unit=g1]'); await step(`${tag}: noch nicht ausgewertet`, () => page.waitForFunction(() => /noch nicht ausgewertet/.test(document.querySelector('#detail')?.textContent)));
+  await page.click('#sheet [data-act=close]'); await s.alarm(); await page.reload(); await settle(page); await tab('home');
+  await page.click('#main [data-unit=g1]'); await page.waitForSelector('#route svg'); await page.waitForTimeout(320);
+  await step(`${tag}: Intervalle`, async () => { assert.match(await text('#detail'), /4 von 5 im Zielbereich[^]*zu langsam[^]*Strecke[^]*Start und Ziel sind ausgeblendet/); assert.equal(await page.locator('.reps tr').count(), 6); assert.ok(await page.locator('[data-route] .rep').count() >= 3); });
+  await inspect(page, `${tag}-oben`); await page.evaluate(() => document.querySelector('#route').scrollIntoView()); await inspect(page, `${tag}-strecke`);
+  await page.click('[data-route-mode=v]'); await step(`${tag}: Tempo`, async () => assert.match(await text('#route'), /über \d:\d\d[^]*min\/km/)); const b = await page.locator('[data-route] svg').boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 3);
+  await step(`${tag}: Punkt antippen`, async () => assert.match(await text('[data-readout]'), /km · nach \d+:\d\d · Puls 1\d\d · \d:\d\d min\/km · Höhe/)); await inspect(page, `${tag}-tempo`);
+  await step(`${tag}: nichts auf dem Gerät`, async () => assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('\\"lon\\"')));
+  await page.click('#sheet [data-act=close]'); await tab('stats'); await step(`${tag}: lange Einheiten`, () => has(page, /Ausdauer bei langen Einheiten[^]*Rad, 9\. März[^]*\+\d,\d %/)); await inspect(page, `${tag}-analyse`);
+  await page.click('#main [data-unit=g2]'); await page.waitForSelector('#route svg'); await page.click('[data-route-mode=w]'); await step(`${tag}: Ausdauer`, async () => assert.match(await text('#detail'), /Dein Puls ist etwas gestiegen[^]*1\. Hälfte[^]*W[^]*höher[^]*Watt/)); await page.waitForTimeout(320); await inspect(page, `${tag}-rad`); await page.click('#sheet [data-act=close]');
+  await tab('cal'); await page.click('#main [data-unit=g3]'); await step(`${tag}: ohne Strecke`, () => page.waitForFunction(() => /Keine Strecke/.test(document.querySelector('#detail')?.textContent))); await page.click('#sheet [data-act=close]');
+  page.net.down = true; await page.click('#main [data-unit=g1]'); await step(`${tag}: offline`, () => page.waitForFunction(() => /nicht anzeigen/.test(document.querySelector('#detail')?.textContent))); await page.click('#sheet [data-act=close]'); page.net.down = false;
+  // Private Orte
+  await tab('more'); await page.click('[data-act=privat]'); await page.waitForTimeout(320); await inspect(page, `${tag}-privat`); await page.click('[data-act=placenew]'); await page.click('#place .btn.main'); await step(`${tag}: Name fehlt`, async () => assert.match(await text('#sheet .error'), /Namen/));
+  await page.fill('#place [name=name]', 'Zuhause <b>'); await page.fill('#place [name=spot]', 'irgendwo'); await page.click('#place .btn.main'); await step(`${tag}: Koordinaten unlesbar`, async () => assert.match(await text('#sheet .error'), /Koordinaten/));
+  await page.context().grantPermissions([]); await page.click('[data-act=locate]'); await step(`${tag}: Standort nicht erlaubt`, () => page.waitForFunction(() => /nicht erlaubt|nicht zu finden/.test(document.querySelector('#sheet .error')?.textContent)));
+  await page.context().grantPermissions(['geolocation']); await page.context().setGeolocation({ latitude: 10.01234, longitude: 20.01234 }); await page.click('[data-act=locate]'); await step(`${tag}: Standort`, () => page.waitForFunction(() => document.querySelector('#place [name=spot]').value === '10.01234, 20.01234')); await inspect(page, `${tag}-ort`);
+  await page.fill('#place [name=spot]', '10,01234, 20,01234'); await page.selectOption('#place [name=r]', '800'); await page.click('#place .btn.main'); await page.waitForSelector('[data-act=placedel]');
+  await step(`${tag}: Ort gespeichert`, async () => { assert.match(await text('#sheet'), /Zuhause <b> · Umkreis 800 m/); assert.deepEqual((await s.get('/v1/export')).data.privacy.places.map(p => [p.lat, p.lon, p.r]), [[10.01234, 20.01234, 800]]); assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('10.01234')); }); await inspect(page, `${tag}-orte`);
+  await page.click('[data-act=placedel]'); await page.waitForSelector('[data-act=placedel]', { state: 'detached' }); await page.selectOption('#privat [name=on]', '0'); await page.click('#privat .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step(`${tag}: Strecken aus`, async () => { const e = (await s.get('/v1/export')).data; assert.equal(e.routes.length, 0); assert.equal(e.privacy.on, false); }); await tab('cal'); await page.click('#main [data-unit=g1]'); await step(`${tag}: Strecken aus sichtbar`, () => page.waitForFunction(() => /Strecken speicherst du nicht/.test(document.querySelector('#detail')?.textContent))); await page.click('#sheet [data-act=close]');
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Morgen-Check ausfüllen und Plan anpassen ----------
 async function answer(page, o = {}) { for (const [k, v] of Object.entries({ energy: 4, sleep: 4, muscles: 4, calm: 4, drive: 4, ...o })) await page.check(`[name=q_${k}][value="${v}"]`); }
 for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark']]) {
@@ -420,7 +456,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   for (const a of list) if (a.averageHR) s.garmin.files[a.activityId] = fitZip(Array.from({ length: a.duration / 10 }, (_, i) => [i * 10, i % 10 < 8 ? 130 : 150]));
   for (let i = 0; i < 12; i++) await s.alarm();
   await page.reload(); await settle(page); await page.click('#tabs [data-tab=stats]'); await step(`${tag}: nach Profil`, async () => { await has(page, /80 % locker, 20 % intensiv/); assert.doesNotMatch(await page.innerText('#main'), /Pulszonen deiner Uhr|oft intensiver/); }); await page.evaluate(() => document.querySelector('#main details').open = true); await inspect(page, `${tag}-profil`);
-  await page.click('#tabs [data-tab=more]'); await step(`${tag}: Stand der Dateien`, () => has(page, /Pulsverlauf ausgewertet: 49 von 49 Einheiten\./));
+  await page.click('#tabs [data-tab=more]'); await step(`${tag}: Stand der Dateien`, () => has(page, /Aufzeichnungen ausgewertet: 49 von 50 Einheiten\./));
   await page.click('#tabs [data-tab=cal]'); await inspect(page, `${tag}-kalender`); await page.click('#main [data-unit=g301]'); await page.waitForTimeout(320); await inspect(page, `${tag}-schwimmen`); await page.click('#sheet [data-act=close]');
   assert.deepEqual(page.errors, []); await page.context().close();
 }

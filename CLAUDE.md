@@ -5,7 +5,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 ## Aufbau
 - `worker/`: Server (Cloudflare Worker + Durable Object `Store` mit SQLite). Keine Bibliotheken.
   - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
-  - `src/fit.js` Originaldatei einer Einheit: nur Sekunden je Pulswert
+  - `src/fit.js` Originaldatei einer Einheit auslesen · `src/detail.js` Verlauf, Intervalle, Ausdauer, Strecke und private Orte
   - `src/profile.js` Athletenprofil, Trainingszonen, Zieltempo · `src/input.js` Hilfen zum Prüfen von Eingaben · `src/auth.js` Anmeldeschlüssel und Cookie
   - `src/ai.js` Anfrage an die KI und Kosten · `src/session.js` Ablauf einer Einheit, eigene Werte je Zone, Abgleich mit dem Profil
   - `src/adapt.js` Plan an die Erholung anpassen: Stufen, leichtere Fassung, Verschieben, Original
@@ -16,7 +16,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung je Einheit, `h:` Sekunden je Pulswert, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung je Einheit, `h:` Sekunden je Pulswert und Stand der Originaldatei, `t:` Verlauf ohne Ort, `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -28,7 +28,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Ergebnisse der Trainingsanalyse), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Ergebnisse der Trainingsanalyse, Strecken, private Orte), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -65,8 +65,13 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Formverlauf: lineare Umrechnung auf denselben Puls über den Ruhepuls. Nach PubMed passte ein ähnlicher Wert bei 45 Freizeitläufern mittelstark zum Leistungstest (10.1519/JSC.0000000000000349). Nie als Leistungstest bezeichnen.
   - Gewohnheiten: ab je 5 Nächten mit und ohne Angabe, immer als Zusammenhang, nie als Ursache.
   - Anstrengung (1 bis 10) liegt unter `e:` und der Kennung der Einheit: `g` + Garmin-Nummer oder `s` + Nummer der Trainings-App.
-  - Originaldateien lädt der Alarm des Durable Object, 5 je Durchgang, höchstens 3 Versuche je Datei. Sie enthalten GPS: nie speichern, protokollieren oder anzeigen, nur die Sekunden je Pulswert behalten.
-  - Die Belastung (TRIMP) rechnet weiter mit den Pulszonen der Uhr. Ändert der Nutzer sie, verschiebt sich das Belastungsverhältnis für einige Wochen.
+  - Originaldateien lädt der Alarm des Durable Object, 5 je Durchgang, höchstens 3 Versuche je Datei. Sie enthalten GPS: Die Datei selbst nie speichern oder protokollieren.
+- Einheit im Detail (seit 1.10), alle Grenzen sind Annahmen und stehen in `detail.js`. Nur Anzeige, ändert nie den Plan, geht nie an die KI.
+  - Die Belastung (TRIMP) zählt nach den Pulszonen im Profil (`ownZones`), sobald die Originaldatei gelesen ist. Kraft und Einheiten ohne Datei oder Profilwert zählen nach der Uhr.
+  - Strecke: Bereiche um Start, Ziel (`ends`, Voreinstellung 400 m) und private Orte (`places`) nie speichern, nicht nur ausblenden. Koordinaten privater Orte nie in `GET /v1/summary`, weil die App sie auf dem Gerät speichert. Strecken lädt die App erst mit `GET /v1/unit` und nur in den Arbeitsspeicher. Kein Kartendienst.
+  - Ändern sich die Einstellungen, steigt `privat.rev`: Alle `g:` sofort löschen und neu lesen. `t:` und `g:` älter als 125 Tage löscht der Server. Liest der Server mehr aus den Dateien: `DETAIL` in `index.js` erhöhen.
+  - Intervalle: nur Rad mit Watt und Laufen, ab etwa 1 Minute, ab Zone 3. Heben sie sich nicht klar ab, gibt es keine Aussage.
+  - Ausdauer: Pulsanstieg im Verhältnis zu Tempo oder Leistung, Lauf ab 60, Rad ab 90 Minuten. Nach PubMed Zusammenhang mit der Marathonzeit bei 82.303 Freizeitläufern (10.1007/s40279-022-01680-5), kein Beweis. Hitze kann den Puls auch erhöhen.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

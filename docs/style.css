@@ -4,12 +4,14 @@
   --bg: #050913; --card1: #101a32; --card2: #0a1122; --line: rgba(148, 172, 230, .14); --track: rgba(148, 172, 230, .16);
   --text: #eef2fc; --soft: #a3aeca; --accent: #2F7BFF; --accent-text: #7fb0ff; --btn: #2467e4; --field: #0a1122;
   --green: #34DFA0; --yellow: #FFB547; --red: #FF6B7D; --green-t: #34DFA0; --yellow-t: #FFB547; --red-t: #FF8593;
+  --r0: #35599f; --r1: #3f73d0; --r2: #5c97f5; --r3: #97c0ff; --r4: #dbe9ff;
   --deep: #2F7BFF; --rem: #C05FD0; --light: #1FA6A0; --awake: #D08A2E; --bar: rgba(8, 13, 26, .92); --shade: rgba(0, 0, 0, .6);
 }
 [data-theme=light] {
   --bg: #eef2f9; --card1: #ffffff; --card2: #f9fbff; --line: rgba(20, 40, 90, .12); --track: rgba(20, 40, 90, .12);
   --text: #0c1428; --soft: #52607f; --accent: #2F7BFF; --accent-text: #1b58c9; --btn: #2467e4; --field: #ffffff;
   --green: #14b47a; --yellow: #e8940f; --red: #e5485d; --green-t: #0a7a50; --yellow-t: #8f5600; --red-t: #c02a40;
+  --r0: #8fb8f2; --r1: #5f97ea; --r2: #3474d8; --r3: #1c51a6; --r4: #0f2f66;
   --deep: #1F66E5; --rem: #A93DBA; --light: #00918B; --awake: #B86F10; --bar: rgba(255, 255, 255, .94); --shade: rgba(12, 20, 40, .45);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -177,3 +179,11 @@ button.unit { width: 100%; min-height: 44px; }
   .day { min-height: 260px; padding: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* Strecke: fünf Stufen einer Farbe */
+[data-route] path { fill: none; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; } [data-route] path.rep { stroke: var(--yellow); stroke-width: 9; opacity: .45; }
+[data-route] .r0 { stroke: var(--r0); } [data-route] .r1 { stroke: var(--r1); } [data-route] .r2 { stroke: var(--r2); } [data-route] .r3 { stroke: var(--r3); } [data-route] .r4 { stroke: var(--r4); }
+.spot { fill: var(--text); stroke: var(--card1); stroke-width: 2; } .hill { fill: var(--track); } .now { stroke: var(--soft); stroke-width: 1; } svg [hidden] { display: none; }
+.ramp { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; font-size: 13px; color: var(--soft); } .ramp i { display: block; height: 8px; margin-bottom: 4px; }
+.ramp i.r0 { background: var(--r0); } .ramp i.r1 { background: var(--r1); } .ramp i.r2 { background: var(--r2); } .ramp i.r3 { background: var(--r3); } .ramp i.r4 { background: var(--r4); }
+.reps th, .reps td { padding-left: 6px; }

@@ -8,27 +8,29 @@ const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
 const median = a => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 const pct = (part, all) => Math.round(part / all * 100);
 
-// Sekunden mit Puls und davon in Zone 3 bis 5 (Pulszonen der Uhr). Zeit unter Zone 1 zählt als locker.
+// Sekunden mit Puls und davon in Zone 3 bis 5. Zeit unter Zone 1 zählt als locker.
 // Fehlt der Puls für mehr als die Hälfte der Zeit, gibt es keine Aussage.
 export function split(act) {
   const zones = act.zones || [], sum = zones.reduce((n, z) => n + (z || 0), 0);
   if (!(act.dur > 0) || sum < act.dur / 2) return null;
-  return { sec: Math.round(Math.max(act.dur, sum)), hard: Math.round((zones[2] || 0) + (zones[3] || 0) + (zones[4] || 0)) };
+  return { sec: Math.round(Math.max(act.dur, sum)), hard: Math.round((zones[2] || 0) + (zones[3] || 0) + (zones[4] || 0)), ...(act.own ? { own: true } : {}) };
 }
-// Ab diesem Puls gilt eine Sportart als intensiv (Beginn von Zone 3 im Profil). Schwimmen und Mehrkampf nehmen den Wert vom Rad (Annahme).
-function hardFrom(zones, sport) {
+// Pulszonen einer Sportart aus dem Profil. Schwimmen und Mehrkampf nehmen die vom Rad (Annahme).
+function hrRows(zones, sport) {
   const keys = sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax'];
-  return ENDURANCE.includes(sport) ? keys.map(k => zones.find(z => z.key === k)?.rows[2]?.from).find(Boolean) || null : null;
+  return keys.map(k => zones.find(z => z.key === k)?.rows).find(r => r?.[2]?.from) || null;
 }
-// Teilt nach den gemessenen Pulswerten und dem Profil (own). Fehlen Datei oder Profilwert, zählen die Pulszonen der Uhr.
-export const splitter = (pulse, zones) => a => {
-  const sec = pulse[`${a.date}:${a.id}`]?.sec, from = sec && hardFrom(zones, sportOf(a.type));
-  if (from) {
-    const list = Object.entries(sec), sum = list.reduce((n, [, s]) => n + s, 0);
-    if (a.dur > 0 && sum >= a.dur / 2) return { sec: Math.round(Math.max(a.dur, sum)), hard: list.reduce((n, [hr, s]) => n + (+hr >= from ? s : 0), 0), own: true };
-  }
-  return split(a);
-};
+// Zeit je Zone nach den gemessenen Pulswerten und dem Profil (own). Fehlen Datei oder Profilwert, bleiben die Pulszonen der Uhr.
+export function ownZones(acts, pulse, zones) {
+  const rows = Object.fromEntries(ENDURANCE.map(s => [s, hrRows(zones, s)]));
+  return Object.fromEntries(Object.entries(acts).map(([date, l]) => [date, l.map(a => {
+    const sec = pulse[`${a.date}:${a.id}`]?.sec, r = sec && rows[sportOf(a.type)];
+    if (!r) return a;
+    const time = [0, 0, 0, 0, 0];
+    for (const [hr, s] of Object.entries(sec)) time[Math.max(0, r.findLastIndex(z => z.from === null || +hr >= z.from))] += s;
+    return a.dur > 0 && time.reduce((n, s) => n + s, 0) >= a.dur / 2 ? { ...a, zones: time, own: true } : a;
+  })]));
+}
 const merge = list => (list.length && list.every(Boolean) ? { sec: list.reduce((n, s) => n + s.sec, 0), hard: list.reduce((n, s) => n + s.hard, 0) } : null);
 const plannedHard = plan => { const i = intensity([plan]); return i ? 100 - i.easy : null; };
 // Kurze Wiederholungen: Der Puls steigt verzögert und zeigt sie zu locker an.
@@ -113,12 +115,12 @@ const PROGRESS = [
   { sport: 'run', fits: (a, type) => a.dur >= 1800 && a.dist > 0 && /run/.test(type) && !/trail|treadmill|indoor|virtual/.test(type) && !(a.up > a.dist * 0.015), value: a => a.dist / a.dur },
   { sport: 'ride', fits: (a, type) => a.dur >= 2700 && a.watts > 0 && /cycl|bik|rid/.test(type), value: a => a.watts },
 ];
-export function progress({ acts, split: parts = split, rest, races = [], today, weeks = 12 }) {
+export function progress({ acts, rest, races = [], today, weeks = 12 }) {
   if (!(rest > 0)) return [];
   const first = addDays(mondayOf(today), -7 * (weeks - 1)), raceDays = new Set(races.map(r => r.date));
   return PROGRESS.flatMap(({ sport, fits, value }) => {
     const all = Object.values(acts).flat().filter(a => a.date >= first && a.date <= today && !raceDays.has(a.date) && a.avgHr > rest + 20 && fits(a, String(a.type || '').toLowerCase()))
-      .filter(a => { const s = parts(a); return s && s.hard <= s.sec * 0.2; });
+      .filter(a => { const s = split(a); return s && s.hard <= s.sec * 0.2; });
     if (all.length < 3) return [];
     const ref = Math.round(median(all.map(a => a.avgHr)));
     const points = all.filter(a => Math.abs(a.avgHr - ref) <= 10).map(a => ({ date: a.date, v: value(a) * (ref - rest) / (a.avgHr - rest) }));
@@ -149,4 +151,11 @@ export function habits({ checks, keys, night }) {
     if (h) out.hrv = Math.round((h[0] / h[1] - 1) * 100);
     return out;
   }).filter(x => x.n > 0);
+}
+
+// Lange, gleichmäßige Einheiten der letzten Wochen mit dem Pulsanstieg in der zweiten Hälfte. Hügelige Läufe bleiben weg.
+export function longOnes({ acts, pulse, today, n = 6 }) {
+  return Object.values(acts).flat().filter(a => a.date <= today && !(sportOf(a.type) === 'run' && a.up > a.dist * 0.015))
+    .flatMap(a => { const d = pulse[`${a.date}:${a.id}`]?.drift; return d ? [{ id: 'g' + a.id, date: a.date, sport: sportOf(a.type), dur: a.dur, pct: d.pct }] : []; })
+    .sort((a, b) => b.date.localeCompare(a.date)).slice(0, n);
 }
