@@ -94,7 +94,6 @@ export function fakeGarmin(clock, opts) {
     const hrv = d => ({ calendarDate: d, lastNightAvg: 58 + wave(d, 6), ...g.day(d, index(d)).hrv });
     if (p.startsWith('/download-service/files/activity/')) { const f = g.files[p.split('/').at(-1)]; return f ? new Response(f) : new Response('', { status: 404 }); }
     const J = x => new Response(JSON.stringify(x));
-    if (p.startsWith('/gear-service/')) return J(g.gear?.[q.get('activityId')] || []);
     if (p.startsWith('/hrv-service/hrv/daily')) return J({ hrvSummaries: nights.map(hrv) });
     if (p.startsWith('/hrv-service')) return has(a) ? J({ hrvSummary: hrv(a) }) : new Response(null, { status: 204 });
     if (p.includes('dailySleepSummariesByDate')) return J(nights.map(sleep));

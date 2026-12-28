@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.11.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.11.2'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -509,7 +509,7 @@ function doneSheet({ u, date }) {
   const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
   openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
     ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
-    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
       <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
       <fieldset><legend>Wie ging es dir?</legend><div class="chips">${FEELS.slice(1).map((l, i) => `<label class="chip"><input type="radio" name="feel" value="${i + 1}" ${u.feel === i + 1 ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${u.device?.rpe || u.device?.feel ? `<p class="soft small">${u.device?.rpe && u.device?.feel ? 'Beide Angaben kommen' : u.device?.rpe ? 'Die Anstrengung kommt' : 'Das Befinden kommt'} von deinem Garmin-Gerät. Speicherst du hier etwas anderes, gilt deine Angabe.</p>` : ''}
@@ -550,14 +550,13 @@ function overview() {
     d?.ready && d.load?.reason === 'target' ? `Für Belastung und Intensität fehlt ${sport === 'ride' ? 'deine FTP' : 'deine Schwellenpace'} im Profil.` : '',
     q?.about || q?.points ? '„ca.“ ist aus den geplanten Zonen geschätzt.' : '',
   ].filter(Boolean);
-  const gear = sport !== 'ride' || !d?.ready || !(d.gear || d.gearError) ? '' : `<p class="small"><span class="soft">Ausrüstung:</span> ${d.gear ? d.gear.map(esc).join(', ') || 'keine angegeben' : 'Garmin gibt sie gerade nicht heraus.'}</p>`;
   const tile = (l, x) => `<div><span>${l}</span><b>${x}</b></div>`, third = load ? tile('Belastung', num(load.points)) : u.avgHr ? tile('Puls', num(u.avgHr)) : '';
   const tiles = [tile('Dauer', time(u.dur)), u.dist ? tile('Distanz', km(sport, u.dist)) : '', third].filter(Boolean);
   // Grenzen des Balkens wie bei „kürzer“ und „länger“ im Urteil
   const at = n => { const e = [0, 60, 80, 125, 150, 210], x = [0, 100 / 6, 200 / 6, 400 / 6, 500 / 6, 100], i = Math.min(4, Math.max(0, e.findLastIndex(z => n >= z))); return Math.min(100, x[i] + (n - e[i]) / (e[i + 1] - e[i]) * (x[i + 1] - x[i])); };
   const keep = c?.pct != null ? `<div class="keep" role="img" aria-label="${num(c.pct)} Prozent vom Plan"><i></i><i></i><i></i><i></i><i></i><em style="left:${at(c.pct).toFixed(1)}%"></em></div><p class="center"><b class="mid">${num(c.pct)} %</b><br><span class="soft small">der geplanten ${c.by === 'dist' ? 'Distanz' : 'Dauer'}</span></p>` : '';
   return `<div class="tiles" style="grid-template-columns:repeat(${tiles.length},minmax(0,1fr))">${tiles.join('')}</div>${box(`${c ? `<h3>Einhaltung</h3>${keep}${title ? `<p class="center"><b>${title}</b></p>` : ''}` : '<h3>Werte</h3>'}
-    <table class="versus done"><tr><td></td>${c ? '<th>Geplant</th>' : ''}<th>Trainiert</th>${c ? '<td></td>' : ''}</tr>${rows.map(([l, a, b, x]) => `<tr><th>${l}</th>${c ? `<td class="soft">${a}</td>` : ''}<td><b>${b}</b></td>${c ? `<td>${x}</td>` : ''}</tr>`).join('')}</table>${gear}${notes.map(n => `<p class="soft small">${n}</p>`).join('')}`)}`;
+    <table class="versus done"><tr><td></td>${c ? '<th>Geplant</th>' : ''}<th>Trainiert</th>${c ? '<td></td>' : ''}</tr>${rows.map(([l, a, b, x]) => `<tr><th>${l}</th>${c ? `<td class="soft">${a}</td>` : ''}<td><b>${b}</b></td>${c ? `<td>${x}</td>` : ''}</tr>`).join('')}</table>${notes.map(n => `<p class="soft small">${n}</p>`).join('')}`)}`;
 }
 
 // ---------- Trainingsanalyse ----------
@@ -725,6 +724,30 @@ function privacySheet() {
     ${ERR}<button class="btn main">Speichern</button></form>
     <div class="stack orig"><h3>Private Orte</h3>${p.places.length ? `<ul class="units">${p.places.map(x => `<li class="row"><span>${esc(x.name)}<span class="soft small"> · Umkreis ${radiusText(x.r)}</span></span><button class="btn slim" data-act="placedel" data-id="${esc(x.id)}" aria-label="${esc(x.name)} entfernen">Entfernen</button></li>`).join('')}</ul>` : '<p class="soft small">Zum Beispiel Zuhause oder die Arbeit. Dort ist die Strecke immer ausgeblendet, auch wenn du nur vorbeikommst.</p>'}<button class="btn" data-act="placenew">Ort hinzufügen</button></div>`);
 }
+// ---------- Räder ----------
+const KINDS = { road: 'Straße', gravel: 'Gravel', mtb: 'Mountainbike', indoor: 'Rolle' };
+const bikeName = id => (S.data.bikes || []).find(b => b.id === id)?.name || '';
+function bikeBox(u) {
+  const bikes = S.data.bikes || [], b = u.bike || { id: '', auto: '', own: false };
+  if (!bikes.length) return box('<h3>Rad</h3><p class="soft small">Lege deine Räder einmal an, dann ordnet Formwerk sie deinen Fahrten zu.</p><button type="button" class="btn" data-act="bikes">Räder anlegen</button>');
+  const options = [['auto', bikeName(b.auto) ? `${bikeName(b.auto)} (automatisch)` : 'Keins (automatisch)'], ...bikes.map(x => ['b' + x.id, x.name]), ['none', 'Kein Rad']], value = !b.own ? 'auto' : b.id ? 'b' + b.id : 'none';
+  return box(pick('bike', 'Rad', options.map(([v, l]) => [esc(v), esc(l)]), value).replace('<select', `<select data-unit-bike="${esc(u.id)}"`) + ERR);
+}
+async function saveUnitBike(sel) {
+  const v = sel.value, err = sel.closest('.box').querySelector('.error'), id = sel.dataset.unitBike; sel.disabled = true; err.textContent = '';
+  try { await post('/v1/unit-bike', { id, bike: v === 'auto' ? null : v === 'none' ? '' : v.slice(1) }); sel.dataset.was = v; } catch (e) { err.textContent = e.message; sel.value = sel.dataset.was || [...sel.options].find(o => o.defaultSelected)?.value || 'auto'; } finally { sel.disabled = false; }
+}
+function bikesSheet() {
+  const bikes = S.data.bikes || [];
+  openSheet('Meine Räder', `<div class="stack">${bikes.length ? `<ul class="units">${bikes.map(b => `<li class="row wheel"><span class="names">${esc(b.name)}<br><span class="soft small">${b.kinds.length ? 'Für ' + b.kinds.map(k => KINDS[k]).join(', ') : 'Nur von Hand auswählen'}</span></span><button class="btn slim" data-act="bikeedit" data-id="${esc(b.id)}" aria-label="${esc(b.name)} ändern">Ändern</button></li>`).join('')}</ul>` : ''}<p class="soft small">Formwerk erkennt an der Aktivitätsart von Garmin, ob du auf der Straße, im Gelände oder auf der Rolle warst. Bei jeder Fahrt kannst du ein anderes Rad wählen.</p><button class="btn main" data-act="bikenew">Rad hinzufügen</button></div>`);
+}
+function bikeSheet(b = { id: '', name: '', kinds: [] }) {
+  openSheet(b.id ? 'Rad ändern' : 'Neues Rad', `<form id="bike" class="stack" data-id="${esc(b.id)}">${field('name', 'Name', b.name, { hint: 'Zum Beispiel Rennrad' })}
+    <fieldset><legend>Automatisch zuordnen bei</legend><div class="chips">${Object.entries(KINDS).map(([k, l]) => `<label class="chip"><input type="checkbox" name="kind" value="${k}" ${b.kinds.includes(k) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+    <p class="soft small">Jede Art gehört nur zu einem Rad. Ein Zeitfahrrad erkennt Garmin nicht, das wählst du bei der Fahrt selbst aus.</p>
+    ${ERR}<button class="btn main">Speichern</button>${b.id ? '<button type="button" class="btn" data-act="bikedel">Rad löschen</button>' : ''}</form>`);
+}
+
 const savePrivacy = body => post('/v1/privacy', body, 'Gespeichert. Strecken werden neu gelesen.');
 
 function weekCard() {
@@ -956,6 +979,7 @@ const views = {
     const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
     return head('Mehr', stand()) + banner() + (!OWN && st.ownApp ? card('<div class="stack"><div><h2>Formwerk hat eine neue Adresse</h2><p class="soft">Dort ist deine Anmeldung besser geschützt.</p></div><button class="btn main" data-act="move">So wechselst du</button></div>') : '') + profileCard() + zonesCard() + costCard()
       + card(`<div class="stack"><h2>Ziele</h2>${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`)
+      + card(`<div class="stack"><h2>Meine Räder</h2><p class="soft small names">${(S.data.bikes || []).map(b => esc(b.name)).join(', ') || 'Noch keine angelegt.'}</p><button class="btn" data-act="bikes">Räder verwalten</button></div>`)
       + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
       + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
         <h3>Erholung</h3><p>Deine HRV zählt zur Hälfte, Ruhepuls und Schlaf je zu einem Viertel. Verglichen wird immer mit deinen eigenen letzten 30 Tagen, nie mit anderen Menschen. Ab 67 ist der Wert grün, unter 34 rot.</p>
@@ -1159,6 +1183,11 @@ const forms = {
     const body = { id: f.dataset.id || undefined, date: d.get('date'), sport, name: d.get('name'), note: d.get('note'), dur: min * 60, dist };
     if (await submit(btn, sheetErr(), () => savePlan(body))) closeSheet();
   },
+  async bike(f, btn) {
+    const name = f.elements.name.value.trim(), kinds = [...f.querySelectorAll('[name=kind]:checked')].map(x => x.value);
+    if (!name) { f.querySelector('.error').textContent = 'Bitte einen Namen eintragen.'; return; }
+    if (await submit(btn, f.querySelector('.error'), () => post('/v1/bikes', { ...(f.dataset.id ? { id: f.dataset.id } : {}), name, kinds }))) bikesSheet();
+  },
   async privat(f, btn) {
     if (await submit(btn, $('#privat .error'), () => savePrivacy({ on: f.on.value === '1', ends: +f.ends.value }))) closeSheet();
   },
@@ -1226,12 +1255,12 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden, bei Radfahrten die Namen deiner Ausrüstung und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung eine leichtere Einheit vorzuschlagen. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, keine Strecken und privaten Orte, keine Ausrüstung von Garmin, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, keine Strecken und privaten Orte, keine Räder, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
-  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten, Wochenziele und deine Angaben zu Anstrengung und Befinden werden nach 400 Tagen von selbst gelöscht, Verläufe und Strecken nach etwa vier Monaten. Anstrengung, Befinden und Ausrüstung von Garmin bleiben, bis du alles löschst. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
+  <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten, Wochenziele und deine Angaben zu Anstrengung, Befinden und gefahrenem Rad werden nach 400 Tagen von selbst gelöscht, Verläufe und Strecken nach etwa vier Monaten. Anstrengung und Befinden von Garmin bleiben, bis du alles löschst. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Formwerk stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
 
@@ -1252,6 +1281,8 @@ const actions = {
   },
   weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
   plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
+  bikes: bikesSheet, bikenew: () => bikeSheet(), bikeedit: b => bikeSheet((S.data.bikes || []).find(x => x.id === b.dataset.id)),
+  bikedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/bikes', { delete: b.form.dataset.id }, 'Gelöscht'))) bikesSheet(); },
   privat: privacySheet,
   placenew: () => openSheet('Privater Ort', `<form id="place" class="stack">${field('name', 'Name', '', { hint: 'Zum Beispiel Zuhause' })}<button type="button" class="btn" data-act="locate">Meinen Standort verwenden</button>${field('spot', 'Koordinaten', '', { hint: 'Oder aus einer Karten-App kopieren: 52,12345, 13,12345' })}${pick('r', 'Umkreis', RADII, 400)}<p class="soft small">Der Ort liegt nur in deiner Datenbank. Kein Kartendienst erfährt davon.</p>${ERR}<button class="btn main">Speichern</button></form>`),
   placedel: async b => { if (await submit(b, null, () => savePrivacy({ remove: b.dataset.id }))) privacySheet(); },
@@ -1336,6 +1367,7 @@ document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[
 document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
 document.addEventListener('dragend', () => { dragId = null; });
 document.addEventListener('change', e => {
+  if (e.target.dataset.unitBike) saveUnitBike(e.target);
   if (e.target.name === 'q_muscles' && +e.target.value <= 3) $('#sheet [data-sore]').open = true;
   if (e.target.name?.startsWith('pain_')) $(`#sheet [data-painrow="${e.target.name.slice(5)}"]`).hidden = !e.target.checked;
   if (e.target.name === 'weak' || e.target.name === 'strong') { const f = e.target.form, v = suggestFocus(f.weak.value, f.strong.value); TRI.forEach(s => { f['f_' + s].value = v[s]; }); }

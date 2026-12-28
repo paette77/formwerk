@@ -86,7 +86,7 @@ main.start { padding-bottom: calc(32px + env(safe-area-inset-bottom)); }
 .seg label:has(:checked), .seg [aria-pressed=true] { background: var(--btn); color: #fff; }
 .seg label:has(:focus-visible), .chip:has(:focus-visible) { outline: 3px solid var(--accent-text); outline-offset: 2px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip { position: relative; min-height: 44px; padding: 10px 16px; border-radius: 14px; background: var(--track); font-weight: 600; font-size: 15px; }
+.chip { position: relative; white-space: nowrap; min-height: 44px; padding: 10px 16px; border-radius: 14px; background: var(--track); font-weight: 600; font-size: 15px; }
 .chip:has(:checked) { background: var(--btn); color: #fff; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8px; } legend { padding: 0; margin-bottom: 8px; font-weight: 650; }
 .field { display: grid; gap: 6px; font-weight: 600; font-size: 15px; }
@@ -199,3 +199,4 @@ button.unit { width: 100%; min-height: 44px; }
 .l-hr { stroke: var(--rem); } .l-v { stroke: var(--deep); } .l-w { stroke: var(--awake); } .l-c { stroke: var(--light); } .l-alt { stroke: var(--soft); }
 .zone { display: grid; grid-template-columns: 104px minmax(0, 1fr) 56px; gap: 10px; align-items: center; font-size: 14px; } .zone small { display: block; color: var(--soft); font-size: 12px; } .zone div { height: 16px; background: var(--track); border-radius: 4px; overflow: hidden; } .zone div i { display: block; height: 100%; border-radius: 0 4px 4px 0; } .zone > b { text-align: right; }
 @media (max-width: 359px) { .versus.done { font-size: 13px; } .versus.done th, .versus.done td { padding-left: 4px; } .seg.four button { font-size: 13px; } .tiles > div { padding: 10px 8px; } .tiles b { font-size: 17px; } .zone { grid-template-columns: 92px minmax(0, 1fr) 50px; } }
+.wheel > span { flex: 1 1 0; min-width: 0; } .wheel > .btn { flex: none; width: auto; }

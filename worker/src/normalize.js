@@ -153,9 +153,3 @@ export function mergeDay(old, add) {
   if (old?.sleep && add.sleep) out.sleep = { ...old.sleep, ...clean(add.sleep) };
   return out;
 }
-
-// Ausrüstung einer Einheit, nur die Namen. Feldnamen nach anderen Garmin-Programmen, nicht von Garmin dokumentiert.
-export function normGear(json) {
-  const word = v => (typeof v === 'string' ? v.trim() : ''), list = Array.isArray(json) ? json : [];
-  return [...new Set(list.map(g => (word(g?.displayName) || word(g?.customMakeModel) || [g?.gearMakeName, g?.gearModelName].map(word).filter(Boolean).join(' ')).slice(0, 80)).filter(Boolean))].slice(0, 8);
-}

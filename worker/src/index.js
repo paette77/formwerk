@@ -1,6 +1,6 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
-import { mergeDay, normGear } from './normalize.js';
+import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
 import { curves, DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, peaks, planned, pulseSeconds, showLaps, showPrivacy, stats, STEP, toLaps, toRoute, toSplits, toStream, unitLoad, zoneTimes } from './detail.js';
@@ -12,7 +12,7 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.11.1';
+const VERSION = '1.11.2';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -318,6 +318,8 @@ export class Store {
     'POST /v1/adapt': (q, b) => this.adapt(b),
     'GET /v1/unit': q => this.unitDetail(q),
     'POST /v1/privacy': (q, b) => this.savePrivacy(b),
+    'POST /v1/bikes': (q, b) => this.saveBikes(b),
+    'POST /v1/unit-bike': (q, b) => this.saveUnitBike(b),
     'POST /v1/rating': (q, b) => this.saveRating(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
@@ -498,21 +500,13 @@ export class Store {
     if (epoch !== this.epoch) return;
     for (const k of gone) await this.deleteKeys(['h:' + k, 't:' + k, 'g:' + k]);
     await this.dropOld(from);
-    const get = this.client(); let noGear = 0;
+    const get = this.client();
     for (const { id, date, type } of open.slice(0, FILES)) {
       const at = `${date}:${id}`, key = 'h:' + at, old = { ...files[at], id, date }, n = old.n || 0;
       if (epoch !== this.epoch) return; // inzwischen wurde alles gelöscht
       await this.db.put(key, { ...old, n: n + 1 }); // vorher zählen, falls eine Datei den Server überfordert
       let file = null, error = null;
       try { file = await readFile(await get(PATHS.file(id), { raw: true })); } catch (e) { error = { kind: e.kind || 'other', status: e.status || 0 }; }
-      // Ausrüstung beim Rad. Verweigert Garmin sie, wird die Einheit trotzdem ausgewertet. Nur eine Bremse gilt wie bei der Datei.
-      let gear = null;
-      if (file && sportOf(type) === 'ride') {
-        try { gear = noGear ? { gearError: noGear } : { gear: normGear(await get(PATHS.gear(id))) }; } catch (e) {
-          if (e.kind === 'rate') error = { kind: 'rate', status: e.status };
-          else { gear = { gearError: e.status || 1 }; if (e.kind === 'key') noGear = e.status; }
-        }
-      }
       let privacy, turn; // erst jetzt lesen: Neue private Orte gelten auch für laufende Abrufe
       do { turn = this.privacyTurn; privacy = await this.privacy(); } while (turn !== this.privacyTurn);
       if (epoch !== this.epoch) return;
@@ -525,7 +519,7 @@ export class Store {
       }
       if (error) { await save({ ...old, n: n + 1 }); continue; }
       const { samples, laps, kcal, rpe, feel } = file, stream = toStream(samples), route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
-      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}), ...gear, v: DETAIL, rev: privacy.rev },
+      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}), v: DETAIL, rev: privacy.rev },
         { ...(stream ? { ['t:' + at]: { id, date, step: STEP, ...stream, laps: toLaps(samples, laps), splits: toSplits(samples, sportOf(type)), ...(kcal ? { kcal } : {}) } } : {}), ...(route ? { ['g:' + at]: { id, date, points: route } } : {}) });
       if (!route) await this.db.delete('g:' + at);
       await saving;
@@ -560,25 +554,25 @@ export class Store {
       route: privacy.on ? fromRoute(track?.points) : [], routeState: !privacy.on ? 'off' : ready && file.rev === privacy.rev ? 'ready' : 'wait',
       zones: z.find(x => x.key === (sport === 'run' ? 'lthrRun' : 'lthrRide'))?.rows.map(r => r.from) || null,
       curves: curves(stream, sport), stats: stats(stream, sport, act), laps: showLaps(saved), peaks: peaks(stream, sport), load: ready ? unitLoad(stream, sport, profile?.perf) : null,
-      times: zoneTimes({ stream, sec: ready ? file.sec : null, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, gear: file?.gear || null, gearError: file?.gearError || null, up: act.up || null,
+      times: zoneTimes({ stream, sec: ready ? file.sec : null, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, up: act.up || null,
     });
   }
 
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -SHOW_DAYS);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat, bikes, rides] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'), this.db.get('privat'),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'), this.db.get('privat'), this.db.get('raeder'), this.listAll('b:'),
     ]);
     const files = this.fileState(acts, pulse, { ...DEFAULT_PRIVACY, ...privat });
     await this.filesSoon(files);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, style: goal?.style, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, now, tz: this.tz }),
       settings,
-      goal: goal || null,
+      goal: goal || null, bikes: bikes || [],
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
@@ -665,6 +659,39 @@ export class Store {
     else await this.db.put('e:' + id, { id, date: day.date, ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}) });
     const old = Object.values(await this.listAll('e:')).filter(e => e.date < addDays(today, -KEEP_SESSIONS));
     await this.deleteKeys(old.map(e => 'e:' + e.id));
+    return json({ ok: true, summary: await this.summary() });
+  }
+
+  // Räder: höchstens 20. Eine Art von Fahrt gehört immer nur zu einem Rad, das zuletzt gespeicherte bekommt sie.
+  async saveBikes(b) {
+    const bikes = (await this.db.get('raeder')) || [];
+    if (b.delete !== undefined) {
+      const id = text(b.delete, 40), left = bikes.filter(x => x.id !== id);
+      if (left.length === bikes.length) throw new BadRequest('Dieses Rad gibt es nicht mehr.');
+      await this.deleteKeys(Object.values(await this.listAll('b:')).filter(x => x.bike === id).map(x => 'b:' + x.id));
+      await this.db.put('raeder', left);
+    } else {
+      const id = text(b.id, 40), name = text(b.name, 60).trim(), kinds = BIKE_KINDS.filter(k => Array.isArray(b.kinds) && b.kinds.includes(k));
+      if (!name) throw new BadRequest('Bitte einen Namen eintragen.');
+      if (id && !bikes.some(x => x.id === id)) throw new BadRequest('Dieses Rad gibt es nicht mehr.');
+      if (bikes.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) throw new BadRequest('Ein Rad mit diesem Namen gibt es schon.');
+      if (!id && bikes.length >= 20) throw new BadRequest('Mehr als 20 Räder gehen nicht.');
+      const bike = { id: id || crypto.randomUUID().slice(0, 8), name, kinds }, rest = bikes.map(x => (x.id === id ? bike : { ...x, kinds: x.kinds.filter(k => !kinds.includes(k)) }));
+      await this.db.put('raeder', id ? rest : [...rest, bike]);
+    }
+    return json({ ok: true, summary: await this.summary() });
+  }
+  // Rad einer Fahrt von Hand wählen. bike: Kennung, '' = keins, null = wieder automatisch.
+  async saveUnitBike(b) {
+    const id = text(b.id, 80), day = (await this.summary()).calendar.flatMap(w => w.days).find(d => d.units.some(u => u.id === id && u.sport === 'ride'));
+    if (!id || !day) throw new BadRequest('Diese Radfahrt gibt es nicht mehr.');
+    if (b.bike === null) await this.db.delete('b:' + id);
+    else {
+      if (typeof b.bike !== 'string' || (b.bike && !((await this.db.get('raeder')) || []).some(x => x.id === b.bike))) throw new BadRequest('Dieses Rad gibt es nicht mehr.');
+      await this.db.put('b:' + id, { id, date: day.date, bike: b.bike });
+    }
+    const old = Object.values(await this.listAll('b:')).filter(x => x.date < addDays(this.today(), -KEEP_SESSIONS));
+    await this.deleteKeys(old.map(x => 'b:' + x.id));
     return json({ ok: true, summary: await this.summary() });
   }
 
@@ -847,7 +874,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
       settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });

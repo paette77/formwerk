@@ -410,6 +410,7 @@ test('Strecke ohne Start, Ziel und private Orte', () => {
   assert.deepEqual(D.showPrivacy(p), { on: true, ends: 400, places: [{ id: 'a', name: 'Test', r: 800 }] }); eq(D.mergePrivacy(p, { remove: 'a' }).places.length, 0);
   for (const b of [{ ends: 300 }, { on: 'ja' }, { add: {} }, { add: { name: 'x', lat: 95, lon: 1, r: 400 } }, { add: { name: 'x', lat: null, lon: 1, r: 400 } }, { add: { name: 'x', lat: 1, lon: 1, r: 1 } }]) assert.throws(() => D.mergePrivacy(p, b, 'c'), e => /\S/.test(e.message), JSON.stringify(b));
 });
+test('Art einer Radfahrt', () => { for (const [t, k] of [['road_biking', 'road'], ['cycling', 'road'], ['gravel_cycling', 'gravel'], ['cyclocross', 'gravel'], ['mountain_biking', 'mtb'], ['e_bike_mountain', 'mtb'], ['indoor_cycling', 'indoor'], ['virtual_ride', 'indoor'], [null, 'road']]) eq(M.bikeKind(t), k, t); });
 test('Selbsteinschätzung vom Garmin-Gerät', async () => {
   const read = async o => { const { rpe, feel } = await readFile(fitZip([130, 131], o)); return [rpe, feel]; };
   assert.deepEqual(await read({ rpe: 70, feel: 75 }), [7, 4]); assert.deepEqual(await read({ rpe: 10, feel: 0 }), [1, 1]); assert.deepEqual(await read({ rpe: 100, feel: 100, big: true }), [10, 5]);

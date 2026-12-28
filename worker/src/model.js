@@ -220,6 +220,12 @@ export function trimp(act, hr = {}) {
   return min * 1.5;
 }
 
+// Art einer Radfahrt nach der Aktivitätsart von Garmin. Zeitfahren kennt Garmin nicht als eigene Art.
+export const BIKE_KINDS = ['road', 'gravel', 'mtb', 'indoor'];
+export function bikeKind(type) {
+  const t = String(type || '').toLowerCase();
+  return /indoor|virtual|spin/.test(t) ? 'indoor' : /gravel|cyclocross|mixed/.test(t) ? 'gravel' : /mountain|downhill|enduro|bmx/.test(t) ? 'mtb' : 'road';
+}
 export function sportOf(type) {
   const t = String(type || '').toLowerCase();
   if (/multi_?sport|triathlon|duathlon|aquathlon|swimrun|brick/.test(t)) return 'multi';
@@ -490,7 +496,13 @@ export const SPORTS = ['swim', 'ride', 'run', 'multi', 'strength', 'other'];
 // Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
 export const calendarSpan = today => ({ from: addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to: addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6) });
 // Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
-export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, pulse = {}, today, tz }) {
+// Das Rad einer Fahrt: von Hand gewählt, sonst nach der Art der Fahrt. auto = was ohne Auswahl gilt.
+export function bikeOf(a, bikes, rides) {
+  const auto = bikes.find(b => b.kinds.includes(bikeKind(a.type)))?.id || '', chosen = rides['g' + a.id]?.bike;
+  const own = chosen === '' || bikes.some(b => b.id === chosen);
+  return { id: own ? chosen : auto, auto, own };
+}
+export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, pulse = {}, bikes = [], rides = {}, today, tz }) {
   const first = calendarSpan(today).from;
   return Array.from({ length: CALENDAR_WEEKS + CALENDAR_AHEAD }, (_, w) => {
     const monday = addDays(first, 7 * w);
@@ -502,7 +514,7 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
         const twin = sportOf(a.type) === 'strength' && sessions.find(s => s.date === date && sameStrength(a, s, tz));
         // Die eigene Angabe gilt vor der vom Garmin-Gerät.
         const own = ratings['g' + a.id] || (twin && ratings['s' + twin.id]) || null, told = pulse[`${date}:${a.id}`];
-        return { id: 'g' + a.id, rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
+        return { id: 'g' + a.id, rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), ...(sportOf(a.type) === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
       });
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of sessions) {
@@ -611,7 +623,7 @@ export function season({ races = [], targets = {}, cal, today, time = null }) {
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, aiBudget: null }; // aiBudget: Grenze für KI-Kosten im Monat in US-Dollar, null = keine
 
-export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, style = '', now, tz }) {
+export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, bikes = [], rides: chosenBikes = {}, style = '', now, tz }) {
   const today = localDate(now, tz);
   // Belastung und Analyse zählen nach den Pulszonen im Profil, sobald die Originaldatei gelesen ist.
   const z = zones(profile?.perf), acts = ownZones(watchActs, pulse, z);
@@ -680,7 +692,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     });
   }
 
-  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, pulse, today, tz });
+  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, pulse, bikes, rides: chosenBikes, today, tz });
   addChecks(cal);
   const plan = season({ races, targets, cal, today, time: profile?.time }), weeks = balance(cal, today), gaps = zoneGap(hr, z);
   const night = date => {

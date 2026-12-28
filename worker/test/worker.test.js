@@ -254,15 +254,21 @@ await test('Anstrengung und Befinden vom Garmin-Gerät', async () => {
   const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'feel', 'nstrengung', 'efinden', 'device']) assert.ok(!sent.includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
-await test('Ausrüstung bei Radeinheiten', async () => {
-  const file = fitZip(loop({ sec: 900, speed: () => 8, hr: () => 130 })), make = (more = {}) => setup({ garmin: { acts: [activity(1, T, '06:00', 'road_biking', 15), activity(2, addDays(T, -1), '06:00', 'road_biking', 15), activity(3, addDays(T, -2), '06:00', 'running', 15)], files: { 1: file, 2: file, 3: file }, gear: { 1: [{ displayName: 'Testrad', customMakeModel: 'Marke X' }, { displayName: null, customMakeModel: 'Laufräder Y' }], 3: [{ displayName: 'Schuh' }] }, ...more } });
-  const unit = async (s, i) => (await s.get(`/v1/unit?id=g${i}&date=${addDays(T, 1 - i)}`)).data;
-  let s = make(); await s.get('/v1/summary'); await s.alarm();
-  assert.deepEqual((await unit(s, 1)).gear, ['Testrad', 'Laufräder Y']); assert.deepEqual((await unit(s, 2)).gear, []); eq((await unit(s, 3)).gear, null); assert.deepEqual((await s.get('/v1/export')).data.files.find(f => f.id === '1').gear, ['Testrad', 'Laufräder Y']);
-  for (const status of [401, 403, 404, 500]) { // verweigert: Auswertung läuft trotzdem durch
-    s = make({ fail: { 'gear-service': status } }); await s.get('/v1/summary'); await s.alarm(); const u = await unit(s, 1); assert.deepEqual([u.ready, u.current, u.gear, u.gearError], [true, true, null, status]); eq((await s.get('/v1/summary')).data.status.files.open, 0); eq((await s.get('/v1/summary')).data.status.files.error, null);
-  }
-  s = make({ fail: { 'gear-service': 429 } }); await s.get('/v1/summary'); await s.alarm(); eq((await s.get('/v1/summary')).data.status.files.open, 3); eq((await s.get('/v1/summary')).data.status.files.error.kind, 'rate');
+await test('Räder: automatisch und von Hand', async () => {
+  const day = i => addDays(T, -i), s = setup({ garmin: { acts: [activity(1, T, '06:00', 'road_biking', 15), activity(2, day(1), '06:00', 'gravel_cycling', 15), activity(3, day(2), '06:00', 'running', 15), activity(4, day(3), '06:00', 'indoor_cycling', 15)] } });
+  const post = async (p, b) => { const r = await s.post(p, b); return r.data.summary; }, bike = (d, id) => d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === id).bike;
+  let d = (await s.get('/v1/summary')).data; assert.deepEqual(d.bikes, []); assert.deepEqual(bike(d, 'g1'), { id: '', auto: '', own: false }); eq(bike(d, 'g3'), undefined);
+  d = await post('/v1/bikes', { name: ' Rennrad ', kinds: ['road', 'indoor', 'quatsch'] }); const r = d.bikes[0].id; assert.deepEqual(d.bikes, [{ id: r, name: 'Rennrad', kinds: ['road', 'indoor'] }]);
+  d = await post('/v1/bikes', { name: 'Gravelrad', kinds: ['gravel', 'indoor'] }); const g = d.bikes[1].id; assert.deepEqual(d.bikes[0].kinds, ['road']); assert.deepEqual(['g1', 'g2', 'g4'].map(i => bike(d, i).id), [r, g, g]);
+  for (const b of [{}, { name: '  ' }, { name: 'rennrad' }, { id: 'fremd', name: 'X' }, { delete: 'fremd' }]) eq((await s.post('/v1/bikes', b)).status, 400, JSON.stringify(b));
+  d = await post('/v1/unit-bike', { id: 'g1', bike: g }); assert.deepEqual(bike(d, 'g1'), { id: g, auto: r, own: true }); assert.deepEqual(s.storage.map.get('b:g1'), { id: 'g1', date: T, bike: g });
+  d = await post('/v1/unit-bike', { id: 'g2', bike: '' }); assert.deepEqual(bike(d, 'g2'), { id: '', auto: g, own: true }); d = await post('/v1/unit-bike', { id: 'g2', bike: null }); assert.deepEqual(bike(d, 'g2'), { id: g, auto: g, own: false });
+  for (const b of [{ id: 'g3', bike: r }, { id: 'g99', bike: r }, { id: 'g1', bike: 'fremd' }, { id: 'g1' }, { id: 'g1', bike: 5 }]) eq((await s.post('/v1/unit-bike', b)).status, 400, JSON.stringify(b));
+  d = await post('/v1/bikes', { id: r, name: 'Rennrad neu', kinds: ['road'] }); eq(d.bikes[0].name, 'Rennrad neu'); eq(d.bikes.length, 2);
+  let x = (await s.get('/v1/export')).data; eq(x.bikes.length, 2); assert.deepEqual(x.bikeChoices, [{ id: 'g1', date: T, bike: g }]);
+  const ai = fakeAI(s); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200); const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['Rennrad', 'Gravel', 'bike']) assert.ok(!sent.includes(t), t);
+  d = await post('/v1/bikes', { delete: g }); assert.deepEqual(bike(d, 'g1'), { id: r, auto: r, own: false }); assert.ok(!s.storage.map.has('b:g1')); assert.ok(!s.garmin.calls.some(c => c.includes('gear')));
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
 await test('Trainingsanalyse und Anstrengung', async () => {
   const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '18:00', 'strength_training', 50)] } }); await s.get('/v1/summary');
@@ -292,7 +298,7 @@ await test('Pulsverlauf aus den Originaldateien', async () => {
   await s.call('PUT', '/v1/profile', { perf: { lthrRun: 157, lthrRide: 157 } });
   let d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 0, open: 8, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 1440 });
   const before0 = d; eq(files().length, 0); eq(s.storage.alarm, s.clock.now + 1000); const at = s.storage.alarm; await get(); eq(s.storage.alarm, at); // nicht im selben Aufruf, nur ein Wecker
-  const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 6); eq(s.garmin.calls.filter(c => c.includes('gear-service')).length, 1); /* fünf Dateien und die Ausrüstung der Radfahrt */  eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
+  const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 5); eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
   d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 8, open: 0, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 900, own: true }); eq(d.analysis.weeks.at(-1).easy, 75); eq(d.analysis.weeks.at(-1).watch, 0); eq(s.storage.alarm, null);
   // Alles am selben Punkt liegt im Umkreis von Start und Ziel: keine Strecke gespeichert.
   assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 4, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
