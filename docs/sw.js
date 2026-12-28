@@ -1,5 +1,5 @@
 // Bei jedem Update hochzählen (zusammen mit VERSION in app.js).
-const CACHE = 'formwerk-v13';
+const CACHE = 'formwerk-v14';
 // „index.html“ liegt unter „./“, weil Cloudflare die lange Adresse dorthin umleitet.
 const FILES = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2'];
 

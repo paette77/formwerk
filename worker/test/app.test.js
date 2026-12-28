@@ -390,6 +390,36 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark']]) {
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
+// ---------- Trainingsanalyse ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const list = [], z = (min, hard) => ({ hrTimeInZone_1: min * 24, hrTimeInZone_2: min * (36 - hard * 0.6), hrTimeInZone_3: min * hard * 0.6, hrTimeInZone_4: 0 });
+  for (let i = 0; i < 24; i++) { // erfundene, langsam schneller werdende Einheiten
+    const run = addDays(T, -1 - i * 3), ride = addDays(T, -2 - i * 3);
+    list.push(activity(100 + i, run, '07:00', 'running', 50, { distance: 9000 - i * 25, averageHR: 138 + i % 3, ...z(50, i < 9 && i % 2 === 0 ? 45 : 8) }), activity(200 + i, ride, '17:00', 'road_biking', 90, { distance: 45000, averageHR: 128 + i % 4, avgPower: 185 - i % 5, ...z(90, 10) }));
+  }
+  list.push(activity(300, T, '05:30', 'running', 30, { distance: 5000, ...z(30, 60) }), activity(301, addDays(T, -1), '12:00', 'lap_swimming', 40, { distance: 1800, averageHR: null, ...z(0, 0) }));
+  const s = setup({ iso: ISO, garmin: { acts: list, day: (d, i) => (i % 4 === 1 ? { sleep: { sleepTimeSeconds: 23000 } } : {}) } }), page = await open(s, { width, theme }), tag = `analyse-${width}-${theme}`;
+  const five = { energy: 4, sleep: 4, muscles: 4, calm: 4, drive: 4 };
+  for (let i = 1; i < 26; i++) await s.storage.put('c:' + addDays(T, -i), { date: addDays(T, -i), sore: {}, pain: {}, feel: 2, alc: i % 4 === 1, stress: false, sick: false, sleepEst: null, health: 'ok', note: '', yesterday: i < 4 ? ['travel'] : [], scales: five });
+  const plan = (id, date, name, seconds) => s.storage.put('p:' + id, { id, date, sport: 'run', name, note: '', dur: seconds, dist: 0, created: 1, steps: [{ part: 'main', sport: 'run', repeat: 1, seconds, meters: 0, zone: 2, rest: 0, text: '' }] });
+  for (let i = 0; i < 9; i++) await plan('r' + i, addDays(T, -1 - i * 3), 'Lockerer Lauf', 3000);
+  await plan('heute', T, 'Dauerlauf <b>', 3600);
+  await s.call('PUT', '/v1/profile', { perf: { lthrRide: 160 } }); s.storage.map.set('hr', { max: 188, rest: 50, floors: [94, 113, 132, 150, 169] }); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 }, style: '8020' });
+  await page.goto(HOME); await settle(page); await s.storage.put('hr', { max: 188, rest: 50, floors: [94, 113, 132, 150, 169] }); await page.reload(); await settle(page); await page.click('#tabs [data-tab=home]');
+  await step(`${tag}: Heute`, () => has(page, /Training heute[^]*Dauerlauf <b>[^]*Deutlich kürzer und intensiver als geplant[^]*wie anstrengend/)); await inspect(page, `${tag}-heute`);
+  await page.click('#main [data-unit=g300]'); await page.waitForTimeout(320); await step(`${tag}: Vergleich`, async () => assert.match(await page.innerText('#sheet'), /kürzer und intensiver als geplant[^]*Dauer\s+1:00 h\s+0:30 h[^]*Locker\s+100 %\s+40 %[^]*langsamer machen/)); await inspect(page, `${tag}-vergleich`);
+  await page.click('#rating .btn.main'); await step(`${tag}: Zahl fehlt`, async () => assert.match(await page.innerText('#rating .error'), /1 bis 10/));
+  page.net.fail = 'POST'; await page.check('[name=rpe][value="8"]'); await page.click('#rating .btn.main'); await step(`${tag}: Fehler sichtbar`, () => page.waitForFunction(() => /schiefgegangen/.test(document.querySelector('#rating .error')?.textContent))); page.net.fail = null;
+  await page.click('#rating .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gespeichert`, async () => { await has(page, /Anstrengung 8 von 10/); assert.equal((await s.get('/v1/export')).data.ratings[0].rpe, 8); });
+  await page.click('#main [data-unit=g300]'); await page.waitForTimeout(320); await step(`${tag}: hart angefühlt`, async () => assert.match(await page.innerText('#sheet'), /hart angefühlt/)); await page.click('#sheet summary'); await inspect(page, `${tag}-bewertet`);
+  await page.click('[data-act=ratingdel]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gelöscht`, async () => assert.equal((await s.get('/v1/export')).data.ratings.length, 0));
+  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Karten`, async () => { await has(page, /Diese Woche[^]*% locker[^]*Richtwert 80:20/); await has(page, /lockeren Läufe waren oft intensiver/); await has(page, /Zone 3 bei Puls 132/); await has(page, /Laufen bei Puls 1\d\d[^]*min\/km[^]*Rad bei Puls 1\d\d[^]*W/); await has(page, /Alkohol getrunken[^]*kürzer geschlafen[^]*kein Beweis/); });
+  await page.evaluate(() => document.querySelector('#main details').open = true); await inspect(page, `${tag}-karten`);
+  await page.click('#tabs [data-tab=cal]'); await inspect(page, `${tag}-kalender`); await page.click('#main [data-unit=g301]'); await page.waitForTimeout(320); await inspect(page, `${tag}-schwimmen`); await page.click('#sheet [data-act=close]');
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Abläufe ----------
 if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });

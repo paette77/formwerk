@@ -20,6 +20,7 @@ Aus dem Browser ist nur die Adresse in `ALLOWED_ORIGIN` erlaubt. Liegt die Train
 | `GET /v1/today` | kleine Fassung für andere Apps: Erholung, Empfehlung, Muskelgruppen |
 | `POST /v1/sessions` | Krafteinheiten schicken, ändern, löschen |
 | `GET /v1/checkin[?date=]`, `POST /v1/checkin` | Morgen-Check |
+| `POST /v1/rating` | Anstrengung einer trainierten Einheit, `{"id": "g123", "rpe": 6}` (1 bis 10); `"rpe": null` löscht |
 | `GET /v1/weight`, `POST /v1/weight` | Gewicht, `{"date": "2026-03-09", "kg": 80.5}`; `"kg": null` löscht |
 | `GET /v1/settings`, `PUT /v1/settings` | Ziele: `strengthGoal`, `rideGoal`, `stepGoal` |
 | `POST /v1/refetch` | Garmin komplett neu laden |

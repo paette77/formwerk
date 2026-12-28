@@ -10,8 +10,8 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.8.1';
-const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
+const VERSION = '1.9.0';
+const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
@@ -311,6 +311,7 @@ export class Store {
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
     'POST /v1/adapt': (q, b) => this.adapt(b),
+    'POST /v1/rating': (q, b) => this.saveRating(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
       await this.db.put('goal', cleanGoal(b, await this.db.get('goal')));
@@ -442,16 +443,16 @@ export class Store {
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -125);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'),
     ]);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, style: goal?.style, now, tz: this.tz }),
       settings,
-      goal: (await this.db.get('goal')) || null,
+      goal: goal || null,
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
@@ -519,6 +520,22 @@ export class Store {
       next = applyOption(plan, option, { today, level: u.level, reasons: u.reasons, at: this.now() });
     }
     await this.db.put('p:' + id, next);
+    return json({ ok: true, summary: await this.summary() });
+  }
+
+  // Wie anstrengend eine trainierte Einheit war, 1 bis 10. rpe: null löscht die Angabe.
+  async saveRating(b) {
+    const id = text(b.id, 80), today = this.today();
+    const day = (await this.summary()).calendar.flatMap(w => w.days).find(d => d.units.some(u => u.id === id));
+    if (!id || !day) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
+    if (b.rpe === null) await this.db.delete('e:' + id);
+    else {
+      const rpe = numIn(b.rpe, 1, 10);
+      if (!Number.isInteger(rpe)) throw new BadRequest('Bitte eine Zahl von 1 bis 10 wählen.');
+      await this.db.put('e:' + id, { id, date: day.date, rpe });
+    }
+    const old = Object.values(await this.listAll('e:')).filter(e => e.date < addDays(today, -KEEP_SESSIONS));
+    await this.deleteKeys(old.map(e => 'e:' + e.id));
     return json({ ok: true, summary: await this.summary() });
   }
 
@@ -701,7 +718,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), weights: await values('w:'),
       settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });

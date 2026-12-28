@@ -235,6 +235,25 @@ await test('Plan an die Erholung anpassen', async () => {
   await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } }); await s.post('/v1/race', { date: T, type: 'sprint', name: 'Rennen' }); eq((await A()).units.find(u => u.id === 'b').options.length, 0);
   for (const b of [{}, { id: 'gibtsnicht', action: 'rest' }, { id: 'b', action: 'quatsch' }]) eq((await s.post('/v1/adapt', b)).status, 400);
 });
+await test('Trainingsanalyse und Anstrengung', async () => {
+  const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '18:00', 'strength_training', 50)] } }); await s.get('/v1/summary');
+  await s.storage.put('p:a', { id: 'a', date: T, sport: 'run', name: 'Dauerlauf', note: '', dur: 3600, dist: 0, created: 1, steps: [{ part: 'main', sport: 'run', repeat: 1, seconds: 3600, meters: 0, zone: 2, rest: 0, text: '' }] });
+  const units = d => d.calendar.flatMap(w => w.days).flatMap(x => x.units), get = async () => (await s.get('/v1/summary')).data;
+  let d = await get(), u = units(d).find(x => x.id === 'g1'); assert.deepEqual([u.check.time, u.check.effort, u.check.doneHard, u.rpe], ['ok', 'harder', 40, null]); eq(d.analysis.weeks.at(-1).easy, 60); eq(d.analysis.weeks.at(-1).plan, 100);
+  d = (await s.post('/v1/rating', { id: 'g1', rpe: 8 })).data.summary; u = units(d).find(x => x.id === 'g1'); assert.deepEqual([u.rpe, u.check.felt], [8, true]);
+  assert.deepEqual(s.storage.map.get('e:g1'), { id: 'g1', date: T, rpe: 8 }); assert.deepEqual((await s.get('/v1/export')).data.ratings, [{ id: 'g1', date: T, rpe: 8 }]);
+  for (const b of [{}, { id: 'g99', rpe: 5 }, { id: 'g1', rpe: 0 }, { id: 'g1', rpe: 11 }, { id: 'g1', rpe: 5.5 }, { id: 'g1', rpe: '' }, { id: 'g1' }]) eq((await s.post('/v1/rating', b)).status, 400, JSON.stringify(b));
+  // Angabe zu einer Einheit aus der Trainings-App bleibt, wenn später die Uhr dieselbe Einheit liefert
+  const start = localToUtc(addDays(T, -1), '18:00', TZ); await s.storage.put('e:sx1', { id: 'sx1', date: addDays(T, -1), rpe: 6 });
+  await s.post('/v1/sessions', { sessions: [{ id: 'x1', date: addDays(T, -1), start, end: start + 3000000, name: 'Kraft', sig: '1', exercises: [{ id: 'b', name: 'Bank', muscles: { primary: ['chest'], secondary: [] }, sets: [{ reps: 8, kg: 60, rir: 1 }] }] }] });
+  eq(units(await get()).find(x => x.id === 'g2').rpe, 6); eq(units(await get()).some(x => x.id === 'sx1'), false);
+  await s.storage.put('e:alt', { id: 'alt', date: addDays(T, -500), rpe: 3 }); eq(units((await s.post('/v1/rating', { id: 'g1', rpe: null })).data.summary).find(x => x.id === 'g1').rpe, null); assert.ok(!s.storage.map.has('e:g1') && !s.storage.map.has('e:alt'));
+  // Die Analyse verändert den Plan nicht, die KI erfährt nichts davon, Löschen entfernt alles
+  assert.ok(!('check' in s.storage.map.get('p:a'))); const ai = fakeAI(s); await s.post('/v1/rating', { id: 'g1', rpe: 8 });
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
+  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'nstrengung', 'analysis', 'doneHard', 'intensiver', 'habits']) assert.ok(!sent.includes(t), t);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
 await test('KI erfährt nichts von Morgen-Check und Anpassung', async () => {
   const s = setup(), ai = fakeAI(s); await s.get('/v1/summary');
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } });

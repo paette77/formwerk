@@ -1,5 +1,7 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
 import * as A from '../src/adapt.js';
+import * as Y from '../src/analysis.js';
+import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import * as P from '../src/profile.js';
@@ -273,5 +275,68 @@ test('Original bleibt über mehrere Änderungen erhalten', () => {
   eq(a.orig.name, 'Intervalle'); eq(a.id, 'h'); eq(a.ai, true); eq(a.date, T); eq(b.off, true); assert.deepEqual(b.orig, a.orig);
   assert.deepEqual(A.restore(b, T), p); assert.deepEqual(A.restore(A.applyOption(p, { action: 'keep' }, how), T), p);
   const m = A.applyOption(p, { action: 'move', date: M.addDays(T, 2) }, how); eq(m.date, M.addDays(T, 2)); eq(A.restore(m, M.addDays(T, 1)).date, M.addDays(T, 2)); eq(A.restore(m, T).date, T);
+});
+
+// ---------- Trainingsanalyse ----------
+const Zs = (easy, hard) => [easy * 60, 0, hard * 60, 0, 0];
+const done = (o = {}) => ({ sport: 'run', dur: 3600, dist: 10000, split: { sec: 3600, hard: 0 }, rpe: null, ...o });
+const easyRun = { id: 'e', sport: 'run', dur: 3600, dist: 0, steps: [S1({ seconds: 3600 })] };
+test('Locker und intensiv nach Puls', () => {
+  assert.deepEqual(Y.split({ dur: 3600, zones: Zs(40, 10) }), { sec: 3600, hard: 600 }); // Rest unter Zone 1 ist locker
+  eq(Y.split({ dur: 3600, zones: Zs(20, 5) }), null); eq(Y.split({ dur: 3600 }), null); eq(Y.split({ dur: 0, zones: Zs(1, 1) }), null);
+  eq(Y.split({ dur: 3000, zones: Zs(50, 5) }).sec, 3300);
+});
+test('Geplant gegen trainiert', () => {
+  const c = (p, ...u) => Y.compare({ ...easyRun, ...p }, u.length ? u : [done()]), t = min => c({}, done({ dur: min * 60 })).time;
+  assert.deepEqual([t(35), t(36), t(47), t(48), t(60), t(75), t(76)], ['muchless', 'less', 'less', 'ok', 'ok', 'ok', 'more']);
+  const e = hardSec => c({}, done({ split: { sec: 3600, hard: hardSec } })).effort; assert.deepEqual([e(0), e(720), e(756)], ['ok', 'ok', 'harder']);
+  const none = c({ dur: 0, dist: 0, steps: undefined }); assert.deepEqual([none.time, none.effort, none.by], [null, null, null]);
+  eq(c({ dur: 0, dist: 10000 }).by, 'dist'); eq(c({}, done({ split: null })).effort, null);
+  const iv = seconds => c({ steps: [S1({ seconds: 1200 }), S1({ repeat: 1200 / seconds, seconds, zone: 5 })] }); eq(iv(60).effort, 'lag'); eq(iv(600).effort, 'easier');
+  eq(c({}, done({ rpe: 7 })).felt, true); eq(c({}, done({ rpe: 6 })).felt, false); eq(c({ steps: undefined }, done({ rpe: 9 })).felt, false);
+  const brick = Y.compare({ id: 'b', sport: 'multi', dur: 7200, steps: [S1({ sport: 'ride', seconds: 5400 }), S1({ seconds: 1800 })] }, [done({ sport: 'ride', dur: 5400, split: { sec: 5400, hard: 0 } }), done({ dur: 1800, split: { sec: 1800, hard: 0 } })]);
+  assert.deepEqual([brick.time, brick.effort, brick.dur], ['ok', 'ok', 7200]);
+  eq(Y.compare({ id: 'g', sport: 'strength', dur: 3600 }, [done({ sport: 'strength' })]).effort, null);
+});
+const week = (monday, units, planned = []) => ({ monday, days: Array.from({ length: 7 }, (_, i) => ({ date: M.addDays(monday, i), units: i === 1 ? units : [], planned: i === 1 ? planned : [] })) });
+test('Wochenbilanz und Hinweise', () => {
+  const run = (sec, hard) => done({ dur: sec, split: { sec, hard } }), today = '2026-03-10', W = i => M.addDays('2026-03-09', -7 * i);
+  const cal = [week(W(1), [run(9000, 3000), done({ sport: 'swim', dur: 1800, split: null }), done({ sport: 'strength', split: null })]), week(W(0), [], [{ ...easyRun }, { ...easyRun, id: 'x', off: true, steps: [S1({ seconds: 999, zone: 5 })] }]), week(M.addDays(W(0), 7), [run(1, 1)])];
+  const b = Y.balance(cal, today); eq(b.length, 2); assert.deepEqual([b[0].easy, b[0].sec, b[0].noPulse, b[0].sports], [67, 9000, 1800, { run: 67 }]); assert.deepEqual([b[1].easy, b[1].plan], [null, 100]);
+  const full = i => week(W(i), [run(18000, 6000)]), hints = (cal, o = {}) => Y.analysisHints({ cal, weeks: Y.balance(cal, today), style: '8020', today, ...o });
+  eq(hints([full(2), full(1), full(0)]).length, 1); eq(hints([full(2), full(1)], { style: '' }).length, 0); eq(hints([full(1), full(0)]).length, 0); // eine ganze Woche reicht nicht
+  eq(hints([full(2), full(1)], { season: { weeks: [{ monday: W(1), phase: 'taper' }] } }).length, 0); eq(hints([full(2), full(1)], { races: [{ date: M.addDays(W(1), 6) }] }).length, 0);
+  eq(hints([full(2), full(1)], { gaps: [{ sport: 'ride' }] }).length, 0);
+  const hot = (n, ok, gaps = []) => { const u = [...Array(n).fill('harder'), ...Array(ok).fill('ok')].map(effort => done({ check: { easyPlan: true, effort } })); return hints([week(W(1), u)], { style: '', gaps }); };
+  assert.match(hot(3, 3)[0], /3 von 6/); eq(hot(3, 4).length, 0); eq(hot(2, 0).length, 0); eq(hot(5, 0, [{ sport: 'run' }]).length, 0); eq(hot(5, 0, [{ sport: 'all' }]).length, 0); eq(hot(5, 0, [{ sport: 'ride' }]).length, 1);
+});
+test('Formverlauf bei gleichem Puls', () => {
+  const act = (ago, avgHr, speed, o = {}) => ({ date: M.addDays(T, -ago), type: 'running', dur: 3600, dist: Math.round(speed * 3600), avgHr, zones: Zs(60, 0), up: null, ...o });
+  const run = l => Y.progress({ acts: { x: l }, rest: 50, today: T });
+  const l = [35, 40, 45].map(d => act(d, 140, 2.7)).concat([1, 5, 10].map(d => act(d, 140, 2.835)));
+  const p = run(l)[0]; assert.deepEqual([p.ref, p.now, p.before, p.change, p.trend, p.weeks.length], [140, 353, 370, 5, 'better', 12]);
+  // Höherer Puls bei gleichem Tempo ist kein Fortschritt, sondern das Gegenteil
+  eq(run([35, 40, 45].map(d => act(d, 135, 2.7)).concat([1, 5, 10].map(d => act(d, 145, 2.7))))[0].trend, 'worse');
+  eq(run(l.slice(0, 4))[0].trend, null); eq(run(l.slice(0, 2)).length, 0); eq(Y.progress({ acts: { x: l }, rest: null, today: T }).length, 0);
+  for (const o of [{ type: 'treadmill_running' }, { type: 'trail_running' }, { dur: 1500 }, { up: 300 }, { zones: Zs(40, 20) }, { zones: [] }, { avgHr: null }]) eq(run(l.map(a => ({ ...a, ...o }))).length, 0, JSON.stringify(o));
+  eq(Y.progress({ acts: { x: l }, rest: 50, today: T, races: l.map(a => ({ date: a.date })) }).length, 0);
+  const ride = run(l.map((a, i) => ({ ...a, type: 'road_biking', watts: i < 3 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.now, ride.before, ride.trend], ['ride', 170, 180, 'worse']);
+});
+test('Gewohnheiten erst ab je fünf Nächten', () => {
+  const run = (yes, no, old = 0) => {
+    const checks = {}; let i = 0; const add = c => { checks[M.addDays(T, -i++)] = c; };
+    for (let k = 0; k < yes; k++) add({ alc: true, yesterday: ['late'] }); for (let k = 0; k < no; k++) add({ alc: false, yesterday: [] }); for (let k = 0; k < old; k++) add({ alc: false });
+    return Y.habits({ checks, keys: ['late', 'nap'], night: d => (checks[d].alc ? { sleep: 24000, hrv: 45 } : { sleep: 27000, hrv: 50 }) });
+  };
+  assert.deepEqual(run(5, 5), [{ key: 'alc', n: 5, without: 5, sleep: -50, hrv: -10 }, { key: 'late', n: 5, without: 5, sleep: -50, hrv: -10 }]);
+  eq(run(4, 9)[0].sleep, null); assert.deepEqual(run(5, 0, 5).map(h => [h.key, h.without, h.sleep]), [['alc', 5, -50], ['late', 0, null]]); assert.deepEqual(run(0, 9), []);
+  assert.deepEqual(Y.habits({ checks: { [T]: { alc: true } }, keys: [], night: () => null }), []);
+});
+test('Pulszonen der Uhr gegen Profil', () => {
+  const zones = [{ key: 'lthrRun', rows: [{}, {}, { from: 150 }] }, { key: 'lthrRide', rows: [{}, {}, { from: 143 }] }], z = f => Y.zoneGap({ floors: [95, 114, f, 152, 171] }, zones);
+  assert.deepEqual(z(145), [{ sport: 'run', watch: 145, own: 150 }]); eq(z(147).length, 0); assert.deepEqual(Y.zoneGap(null, zones), []); assert.deepEqual(Y.zoneGap({ max: 180 }, zones), []);
+  const read = o => readZones([{ sport: 'DEFAULT', maxHeartRateUsed: 188, ...o }]); assert.deepEqual(read({ zone1Floor: 94, zone2Floor: 113, zone3Floor: 132, zone4Floor: 150, zone5Floor: 169 }).floors, [94, 113, 132, 150, 169]);
+  eq(read({ zone1Floor: 94, zone2Floor: 90, zone3Floor: 132, zone4Floor: 150, zone5Floor: 169 }).floors, undefined); eq(read({}).floors, undefined);
+  eq(readActs([{ activityId: 1, startTimeLocal: '2026-03-01 10:00:00', elevationGain: 120.4 }])['2026-03-01'][0].up, 120);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

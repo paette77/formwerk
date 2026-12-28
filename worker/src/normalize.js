@@ -124,6 +124,7 @@ export function normActivities(json) {
       type: String(pick(e, ['activityType.typeKey', 'activityType']) || 'other').slice(0, 40),
       dur: Math.round(pos(num(e, ['duration'])) || 0), avgHr: pos(num(e, ['averageHR'])), maxHr: pos(num(e, ['maxHR'])), zones,
       dist: Math.round(pos(num(e, ['distance'])) || 0), watts: Math.round(pos(num(e, ['avgPower', 'averagePower'])) || 0) || null,
+      up: Math.round(pos(num(e, ['elevationGain'])) || 0) || null,
     });
   }
   return out;
@@ -134,6 +135,9 @@ export function normZones(json) {
   const e = list.find(x => x.sport === 'DEFAULT');
   if (!e) return null;
   const hr = clean({ max: pos(num(e, ['maxHeartRateUsed'])), rest: pos(num(e, ['restingHeartRateUsed'])) });
+  // Beginn jeder Pulszone, falls Garmin ihn mitschickt. Nur vollständig und aufsteigend ist er brauchbar.
+  const floors = [1, 2, 3, 4, 5].map(i => pos(num(e, [`zone${i}Floor`])));
+  if (floors.every((f, i) => f && (!i || f > floors[i - 1]))) hr.floors = floors;
   return Object.keys(hr).length ? hr : null;
 }
 
