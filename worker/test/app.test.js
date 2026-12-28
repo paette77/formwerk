@@ -150,7 +150,7 @@ for (const width of [375, 1280]) {
   const page = await open(s, { width, theme: 'dark' }), tag = `${width}-plan`;
   await page.goto(HOME); await settle(page);
   await page.click('#tabs [data-tab=cal]');
-  await step('Geplantes im Kalender', async () => { await has(page, /✓ Geplant/); await has(page, /Nicht gemacht/); await has(page, /Lockerer Dauerlauf/); await has(page, /geplant 2:30 h/); });
+  await step('Geplantes im Kalender', async () => { await has(page, /✓ Geplant/); await has(page, /Nicht gemacht/); await has(page, /Lockerer Dauerlauf/); await has(page, /von 2:30/); });
   await inspect(page, `${tag}-kalender`);
   await page.click(`[data-plan-new="${T}"]`); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
   await step('Anlegen', async () => {

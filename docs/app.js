@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.17.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.17.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -1060,7 +1060,7 @@ function calendarView() {
   const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
   const sums = Object.entries(SPORTS).filter(([k]) => w.sums[k] && (!['multi', 'other'].includes(k) || w.sums[k].n || w.sums[k].plan)).map(([k, label]) => {
     const s = w.sums[k];
-    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)} h</strong><span class="soft small">${[`${s.n}×`, km(k, s.dist), s.plan ? `geplant ${dur(s.plan)} h` : ''].filter(Boolean).join(' · ')}</span></div>`;
+    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)}</strong><span class="soft small">${s.plan ? `von ${dur(s.plan)}` : `${s.n}×`}</span></div>`;
   }).join('');
   const days = w.days.map(d => {
     const race = (S.data.season?.races || []).filter(r => r.date === d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
@@ -1072,7 +1072,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="stack">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide')
+    + draftCard() + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan erstellen</button>` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide weeksum')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {

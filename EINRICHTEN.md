@@ -101,7 +101,7 @@ Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent 
 3. Erstelle unter **API keys** einen Schlüssel und kopiere ihn.
 4. Öffne **dash.cloudflare.com**, deinen Worker **formwerk**, **Einstellungen**, **Variablen und Geheimnisse**.
 5. Füge **ANTHROPIC_API_KEY** als **Secret** hinzu und speichere.
-6. In der App: **Kalender**, dann **KI-Plan für diese Woche**.
+6. In der App: **Kalender**, dann **KI-Plan erstellen**.
 
 Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 
