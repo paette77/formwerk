@@ -11,9 +11,10 @@ import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
 import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
+import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.13.0';
+const VERSION = '1.14.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -141,7 +142,7 @@ function cleanSession(s, now, today, tz) {
   if (end < start || end - start > 24 * 60 * MIN) return null;
   const muscles = v => [...new Set(list(v, 16).filter(m => typeof m === 'string' && Object.hasOwn(TAU, m)))];
   return {
-    id, date: s.date, start, end, name: text(s.name, 80), sig: text(s.sig, 64),
+    id, date: s.date, start, end, name: text(s.name, 80), sig: text(s.sig, 64), ...sessionExtras(s),
     exercises: list(s.exercises, 40).filter(isObj).map(e => {
       const primary = muscles(e.muscles?.primary);
       return {
@@ -295,6 +296,11 @@ export class Store {
       return json({ date: s.today, recovery: { status, score, color, title, provisional, estimated }, recommendation: s.recommendation, muscles: s.muscles });
     },
     'POST /v1/sessions': (q, b) => this.saveSessions(b),
+    'GET /v1/strength': async () => json({ logs: allLogs(Object.values(await this.listAll('s:')), await this.listAll('e:')) }),
+    'PUT /v1/strength': async (q, b) => {
+      await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now()));
+      return json({ ok: true, summary: await this.summary() });
+    },
     'GET /v1/checkin': async q => {
       const date = dateArg(q.get('date'), this.today());
       return json({ date, checkin: (await this.db.get('c:' + date)) || null });
@@ -565,9 +571,9 @@ export class Store {
   // ---------- Ausgabe ----------
   async summary() {
     const now = this.now(), today = this.today(), from = addDays(today, -SHOW_DAYS);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat, bikes, rides] = await Promise.all([
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat, bikes, rides, kraft] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'), this.db.get('privat'), this.db.get('raeder'), this.listAll('b:'),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'), this.db.get('privat'), this.db.get('raeder'), this.listAll('b:'), this.db.get('kraft'),
     ]);
     const files = this.fileState(acts, pulse, { ...DEFAULT_PRIVACY, ...privat });
     await this.filesSoon(files);
@@ -577,6 +583,7 @@ export class Store {
       ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, now, tz: this.tz }),
       settings,
       goal: goal || null, bikes: bikes || [],
+      strength: strengthView({ setup: kraft, sessions: Object.values(sess), ratings, today }),
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
@@ -599,12 +606,19 @@ export class Store {
       const c = cleanSession(s, now, today, this.tz);
       if (c) put['s:' + c.id] = c; else rejected.push(text(s?.id, 64) || null);
     }
-    await this.deleteKeys(del.filter(id => typeof id === 'string' && id.length <= 64).map(id => 's:' + id));
+    // Mit der Einheit verschwindet auch die Angabe dazu.
+    await this.deleteKeys(del.filter(id => typeof id === 'string' && id.length <= 64).flatMap(id => ['s:' + id, 'e:s' + id]));
+    // Die Anstrengung aus der App gilt wie eine eigene Angabe. Eine spätere Änderung bleibt, auch wenn die Einheit noch einmal kommt.
+    const rated = Object.values(put).filter(s => s.rpe);
+    if (rated.length) {
+      const known = await this.listAll('e:');
+      for (const s of rated) if (!known['s' + s.id]) put['e:s' + s.id] = { id: 's' + s.id, date: s.date, rpe: s.rpe };
+    }
     await this.putAll(put);
     const all = Object.values(await this.listAll('s:'));
     await this.deleteKeys(all.filter(s => s.date < addDays(today, -KEEP_SESSIONS)).map(s => 's:' + s.id));
     const have = Object.fromEntries(all.filter(s => s.date >= addDays(today, -60)).map(s => [s.id, s.sig]));
-    return json({ ok: true, saved: Object.keys(put).length, rejected, have });
+    return json({ ok: true, saved: Object.keys(put).filter(k => k.startsWith('s:')).length, rejected, have, ...(b.summary === true ? { summary: await this.summary() } : {}) });
   }
 
   // Anlegen, ändern, verschieben (mit id) oder löschen (mit delete).
@@ -879,7 +893,7 @@ export class Store {
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
-      settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
+      strength: (await this.db.get('kraft')) || null, settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
   }

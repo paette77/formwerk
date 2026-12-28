@@ -1,0 +1,132 @@
+// Krafttraining: reine Rechenregeln der App. Läuft auf dem Gerät, damit im Studio alles auch ohne Netz geht.
+// data.js, plan.js, anim.js, anims.js und musclemap.js stammen unverändert aus der Athletik-App (Bilder verkleinert).
+import { byId, EQUIPMENT, WEAK_SPOTS } from './data.js';
+import { buildWeek, PHASES } from './plan.js';
+import { MUSCLES } from './anims.js';
+
+export const WEIGHTED = new Set(['kh', 'gym', 'stange']);
+export const STEP_UP = { gym: 2.5, stange: 2.5, kh: 2 };
+export const kg = v => `${Number(v).toLocaleString('de-DE', { maximumFractionDigits: 2 })} kg`;
+export const parseNum = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0; };
+const plusDays = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+export const mondayOf = iso => plusDays(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
+
+// ---------- Einstellungen ----------
+const EMPTY = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {} };
+const patchMap = (old, p) => { if (p === null) return {}; const o = { ...old, ...p }; for (const k in o) if (o[k] === null) delete o[k]; return o; };
+// Was noch nicht beim Server ist, gilt auf dem Gerät schon. Gleiche Regeln wie mergeSetup im Server.
+export function mergeSetup(old, patch) {
+  if (!old && !patch) return null;
+  const out = { ...EMPTY, ...old, ...patch };
+  for (const k of ['swaps', 'weights']) out[k] = patch && k in patch ? patchMap(old?.[k], patch[k]) : { ...old?.[k] };
+  return out;
+}
+// Zwei noch nicht gesendete Änderungen zu einer zusammenfassen, null (löschen) bleibt erhalten.
+export function joinPatch(a, b) {
+  const out = { ...a, ...b };
+  for (const k of ['swaps', 'weights']) if (a?.[k] && b?.[k]) out[k] = { ...a[k], ...b[k] };
+  return out;
+}
+
+// Die Phase richtet sich nach dem nächsten Hauptwettkampf. Zwei Wochen danach ist Übergang, außer der nächste ist schon nah.
+export function raceDate(season, today) {
+  const main = (season?.races || []).filter(r => r.main || r.id === season.main).map(r => r.date).sort();
+  const next = main.find(d => d >= today), past = main.filter(d => d < today).at(-1);
+  if (past && past >= plusDays(today, -14) && !(next && next <= plusDays(today, 56))) return past;
+  return next || '';
+}
+export function athlete({ setup, season, today, perWeek, experience }) {
+  const s = { ...EMPTY, ...setup };
+  return {
+    level: s.level || { neu: 1, etwas: 2, viel: 3 }[experience] || 1, sessionsPerWeek: Math.max(1, Math.min(3, perWeek || 2)),
+    equipment: s.equipment, weakSpots: s.weak, weakness: s.weakness, sessionSetup: s.own.map(e => ({ equipment: e })), swaps: s.swaps, tests: [], raceDate: raceDate(season, today),
+  };
+}
+const noon = iso => new Date(iso + 'T12:00:00');
+export const weekOf = (a, today) => buildWeek(a, noon(today));
+export const dateOf = noon;
+// Welche Einheiten der Woche sind schon trainiert? Quick Sessions zählen nicht.
+export const doneKeys = (logs, today) => new Set(logs.filter(l => l.plan && !l.quick && l.date >= mondayOf(today) && l.date <= today).map(l => l.plan.key));
+export const phaseName = key => PHASES[key]?.name.replace(/ \(.*/, '') || '';
+
+// ---------- Gewicht ----------
+// Doppelte Steigerung: erst alle Sätze mit der Ziel-Wiederholungszahl schaffen, dann bei Anstrengung bis 8 das Gewicht erhöhen.
+export function suggestion(it, last) {
+  const ex = byId[it.exId];
+  if (it.time || it.act || ex.cat === 'mobility' || !last) return null;
+  const reps = last.sets.map(x => x.reps || 0), all = last.sets.length >= it.sets && reps.every(r => r >= it.reps), missed = reps.some(r => r <= it.reps - 3);
+  const easy = last.rpe !== null && last.rpe !== undefined && last.rpe <= 8, felt = last.rpe ? `, Anstrengung ${last.rpe} von 10` : '';
+  const most = `${last.sets.length} × ${Math.min(...reps)}${reps.some(r => r !== reps[0]) ? ' oder mehr' : ''}`;
+  if (!WEIGHTED.has(ex.eq)) return all && easy ? { text: `Letztes Mal alles geschafft${felt}. Führe die Übung heute langsamer aus oder tausche sie gegen eine schwerere.` } : null;
+  const w = Math.max(0, ...last.sets.map(x => x.kg || 0)), step = STEP_UP[ex.eq], before = `Letztes Mal ${most} mit ${kg(w)}${felt}.`;
+  if (!w) return { weight: 0, text: `Letztes Mal ${most} ohne Gewicht${felt}. Beginne mit einem leichten Gewicht.` };
+  if (all && easy) return { weight: w + step, text: `${before} Vorschlag heute: ${kg(w + step)}.` };
+  if (all) return { weight: w, text: `${before} Alles geschafft${last.rpe ? ', aber anstrengend' : ''}: Bleib bei diesem Gewicht.` };
+  if (missed && w > step) return { weight: w - step, text: `${before} Das war deutlich unter ${it.reps} Wiederholungen. Vorschlag heute: ${kg(w - step)}.` };
+  return { weight: w, text: `${before} Bleib bei diesem Gewicht, bis alle Sätze mit ${it.reps} Wiederholungen klappen.` };
+}
+// Von Hand eingetragen gilt bis zum nächsten Training mit dieser Übung, danach zählt wieder der Vorschlag.
+export function planned(it, last, weights = {}) {
+  const ex = byId[it.exId], tip = suggestion(it, last), own = weights[it.exId];
+  if (!WEIGHTED.has(ex.eq) || it.time) return { weight: null, text: tip?.text || '' };
+  if (own && !(last && last.at > own.at)) return { weight: own.kg, own: true, text: `Dein eingetragenes Gewicht: ${kg(own.kg)}.${tip && tip.weight !== own.kg ? ` ${tip.text}` : ''}` };
+  const w = last ? Math.max(0, ...last.sets.map(x => x.kg || 0)) : null;
+  return { weight: tip?.weight ?? w, text: tip?.text || '' };
+}
+
+// ---------- Muskeln für den Server ----------
+// Der erste Muskel und große Muskeln zählen voll, Helfer halb. Annahme: Hüfte seitlich zählt zum Gesäß, Adduktoren zum Beinbeuger. Dehnen ermüdet nicht.
+const MAP = { quad: ['quads'], ham: ['hams'], glute: ['glutes'], gmed: ['glutes'], add: ['hams'], calf: ['calves'], abs: ['abs'], lowback: ['lowback'], chest: ['chest'], back: ['lats', 'upperback'], bic: ['biceps'], tri: ['triceps'], fore: ['forearms'] };
+const BIG = new Set(['quad', 'ham', 'glute', 'chest', 'back', 'calf']);
+export function muscles(exId) {
+  const m = MUSCLES[exId], pattern = byId[exId]?.pattern, primary = new Set(), secondary = new Set();
+  if (!m || m.stretch || byId[exId]?.cat === 'mobility') return { primary: [], secondary: [] };
+  [...new Set((m.work || []).map(k => k.replace(/[12]$/, '')))].forEach((k, i) => {
+    const to = k === 'back' && pattern === 'shoulder' ? ['upperback'] : k === 'delt' ? [pattern === 'push' ? 'fdelt' : pattern === 'pull' || pattern === 'shoulder' ? 'rdelt' : 'sdelt'] : MAP[k] || [];
+    to.forEach(x => (i === 0 || (BIG.has(k) && !pattern?.startsWith('core')) ? primary : secondary).add(x));
+  });
+  return { primary: [...primary], secondary: [...secondary].filter(x => !primary.has(x)) };
+}
+const exercise = (exId, sets) => ({ id: exId, name: byId[exId]?.name || exId, muscles: muscles(exId), sets });
+
+// ---------- Einheit für den Server ----------
+export const localDate = (ms, tz) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+export function toSession(w, { now, tz, rpe, note }) {
+  const min = Math.max(1, Math.min(240, Math.round((now - w.startedAt) / 60000)));
+  // Über Mitternacht zählt der Tag, an dem du angefangen hast.
+  return {
+    id: w.id, date: localDate(now - min * 60000, tz), start: now - min * 60000, end: now, name: w.title, sig: '1', plan: { phase: w.phaseKey, key: w.key }, ...(w.quick ? { quick: true } : {}),
+    ...(rpe ? { rpe } : {}), ...(note ? { note } : {}), exercises: w.results.filter(r => r.sets.length).map(r => exercise(r.exId, r.sets)),
+  };
+}
+
+// ---------- Sicherungsdatei der Athletik-App ----------
+export function readBackup(text, tz) {
+  let d; try { d = JSON.parse(text); } catch { throw new Error('Diese Datei ist nicht lesbar.'); }
+  if (!Array.isArray(d?.athletes)) throw new Error('Das ist keine Sicherungsdatei der Athletik-App.');
+  const people = d.athletes.filter(a => a && a.id).map(a => ({ name: String(a.name || 'Ohne Namen').slice(0, 60), setup: importSetup(a), sessions: importLogs(a, tz) }));
+  if (!people.length) throw new Error('In dieser Datei steht niemand.');
+  return people;
+}
+function importSetup(a) {
+  const list = (v, all) => (Array.isArray(v) ? v.filter(x => x in all && x !== 'koerper') : []);
+  const weights = {}; for (const [k, v] of Object.entries(a.weights || {})) if (byId[k] && v?.kg >= 0) weights[k] = { kg: v.kg, at: Date.parse(v.at) || 1 };
+  const swaps = {}; for (const [k, v] of Object.entries(a.swaps || {})) if (byId[v]) swaps[k] = v;
+  return {
+    level: [1, 2, 3].includes(+a.level) ? +a.level : 1, equipment: list(a.equipment, EQUIPMENT), weak: list(a.weakSpots, WEAK_SPOTS), weakness: a.weakness || '',
+    own: (Array.isArray(a.sessionSetup) ? a.sessionSetup : []).slice(0, 3).map(s => (Array.isArray(s?.equipment) ? list(s.equipment, EQUIPMENT) : null)), swaps, weights,
+  };
+}
+function importLogs(a, tz) {
+  const pos = v => (Number.isFinite(+v) && +v > 0 ? +v : null);
+  return (Array.isArray(a.logs) ? a.logs : []).map(l => {
+    const end = Date.parse(l?.date); if (!Number.isFinite(end) || !Array.isArray(l.items)) return null;
+    const min = Math.max(1, Math.min(240, +l.durationMin || 1)), start = end - min * 60000, rpe = Math.round(+l.rpe);
+    // Feste Kennung: Wer dieselbe Datei noch einmal einliest, bekommt nichts doppelt.
+    return {
+      id: 'ath-' + String(l.id).replace(/[^\w.:-]/g, '').slice(0, 50), date: localDate(start, tz), start, end, sig: 'ath', name: l.title || `Einheit ${l.sessionKey || ''}`.trim(),
+      plan: { phase: String(l.phase || ''), key: String(l.sessionKey || '') }, ...(l.quick ? { quick: true } : {}), ...(rpe >= 1 && rpe <= 10 ? { rpe } : {}), ...(l.note ? { note: String(l.note).slice(0, 300) } : {}),
+      exercises: l.items.filter(i => i?.exId && Array.isArray(i.sets) && i.sets.length).map(i => exercise(String(i.exId), i.sets.map(x => ({ reps: pos(x.reps), kg: pos(x.weight), sec: pos(x.time) })))),
+    };
+  }).filter(s => s && s.exercises.length);
+}

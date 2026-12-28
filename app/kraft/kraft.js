@@ -1,0 +1,391 @@
+// Bereich „Kraft“: Startseite, Übungen, Trainingsbegleiter, Einstellungen, Übernahme aus der Athletik-App.
+import { byId, CATEGORIES, EQUIPMENT, EVIDENCE_LEVELS, EXERCISES, LEVELS, SOURCES, WEAK_SPOTS } from './data.js';
+import { actDose, blockLabel, buildQuick, estimateMinutes, ownEquipment, prescribe, QUICK_TYPES, QUICK_WHEN, quickDose, quickMinutes, slotAlternatives, weakMatches } from './plan.js';
+import { mountAnim } from './anim.js';
+import { muscleMapHtml } from './musclemap.js';
+import { athlete, dateOf, doneKeys, joinPatch, kg, mergeSetup, parseNum, phaseName, planned, readBackup, toSession, weekOf, WEIGHTED } from './logic.js';
+
+let F; // Hilfen aus app.js
+const OPEN = 'kraft_offen', PATCH = 'kraft_setup', RUN = 'kraft_lauf', QUICK = 'kraft_quick', KEEP = 48 * 3600e3;
+const readKey = k => { try { return JSON.parse(F.mem.get(k)); } catch { return null; } };
+// Meldet, ob das Speichern geklappt hat: Ein Training darf nie still verloren gehen.
+const writeKey = (k, v) => { const t = JSON.stringify(v); F.mem.set(k, t); return F.mem.get(k) === t; };
+const esc = v => F.esc(v), num = v => F.num(v), short = v => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
+const mmss = sec => { const s = Math.max(0, Math.ceil(sec)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// ---------- Daten: Server und was noch nicht gesendet ist ----------
+const queue = () => { const q = readKey(OPEN); return Array.isArray(q) ? q : []; };
+const server = () => F.S.data?.strength || { setup: null, last: {}, logs: [] };
+const setup = () => mergeSetup(server().setup, readKey(PATCH));
+function logs() { const q = queue(), ids = new Set(q.map(s => s.id)); return [...q, ...server().logs.filter(l => !ids.has(l.id))].sort((a, b) => b.end - a.end); }
+function lastOf(exId) {
+  let best = server().last[exId] || null;
+  for (const s of queue()) { const e = s.exercises.find(x => x.id === exId); if (e && (!best || s.end > best.at)) best = { at: s.end, rpe: s.rpe ?? null, sets: e.sets }; }
+  return best;
+}
+const me = () => athlete({ setup: setup(), season: F.S.data.season, today: F.isoToday(), perWeek: F.S.data.settings?.strengthGoal, experience: F.S.data.profile?.body?.strength });
+const tipFor = it => planned(it, lastOf(it.exId), setup()?.weights);
+
+let sending = null;
+// Schickt alles Offene. Was der Server nicht annimmt, bleibt auf dem Gerät und wird gezeigt.
+export function flush() {
+  sending ??= (async () => {
+    let summary = null;
+    const patch = readKey(PATCH);
+    if (patch) {
+      summary = (await F.api('PUT', '/v1/strength', patch)).summary;
+      if (F.mem.get(PATCH) === JSON.stringify(patch)) F.mem.del(PATCH);
+    }
+    const q = queue().filter(s => !s.refused);
+    if (q.length) {
+      const r = await F.api('POST', '/v1/sessions', { sessions: q.map(({ refused, ...s }) => s), summary: true }), no = new Set(r.rejected || []), sent = new Set(q.map(s => s.id));
+      writeKey(OPEN, queue().flatMap(s => (!sent.has(s.id) ? [s] : no.has(s.id) ? [{ ...s, refused: true }] : [])));
+      if (!queue().length) F.mem.del(OPEN);
+      summary = r.summary || summary;
+    }
+    if (summary) F.take(summary);
+    return true;
+  })().finally(() => { sending = null; });
+  return sending;
+}
+async function sendNow(message) {
+  F.render();
+  try { await flush(); F.toast(message); } catch (e) { F.toast(e.offline ? `${message}. Wird gesendet, sobald du Netz hast.` : `Noch nicht gesendet. ${e.message}`); }
+  F.render();
+}
+const change = (patch, message = 'Gespeichert') => { writeKey(PATCH, joinPatch(readKey(PATCH), patch)); return sendNow(message); };
+
+// ---------- Startseite ----------
+let chosen = null, all = false;
+const amount = (it, ex = byId[it.exId]) => `${it.sets} × ${it.time ? `${it.time} s` : it.reps}`;
+const perSide = ex => (ex.perSide ? ' je Seite' : '');
+function week() {
+  const w = weekOf(me(), F.isoToday()), done = doneKeys(logs(), F.isoToday());
+  const next = w.sessions.find(s => !done.has(s.key)), session = w.sessions.find(s => s.key === chosen) || next || w.sessions[0];
+  return { ...w, done, next, session };
+}
+const title = s => (s.quick ? s.title : `Ganzkörper ${s.key}`);
+function advice() {
+  const r = F.S.data.recommendation; if (!r) return '';
+  return `<div class="banner info"><p><b>${esc(r.title)}</b></p><p class="small">${esc(r.text)}${r.tired.length ? ` Schonen: ${esc(r.tired.join(', '))}.` : ''}</p></div>`;
+}
+function pendingCard() {
+  const q = queue(), no = q.filter(s => s.refused).length;
+  if (no) return `<div class="banner bad" role="status"><p>${count(no, 'Einheit', 'Einheiten')} nimmt der Server nicht an. Prüfe Datum und Uhrzeit deines Geräts.</p><button class="link" data-k="retry">Noch einmal senden</button><button class="link" data-k="dropask">Verwerfen</button></div>`;
+  return q.length ? `<div class="banner" role="status"><p>${count(q.length, 'Einheit wartet', 'Einheiten warten')} auf Netz.</p><button class="link" data-k="retry">Jetzt senden</button></div>` : '';
+}
+const row = (it, i, list) => `<button class="exrow" data-k="ex" data-list="${list}" data-i="${i}"><span>${esc(byId[it.exId].name)}</span><span class="soft">${amount(it)}</span></button>`;
+function blocks(items, list) {
+  let part = null;
+  return items.map((it, i) => { const h = it.part !== part ? `<h3>${esc(blockLabel(it.part, items).split(' · ').at(-1))}</h3>` : ''; part = it.part; return h + row(it, i, list); }).join('');
+}
+export function view() {
+  const w = week(), s = w.session, run = pending(), set = setup(), last = logs()[0], finished = w.done.has(s.key), today = F.S.data.calendar?.flatMap(x => x.days).find(d => d.date === F.isoToday());
+  const inPlan = today?.planned.find(p => p.sport === 'strength' && !p.off), main = s.items.map((it, i) => [it, i]).filter(([it]) => it.part === 'main');
+  const start = run
+    ? F.card(`<div class="stack"><div><p class="soft small">Angefangenes Training</p><p class="big">${esc(run.title)}</p><p class="soft small">${run.done} von ${count(run.total, 'Satz', 'Sätzen')} geschafft</p></div><button class="btn main" data-k="resume">Weiter trainieren</button><button class="btn" data-k="dropask" data-run="1">Verwerfen</button></div>`)
+    : F.card(`<div class="stack">${w.sessions.length > 1 ? `<div class="seg" role="group" aria-label="Einheit">${w.sessions.map(x => `<button data-k="choose" data-key="${x.key}" aria-pressed="${x === s}">Einheit ${x.key}${w.done.has(x.key) ? ' ✓' : ''}</button>`).join('')}</div>` : ''}
+      <div><p class="soft small">${finished ? 'Diese Woche schon trainiert' : w.next === s ? 'Nächste Einheit' : 'Noch offen'} · ${esc(phaseName(w.phase.key))}</p><p class="big">${title(s)}</p><p class="soft small">${count(s.items.length, 'Übung', 'Übungen')}, etwa ${estimateMinutes(s)} Minuten</p></div>
+      ${!w.next ? '<p>Alle Krafteinheiten dieser Woche sind geschafft.</p>' : ''}${advice()}${inPlan ? `<p class="soft small">Heute steht Kraft im Kalender${inPlan.name ? `: ${esc(inPlan.name)}` : ''}.</p>` : ''}<button class="btn ${finished ? '' : 'main'}" data-k="start">${finished ? 'Noch einmal trainieren' : 'Training starten'}</button></div>`);
+  return F.head('Kraft', F.stand()) + F.banner() + pendingCard()
+    + (set ? '' : F.card('<div class="stack"><div><h2>Einmal einrichten</h2><p class="soft">Sag Formwerk, welche Ausrüstung du hast, oder übernimm alles aus deiner Athletik-App. Bis dahin siehst du Übungen ohne Geräte.</p></div><button class="btn main" data-k="setup">Einrichten</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button></div>'))
+    + start
+    + F.card(`<div class="stack"><div class="row"><h2>${all ? 'Alle Übungen' : 'Hauptteil'}</h2><button class="link" data-k="all">${all ? 'Nur Hauptteil' : 'Alles zeigen'}</button></div><div class="exlist">${all ? blocks(s.items, 'plan') : main.map(([it, i]) => row(it, i, 'plan')).join('')}</div><p class="soft small">Tippe auf eine Übung für Ausführung, Gewicht und Tauschen.</p></div>`)
+    + `<div class="pair wide"><button class="btn line" data-k="quick">Quick Session</button><button class="btn line" data-k="library">Alle Übungen</button></div>`
+    + (last ? F.card(`<div class="stack"><div class="row"><div><h2>Zuletzt trainiert</h2><p class="soft small names">${F.dayText(last.date, { weekday: 'long', day: 'numeric', month: 'long' })}, ${esc(last.name || 'Kraft')}, ${minutes(last)}</p></div><button class="link" data-k="log" data-id="${esc(last.id)}">Öffnen</button></div><button class="btn" data-k="history">Alle Einheiten</button></div>`) : '')
+    + (set ? F.card(`<div class="stack"><h2>Dein Krafttraining</h2><p class="soft small names">${esc(LEVELS[me().level])}. ${set.equipment.length ? esc(set.equipment.map(e => EQUIPMENT[e]).join(', ')) : 'Ohne Geräte'}.${set.weak.length ? ` Schwachstellen: ${esc(set.weak.map(k => WEAK_SPOTS[k]).join(', '))}.` : ''}</p><button class="btn" data-k="setup">Ausrüstung und Schwachstellen</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button></div>`) : '')
+    + '<p class="soft small">Allgemeine Trainingshinweise, keine Behandlung. Lass Beschwerden ärztlich abklären.</p>';
+}
+const minutes = l => count(Math.max(1, Math.round((l.end - l.start) / 60000)), 'Minute', 'Minuten');
+
+// ---------- Übung ansehen ----------
+let shown = null; // { it, list, i, back }
+const equipmentOf = s => s.equipment || me().equipment;
+const mount = root => root.querySelectorAll('.anim-box[data-ex]').forEach(b => { if (!b.firstChild) mountAnim(b, b.dataset.ex); });
+function evidence(ex) {
+  if (!ex.evidence) return '';
+  return `<details><summary>Quellen</summary><div class="text"><p>Studienlage ${EVIDENCE_LEVELS[ex.evidence.g]}: ${esc(ex.evidence.note)}</p><ul>${ex.evidence.src.map(k => SOURCES[k]).filter(Boolean).map(s => `<li><a href="https://doi.org/${esc(s.doi)}" target="_blank" rel="noopener noreferrer">${esc(s.cite)}</a></li>`).join('')}</ul></div></details>`;
+}
+function exerciseSheet(it, from = {}) {
+  const ex = byId[it.exId], inPlan = from.list === 'plan', tip = inPlan ? tipFor(it) : null, last = lastOf(ex.id), weak = weakMatches(ex, me().weakSpots), heavy = inPlan && WEIGHTED.has(ex.eq) && !it.time;
+  shown = { it, ...from };
+  F.openSheet(esc(ex.name), `${from.back ? '<button class="link" data-k="library">Zurück zur Liste</button>' : ''}<div class="anim-box" data-ex="${ex.id}"></div>
+    ${inPlan ? `<div class="row"><span>Heute</span><b>${amount(it)}${perSide(ex)}</b></div>` : ''}<div class="row"><span>Ausrüstung</span><b>${esc(EQUIPMENT[ex.eq])}</b></div>
+    ${last ? `<div class="row"><span>Zuletzt</span><b>${sets(last.sets)}</b></div>` : ''}
+    <div class="text"><h3>Ausführung</h3><p>${esc(ex.cue)}</p><h3>Wozu</h3><p>${esc(ex.why)}</p>${weak.length ? `<p class="banner info">Arbeitet an deiner Schwachstelle: ${esc(weak.map(k => WEAK_SPOTS[k]).join(', '))}</p>` : ''}</div>
+    ${heavy ? `<form id="kweight" class="box stack"><label class="field">Gewicht fürs nächste Mal in kg<input name="kg" type="text" inputmode="decimal" autocomplete="off" value="${tip.weight ? short(tip.weight) : ''}"></label>${tip.text ? `<p class="soft small">${esc(tip.text)}</p>` : ''}${F.ERR}<button class="btn main">Gewicht merken</button>${tip.own ? '<button type="button" class="btn" data-k="unweight">Wieder Vorschlag nutzen</button>' : ''}</form>` : ''}
+    ${inPlan ? '<button class="btn" data-k="swap">Übung tauschen</button>' : ''}${evidence(ex)}`);
+  mount(F.$('#sheet'));
+}
+const sets = list => {
+  const kgs = [...new Set(list.map(x => x.kg || 0))], v = list.map(x => (x.sec ? `${num(x.sec)} s` : num(x.reps))), same = new Set(v).size === 1;
+  return `${same ? `${list.length} × ${v[0]}` : v.join(', ')}${kgs.length > 1 ? `, ${kg(Math.min(...kgs))} bis ${kg(Math.max(...kgs))}` : kgs[0] ? ` mit ${kg(kgs[0])}` : ''}`;
+};
+function swapSheet() {
+  const live = shown.list === 'run', s = live ? wo : week().session, items = s.items, it = live ? items[wo.i] : shown.it;
+  const alts = slotAlternatives(it, me(), equipmentOf(s), items.map(x => x.exId));
+  F.openSheet('Übung tauschen', `<p class="soft">Statt ${esc(byId[it.exId].name)}. ${s.quick ? 'Gilt nur für dieses Training.' : 'Der Tausch gilt auch für die nächsten Wochen.'}</p><div class="stack">${alts.map(a => `<button class="btn line left" data-k="swapto" data-id="${a.id}"><span>${esc(a.name)}<br><span class="soft small">${esc(EQUIPMENT[a.eq])}, ${esc(LEVELS[a.level])}</span></span></button>`).join('') || '<p>Mit deiner Ausrüstung gibt es keine andere passende Übung.</p>'}</div>`);
+}
+function swapTo(id) {
+  const ex = byId[id], live = shown.list === 'run';
+  if (live) {
+    const it = wo.items[wo.i];
+    wo.items[wo.i] = { ...it, exId: id, ...(it.act ? actDose(ex) : wo.quick ? { ...quickDose(ex, wo.quick.type, wo.phaseKey, me()), sets: it.sets } : prescribe(ex, wo.phaseKey, me())) };
+    // Schon gemachte Sätze der alten Übung bleiben als eigener Eintrag erhalten.
+    if (wo.results[wo.i].sets.length) wo.extra.push(wo.results[wo.i]);
+    wo.results[wo.i] = { exId: id, sets: [] }; wo.set = 0; wo.input = null; stopTimer();
+    F.closeSheet(); draw();
+    if (it.swapKey) { writeKey(PATCH, joinPatch(readKey(PATCH), { swaps: { [it.swapKey]: id } })); flush().then(F.render, () => { /* geht später mit */ }); }
+  } else { F.closeSheet(); change({ swaps: { [shown.it.swapKey]: id } }, 'Getauscht'); }
+}
+function library(cat = 'kraft') {
+  F.openSheet('Alle Übungen', `<label class="field">Bereich<select class="plainfield" data-klib>${Object.entries(CATEGORIES).map(([k, l]) => `<option value="${k}" ${k === cat ? 'selected' : ''}>${l}</option>`).join('')}</select></label><div class="exlist">${EXERCISES.filter(e => e.cat === cat).map(e => `<button class="exrow" data-k="lib" data-id="${e.id}"><span>${esc(e.name)}</span><span class="soft small">${esc(EQUIPMENT[e.eq].split(/ [(/]/)[0])}</span></button>`).join('')}</div>`);
+}
+
+// ---------- Quick Session ----------
+let quick = null;
+const seg = (name, options, value) => `<div class="seg wrap" role="group">${options.map(([k, l]) => `<button data-k="q" data-name="${name}" data-v="${k}" aria-pressed="${String(k) === String(value)}">${l}</button>`).join('')}</div>`;
+function quickSheet(seed = quick?.quick.seed ?? Math.floor(Date.now() / 864e5) % 1000) {
+  const p = { type: 'dehnen', when: 'frei', minutes: 10, ...readKey(QUICK) };
+  quick = buildQuick(me(), { ...p, seed }, dateOf(F.isoToday()));
+  const o = quick.quick;
+  F.openSheet('Quick Session', `<div class="stack"><h3>Was?</h3>${seg('type', Object.entries(QUICK_TYPES).map(([k, t]) => [k, t.label]), o.type)}<h3>Wann?</h3>${seg('when', Object.entries(QUICK_WHEN), o.when)}<h3>Minuten</h3>${seg('minutes', quickMinutes(o.type).map(m => [m, m]), o.minutes)}</div>
+    <p class="soft small">${esc(QUICK_TYPES[o.type].tip)}</p><div class="exlist">${quick.items.map((it, i) => row(it, i, 'quick')).join('') || '<p>Mit deiner Ausrüstung passt hier gerade nichts.</p>'}</div>
+    <button class="btn" data-k="reroll">Andere Übungen</button><div class="foot"><button class="btn main" data-k="startquick" ${quick.items.length ? '' : 'disabled'}>Starten, etwa ${estimateMinutes(quick)} Minuten</button></div>`);
+}
+
+// ---------- Einstellungen und Übernahme ----------
+const chip = (type, name, value, label, on) => `<label class="chip"><input type="${type}" name="${name}" value="${value}" ${on ? 'checked' : ''}>${label}</label>`;
+const equip = (name, on) => `<div class="chips">${Object.entries(EQUIPMENT).filter(([k]) => k !== 'koerper').map(([k, l]) => chip('checkbox', name, k, l.replace(' (Langhantel, Geräte)', ''), on.includes(k))).join('')}</div>`;
+function setupSheet() {
+  const s = setup() || { equipment: [], weak: [], weakness: '', own: [], swaps: {} }, a = me(), n = weekOf(a, F.isoToday()).sessions;
+  F.openSheet('Dein Krafttraining', `<form id="kraftsetup" class="stack"><fieldset><legend>Erfahrung</legend><div class="chips">${Object.entries(LEVELS).map(([k, l]) => chip('radio', 'level', k, l, +k === a.level)).join('')}</div></fieldset>
+    <fieldset><legend>Welche Ausrüstung hast du?</legend>${equip('equipment', s.equipment)}</fieldset>
+    <details ${s.own.some(Boolean) ? 'open' : ''}><summary>Je Einheit andere Ausrüstung</summary><div class="stack">${n.map((x, i) => { const own = ownEquipment(a, i); return `<fieldset><legend>Einheit ${x.key}</legend><div class="chips">${chip('checkbox', 'own' + i, '1', 'Eigene Auswahl', own)}</div><div data-own="${i}" ${own ? '' : 'hidden'}>${equip('own_eq' + i, own || s.equipment)}</div></fieldset>`; }).join('')}</div></details>
+    <fieldset><legend>Schwächste Disziplin</legend><div class="chips">${[['', 'Keine'], ['schwimmen', 'Schwimmen'], ['rad', 'Rad'], ['lauf', 'Laufen']].map(([k, l]) => chip('radio', 'weakness', k, l, k === s.weakness)).join('')}</div></fieldset>
+    <fieldset><legend>Schwachstellen</legend><p class="soft small">Dafür kommen passende Übungen dazu. Das ist eine freiwillige Gesundheitsangabe. Sie bleibt auf deinem Server und geht nicht an die KI.</p><div class="chips">${Object.entries(WEAK_SPOTS).map(([k, l]) => chip('checkbox', 'weak', k, esc(l), s.weak.includes(k))).join('')}</div></fieldset>
+    <p class="soft small">Wie viele Einheiten du pro Woche machst, stellst du unter „Mehr“ bei den Zielen ein. Der Plan hat je nach Phase höchstens drei.</p>
+    ${Object.keys(s.swaps).length ? '<button type="button" class="btn" data-k="unswap">Getauschte Übungen zurücksetzen</button>' : ''}<div class="foot">${F.ERR}<button class="btn main">Speichern</button></div></form>`);
+}
+let people = null;
+function importSheet() {
+  people = null;
+  F.openSheet('Aus der Athletik-App', `<div class="text"><ol><li>Öffne deine Athletik-App und exportiere dort deine Daten als Datei.</li><li>Wähle die Datei hier aus.</li></ol><p>Übernommen werden Einheiten der letzten 400 Tage, Ausrüstung, Schwachstellen, getauschte Übungen und eingetragene Gewichte. Athletik-Tests bleiben vorerst in der Athletik-App. Dort ändert sich nichts.</p></div><label class="field">Sicherungsdatei<input class="plainfield" type="file" accept=".json,application/json" data-kfile></label><div id="kimport" class="stack"></div>${F.ERR}`);
+}
+async function readFile(input) {
+  const err = F.$('#sheet .error'); err.textContent = '';
+  try {
+    people = readBackup(await input.files[0].text(), F.tz());
+    F.$('#kimport').innerHTML = `${people.length > 1 ? '<p>In der Datei stehen mehrere Personen. Welche bist du?</p>' : ''}${people.map((p, i) => `<button class="btn ${people.length === 1 ? 'main' : 'line'}" data-k="doimport" data-i="${i}">${esc(p.name)}: ${count(p.sessions.length, 'Einheit', 'Einheiten')} übernehmen</button>`).join('')}${setup() ? '<p class="soft small">Deine Ausrüstung und Schwachstellen in Formwerk werden durch die aus der Datei ersetzt.</p>' : ''}`;
+  } catch (e) { F.$('#kimport').innerHTML = ''; err.textContent = e.message; }
+}
+async function doImport(b) {
+  const p = people[+b.dataset.i];
+  let saved = 0;
+  const ok = await F.submit(b, F.$('#sheet .error'), async () => {
+    for (let i = 0; i < p.sessions.length; i += 50) saved += (await F.api('POST', '/v1/sessions', { sessions: p.sessions.slice(i, i + 50) })).saved;
+    const r = await F.api('PUT', '/v1/strength', p.setup); F.mem.del(PATCH); F.take(r.summary);
+  });
+  if (!ok) return;
+  F.render(); const left = p.sessions.length - saved;
+  F.openSheet('Übernommen', `<p>${count(saved, 'Einheit ist', 'Einheiten sind')} jetzt in Formwerk.${left ? ` ${count(left, 'Einheit war', 'Einheiten waren')} zu alt oder nicht lesbar.` : ''}</p><p class="soft">Einheiten, die auch deine Uhr aufgezeichnet hat, zählen nur einmal. Trag neue Einheiten ab jetzt nur noch in Formwerk ein.</p><button class="btn main" data-act="close">Fertig</button>`);
+}
+
+// ---------- Trainierte Einheiten ----------
+const mapItems = l => l.exercises.filter(e => byId[e.id]).map(e => ({ exId: e.id, sets: e.sets }));
+function logHtml(l, own) {
+  const map = muscleMapHtml(mapItems(l));
+  return `${map ? `<section class="box stack"><h3>Trainierte Muskeln</h3>${map}</section>` : ''}<section class="box stack"><h3>Übungen</h3><div>${l.exercises.map(e => `<div class="exrow"><span>${esc(e.name)}</span><span class="soft">${sets(e.sets)}</span></div>`).join('') || '<p class="soft">Keine Übungen eingetragen.</p>'}</div>${l.note ? `<p class="names">${esc(l.note)}</p>` : ''}${own ? `<button type="button" class="btn t-red" data-k="logdel" data-id="${esc(l.id)}">Krafteinheit löschen</button>` : ''}</section>`;
+}
+let history = null;
+async function find(id) { return logs().find(l => l.id === id) || history?.find(l => l.id === id) || (history = (await F.api('GET', '/v1/strength')).logs).find(l => l.id === id); }
+// Wird im Fenster einer Einheit aus dem Kalender gezeigt.
+export async function fill(el, id) {
+  try { const l = await find(id); if (el.isConnected) el.innerHTML = l ? logHtml(l, true) : ''; } catch (e) { if (el.isConnected) el.innerHTML = `<p class="soft small">Die Übungen lassen sich gerade nicht anzeigen. ${esc(e.message)}</p>`; }
+}
+async function openLog(id) {
+  if (!queue().some(s => s.id === id)) { const day = F.allDays().find(d => d.units.some(u => u.log === id)); if (day) return F.doneSheet({ u: day.units.find(u => u.log === id), date: day.date }); }
+  const l = await find(id); if (!l) return F.toast('Diese Einheit gibt es nicht mehr.');
+  F.openSheet(esc(l.name || 'Kraft'), `<p class="soft">${F.dayText(l.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}, ${minutes(l)}${l.rpe ? `, Anstrengung ${l.rpe} von 10` : ''}</p>${logHtml(l, true)}${F.ERR}`);
+}
+async function historySheet() {
+  F.openSheet('Alle Einheiten', '<div id="khist" class="exlist"><p class="soft">Wird geladen …</p></div>');
+  const put = (list, hint = '') => { const el = F.$('#khist'); if (el) el.innerHTML = hint + list.map(l => `<button class="exrow" data-k="log" data-id="${esc(l.id)}"><span>${esc(l.name || 'Kraft')}</span><span class="soft small">${F.dayText(l.date, { day: 'numeric', month: 'short', year: 'numeric' })}</span></button>`).join(''); };
+  try { history = (await F.api('GET', '/v1/strength')).logs; const ids = new Set(history.map(l => l.id)); put([...queue().filter(s => !ids.has(s.id)), ...history]); }
+  catch { put(logs(), '<p class="soft small">Ohne Verbindung siehst du nur die letzten Einheiten.</p>'); }
+}
+async function deleteLog(b) {
+  const id = b.dataset.id;
+  if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich löschen?'; return; }
+  const err = F.$('#sheet .error');
+  if (await F.submit(b, err, async () => {
+    if (!queue().some(s => s.id === id && s.refused)) { const r = await F.api('POST', '/v1/sessions', { deleted: [id], summary: true }); if (r.summary) F.take(r.summary); }
+    const rest = queue().filter(s => s.id !== id); if (rest.length) writeKey(OPEN, rest); else F.mem.del(OPEN);
+    history = null;
+  })) { F.closeSheet(); F.render(); F.toast('Gelöscht'); }
+}
+
+// ---------- Trainingsbegleiter ----------
+let wo = null, tick = null, audio = null, wake = null;
+const layer = () => { let el = F.$('#workout'); if (!el) { el = document.createElement('div'); el.id = 'workout'; el.hidden = true; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Training'); F.$('#sheet').before(el); } return el; };
+export const active = () => !!wo;
+function pending() {
+  const s = readKey(RUN);
+  if (!s || !Array.isArray(s.items) || !Array.isArray(s.results)) return null;
+  if (Date.now() - s.savedAt > KEEP || s.items.some(it => !byId[it.exId])) { F.mem.del(RUN); return null; }
+  return { ...s, done: s.results.reduce((n, r) => n + r.sets.length, 0), total: s.items.reduce((n, it) => n + it.sets, 0) };
+}
+function persist() { if (wo) { const { timer, ...rest } = wo; writeKey(RUN, { ...rest, savedAt: Date.now() }); } }
+async function keepAwake(on) { try { if (on && 'wakeLock' in navigator) wake = await navigator.wakeLock.request('screen'); else if (!on && wake) { await wake.release(); wake = null; } } catch { /* geht nicht auf jedem Gerät */ } }
+function sound() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume?.(); } catch { /* kein Ton */ } }
+function beep(times) {
+  try {
+    for (let k = 0; k < times; k++) {
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + k * 0.25;
+      o.frequency.value = 880; o.connect(g); g.connect(audio.destination);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.35, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); o.start(t); o.stop(t + 0.2);
+    }
+  } catch { /* kein Ton */ }
+  try { navigator.vibrate?.(times > 1 ? [150, 80, 150] : 150); } catch { /* egal */ }
+}
+function openLayer() { sound(); F.closeSheet(); layer().hidden = false; F.$('#root').inert = true; document.body.classList.add('training'); keepAwake(true); draw(); layer().scrollTop = 0; }
+function closeLayer() { stopTimer(); wo = null; F.mem.del(RUN); keepAwake(false); const el = layer(); el.hidden = true; el.innerHTML = ''; F.$('#root').inert = false; document.body.classList.remove('training'); F.render(); scrollTo(0, 0); }
+function begin(s) {
+  if (!s.items.length) return;
+  wo = { id: 'fw-' + crypto.randomUUID(), phaseKey: s.phaseKey, key: s.key, quick: s.quick || null, title: title(s), equipment: equipmentOf(s), items: s.items.map(it => ({ ...it })), results: s.items.map(it => ({ exId: it.exId, sets: [] })), extra: [], i: 0, set: 0, input: null, mode: 'work', timer: null, startedAt: Date.now() };
+  openLayer();
+}
+function resume() {
+  const s = pending(); if (!s) return F.render();
+  const { done, total, savedAt, ...rest } = s;
+  wo = { ...rest, extra: rest.extra || [], timer: null, startedAt: Date.now() - (savedAt - s.startedAt) }; // Die Unterbrechung zählt nicht zur Dauer.
+  openLayer();
+}
+export function reset() { if (wo) { stopTimer(); wo = null; keepAwake(false); const el = layer(); el.hidden = true; el.innerHTML = ''; F.$('#root').inert = false; document.body.classList.remove('training'); } chosen = null; history = null; people = null; quick = null; }
+
+const cur = () => wo.items[wo.i], total = () => wo.items.reduce((n, it) => n + it.sets, 0), doneSets = () => wo.results.reduce((n, r) => n + r.sets.length, 0);
+function stopTimer() { clearInterval(tick); tick = null; if (wo) wo.timer = null; }
+function startTimer(kind, parts, end) { stopTimer(); wo.timer = { kind, parts, n: 0, until: Date.now() + parts[0].sec * 1000, from: Date.now(), end }; tick = setInterval(clock, 250); }
+const leftNow = t => (t.until - (t.paused || Date.now())) / 1000;
+function clock() {
+  const t = wo?.timer; if (!t) return;
+  if (leftNow(t) <= 0) {
+    if (t.n + 1 < t.parts.length) { t.n++; t.until = Date.now() + t.parts[t.n].sec * 1000; beep(1); } else { const end = t.end; stopTimer(); beep(2); end(); return; }
+  }
+  const c = F.$('#kclock'), l = F.$('#kpart'); if (c) c.textContent = mmss(leftNow(t)); if (l) l.textContent = t.parts[t.n].label;
+}
+function hold() {
+  const it = cur(), side = byId[it.exId].perSide;
+  startTimer('work', side ? [{ label: 'Erste Seite', sec: it.time }, { label: 'Seite wechseln', sec: 5 }, { label: 'Zweite Seite', sec: it.time }] : [{ label: 'Halten', sec: it.time }], () => record({ sec: it.time }));
+  draw();
+}
+function record(set) {
+  const rest = cur().rest; wo.results[wo.i].sets.push(set); wo.input = null;
+  const done = n => wo.results[n].sets.length, open = wo.items.findIndex((x, n) => n > wo.i && done(n) < x.sets);
+  const next = done(wo.i) < cur().sets ? [wo.i, done(wo.i)] : open > 0 ? [open, done(open)] : null;
+  if (!next) { stopTimer(); wo.mode = 'finish'; draw(); layer().scrollTop = 0; return; }
+  const moved = next[0] !== wo.i; [wo.i, wo.set] = next;
+  startTimer('rest', [{ label: 'Pause', sec: rest }], afterRest); draw(); if (moved) layer().scrollTop = 0;
+}
+// Nach der Pause startet eine Übung auf Zeit von selbst, bei Wiederholungen drückst du „Satz fertig“.
+const afterRest = () => { if (cur().time) hold(); else draw(); };
+const step = (id, label, value, by) => `<div class="field"><label for="${id}">${label}</label><div class="stepper"><button type="button" data-k="step" data-for="${id}" data-by="${-by}" aria-label="${label} weniger">−</button><input id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${short(value)}"><button type="button" data-k="step" data-for="${id}" data-by="${by}" aria-label="${label} mehr">+</button></div></div>`;
+const setText = x => (x.sec ? `${x.sec} s` : `${num(x.reps)}${x.kg ? ` × ${short(x.kg)}` : ''}`);
+function drawWork() {
+  const it = cur(), ex = byId[it.exId], got = wo.results[wo.i].sets, tip = tipFor(it), prev = got.at(-1), t = wo.timer, heavy = WEIGHTED.has(ex.eq), weak = weakMatches(ex, me().weakSpots);
+  const input = wo.input || { reps: prev?.reps ?? it.reps, kg: prev?.kg ?? tip.weight ?? 0 }, resting = t?.kind === 'rest', holding = t?.kind === 'work', part = new Set(wo.items.map(x => x.part)).size > 1 ? blockLabel(it.part, wo.items).split(' · ').at(-1) : '';
+  return `<div class="row"><button class="link" data-k="overview">Übung ${wo.i + 1} von ${wo.items.length}${part ? ` · ${esc(part)}` : ''}</button><button class="link" data-k="quit">Beenden</button></div>${F.bar(doneSets() / total() * 100)}
+    <h1>${esc(ex.name)}</h1><section class="card pic"><div class="anim-box" data-ex="${ex.id}"></div></section>
+    <div class="setrow" style="grid-template-columns:repeat(${Math.max(it.sets, got.length)},minmax(0,1fr))">${Array.from({ length: Math.max(it.sets, got.length) }, (_, n) => (got[n] ? `<button class="ok" data-k="editset" data-n="${n}" aria-label="Satz ${n + 1} ändern">Satz ${n + 1}<b>${setText(got[n])}</b></button>` : `<div class="${n === wo.set ? 'now' : ''}">Satz ${n + 1}<b>${n === wo.set ? 'jetzt' : '–'}</b></div>`)).join('')}</div>
+    <p><b>${it.time ? `${it.time} Sekunden` : count(it.reps, 'Wiederholung', 'Wiederholungen')}${perSide(ex)}</b>${tip.text && !prev ? `<br><span class="soft small">${esc(tip.text)}</span>` : ''}</p>
+    ${it.time
+    ? (holding ? `<div class="hold"><b id="kclock">${mmss(leftNow(t))}</b><span class="soft" id="kpart">${t.parts[t.n].label}</span></div><button class="btn main" data-k="pause">${t.paused ? 'Fortsetzen' : 'Anhalten'}</button><button class="btn" data-k="early">Früher beenden</button>` : `<button class="btn main" data-k="hold">Zeit starten</button><button class="btn" data-k="byhand">Ohne Uhr abhaken</button>`)
+    : `<div class="${heavy ? 'pair' : ''}">${step('kreps', 'Wiederholungen', input.reps, 1)}${heavy ? step('kkg', ex.eq === 'stange' ? 'Zusatzgewicht in kg' : 'Gewicht in kg', input.kg, ex.eq === 'gym' ? 2.5 : 1) : ''}</div><button class="btn main" data-k="set">Satz fertig</button>`}
+    ${resting ? `<div class="rest"><div><span class="small" id="kpart">Pause</span><b id="kclock">${mmss(leftNow(t))}</b></div><button data-k="plus">+15 s</button><button data-k="skiprest">Weiter</button></div>` : ''}
+    <details><summary>Ausführung</summary><div class="text"><p>${esc(ex.cue)}</p>${weak.length ? `<p class="soft">Arbeitet an deiner Schwachstelle: ${esc(weak.map(k => WEAK_SPOTS[k]).join(', '))}</p>` : ''}</div></details>
+    <div class="pair"><button class="btn line" data-k="swaprun">Tauschen</button><button class="btn line" data-k="skip">Überspringen</button></div>`;
+}
+const results = () => [...wo.results, ...wo.extra].filter(r => r.sets.length);
+function drawFinish() {
+  const list = results(), n = list.reduce((a, r) => a + r.sets.length, 0), min = Math.max(1, Math.round((Date.now() - wo.startedAt) / 60000)), map = muscleMapHtml(list);
+  return `<h1>${n ? 'Geschafft!' : 'Training beenden?'}</h1><p class="soft">${esc(wo.title)}, ${count(min, 'Minute', 'Minuten')}, ${count(n, 'Satz', 'Sätze')}</p>${map ? F.card(`<div class="stack"><h2>Trainierte Muskeln</h2>${map}</div>`) : ''}
+    ${n ? `<form id="kfinish" class="stack"><section class="card stack"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(x => `<label><input type="radio" name="rpe" value="${x}" ${wo.rpe === x ? 'checked' : ''}>${x}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset><p class="soft small">Danach richtet sich dein Gewicht beim nächsten Mal.</p><label class="field">Notiz (freiwillig)<textarea name="note" rows="2" maxlength="300">${esc(wo.note || '')}</textarea></label></section>${F.ERR}<button class="btn main">Speichern</button></form>` : ''}
+    ${doneSets() < total() ? '<button class="btn" data-k="back">Weiter trainieren</button>' : ''}<button class="btn t-red" data-k="discard">Verwerfen</button>`;
+}
+function draw() {
+  const el = layer(), old = el.querySelector('.anim-box[data-ex]'), open = el.querySelector('details')?.open && old?.dataset.ex === cur().exId;
+  el.innerHTML = `<div class="run">${wo.mode === 'finish' ? drawFinish() : drawWork()}</div>`;
+  // Dasselbe Bild nicht neu laden, sonst flackert es nach jedem Satz.
+  const box = el.querySelector('.anim-box[data-ex]');
+  if (box && old?.dataset.ex === box.dataset.ex && old.firstChild) box.replaceWith(old); else mount(el);
+  if (open) el.querySelector('details').open = true;
+  persist();
+}
+const keepInput = () => { if (wo && F.$('#kreps')) wo.input = { reps: parseNum(F.$('#kreps').value), kg: parseNum(F.$('#kkg')?.value) }; };
+const forms = {
+  kfinish(f) {
+    const s = toSession({ ...wo, results: results() }, { now: Date.now(), tz: F.tz(), rpe: +f.rpe.value || null, note: f.note.value.trim() });
+    if (!writeKey(OPEN, [...queue().filter(x => x.id !== s.id), s])) { f.querySelector('.error').textContent = 'Auf diesem Gerät ist kein Platz mehr. Dein Training ist noch offen, gespeichert wurde nichts.'; return; }
+    chosen = null; closeLayer(); sendNow('Training gespeichert');
+  },
+  async kraftsetup(f) {
+    const d = new FormData(f), own = [0, 1, 2].map(i => (d.has('own' + i) ? d.getAll('own_eq' + i) : null));
+    F.closeSheet(); chosen = null; await change({ level: +d.get('level') || 1, equipment: d.getAll('equipment'), weak: d.getAll('weak'), weakness: d.get('weakness') || '', own: own.some(Boolean) ? own : [] });
+  },
+  kweight(f) {
+    const v = f.kg.value.trim().replace(',', '.'); if (!/^\d+(\.\d+)?$/.test(v) || +v > 500) { f.querySelector('.error').textContent = 'Bitte gib ein Gewicht zwischen 0 und 500 kg ein.'; return; }
+    F.closeSheet(); change({ weights: { [shown.it.exId]: { kg: +v, at: Date.now() } } });
+  },
+  keditset(f) { const x = wo.results[wo.i].sets[+f.dataset.n]; if (x.sec) x.sec = Math.round(parseNum(f.a.value)); else { x.reps = Math.round(parseNum(f.a.value)); if (f.b) x.kg = parseNum(f.b.value); } wo.input = null; F.closeSheet(); draw(); },
+};
+
+const act = {
+  setup: setupSheet, import: importSheet, library: () => library(), quick: () => quickSheet(), history: historySheet, resume,
+  choose: b => { chosen = b.dataset.key; F.render(); }, all: () => { all = !all; F.render(); },
+  retry: () => { writeKey(OPEN, queue().map(({ refused, ...s }) => s)); sendNow('Gesendet'); },
+  dropask: b => F.openSheet('Wirklich verwerfen?', `<p>${b.dataset.run ? 'Die Sätze dieses angefangenen Trainings gehen verloren.' : 'Die nicht angenommenen Einheiten werden von diesem Gerät gelöscht.'}</p><button class="btn danger" data-k="${b.dataset.run ? 'droprun' : 'droprefused'}">Verwerfen</button><button class="btn" data-act="close">Abbrechen</button>`),
+  droprun: () => { F.mem.del(RUN); F.closeSheet(); F.render(); },
+  droprefused: () => { const q = queue().filter(s => !s.refused); if (q.length) writeKey(OPEN, q); else F.mem.del(OPEN); F.closeSheet(); F.render(); },
+  start: () => begin(week().session), startquick: () => begin(quick),
+  ex: b => { const l = b.dataset.list, s = l === 'quick' ? quick : week().session; exerciseSheet(s.items[+b.dataset.i], { list: l }); },
+  lib: b => exerciseSheet({ exId: b.dataset.id }, { list: 'lib', back: true }),
+  swap: swapSheet, swaprun: () => { keepInput(); shown = { list: 'run' }; swapSheet(); }, swapto: b => swapTo(b.dataset.id),
+  unweight: () => { F.closeSheet(); change({ weights: { [shown.it.exId]: null } }); }, unswap: () => { F.closeSheet(); change({ swaps: null }, 'Zurückgesetzt'); },
+  q: b => { const { name, v } = b.dataset, p = { type: 'dehnen', when: 'frei', minutes: 10, ...readKey(QUICK), [name]: name === 'minutes' ? +v : v }; if (!quickMinutes(p.type).includes(p.minutes)) p.minutes = p.type === 'studio' ? 60 : 10; writeKey(QUICK, p); quickSheet(); },
+  reroll: () => quickSheet((quick.quick.seed + 1) % 1000),
+  doimport: doImport, log: b => openLog(b.dataset.id).catch(e => F.toast(e.message)), logdel: deleteLog,
+  step: b => { const i = document.getElementById(b.dataset.for); i.value = short(Math.max(0, parseNum(i.value) + +b.dataset.by)); keepInput(); persist(); },
+  set: () => { const heavy = F.$('#kkg'); record({ reps: Math.round(parseNum(F.$('#kreps').value)), ...(heavy ? { kg: parseNum(heavy.value) } : {}) }); },
+  hold, byhand: () => record({ sec: cur().time }),
+  pause: () => { const t = wo.timer; if (t.paused) { const gap = Date.now() - t.paused; t.until += gap; t.from += gap; t.paused = null; } else t.paused = Date.now(); draw(); },
+  early: () => { const t = wo.timer, time = cur().time, el = Math.round(((t.paused || Date.now()) - t.from) / 1000), sec = t.n === 0 ? el : t.n === 1 ? time : el - time - 5; stopTimer(); record({ sec: Math.max(1, Math.min(time, sec)) }); },
+  plus: () => { if (wo.timer) { wo.timer.until += 15000; clock(); } }, skiprest: () => { keepInput(); stopTimer(); afterRest(); },
+  // Übersicht: zu jeder Übung springen, auch um einen früheren Satz zu ändern.
+  overview: () => { keepInput(); F.openSheet('Alle Übungen im Training', `<div class="exlist">${wo.items.map((it, i) => `<button class="exrow" data-k="jump" data-i="${i}" ${i === wo.i ? 'aria-current="true"' : ''}><span>${esc(byId[it.exId].name)}</span><span class="soft">${wo.results[i].sets.length} von ${it.sets}</span></button>`).join('')}</div>`); },
+  jump: b => { F.closeSheet(); if (+b.dataset.i === wo.i) return; stopTimer(); wo.input = null; wo.i = +b.dataset.i; wo.set = wo.results[wo.i].sets.length; draw(); layer().scrollTop = 0; },
+  skip: () => { stopTimer(); wo.input = null; if (wo.i + 1 < wo.items.length) { wo.i++; wo.set = wo.results[wo.i].sets.length; } else wo.mode = 'finish'; draw(); layer().scrollTop = 0; },
+  quit: () => { stopTimer(); wo.mode = 'finish'; draw(); layer().scrollTop = 0; },
+  back: () => { const f = F.$('#kfinish'); if (f) { wo.rpe = +f.rpe.value || null; wo.note = f.note.value; } wo.i = Math.max(0, wo.items.findIndex((x, n) => wo.results[n].sets.length < x.sets)); wo.set = wo.results[wo.i].sets.length; wo.mode = 'work'; draw(); },
+  discard: b => { if (!results().length || b.dataset.sure) closeLayer(); else { b.dataset.sure = '1'; b.textContent = 'Wirklich alle Sätze verwerfen?'; } },
+  editset: b => { keepInput(); const n = +b.dataset.n, x = wo.results[wo.i].sets[n], heavy = 'kg' in x; F.openSheet(`Satz ${n + 1} ändern`, `<form id="keditset" class="stack" data-n="${n}"><label class="field">${x.sec ? 'Sekunden' : 'Wiederholungen'}<input name="a" type="text" inputmode="numeric" value="${short(x.sec || x.reps)}"></label>${heavy ? `<label class="field">Gewicht in kg<input name="b" type="text" inputmode="decimal" value="${short(x.kg)}"></label>` : ''}<button class="btn main">Übernehmen</button></form>`); },
+};
+export const openCount = () => queue().length;
+
+export function init(tools) {
+  F = tools; Object.assign(F.forms, forms);
+  document.addEventListener('click', e => { const b = e.target.closest('[data-k]'); if (!b || b.disabled) return; if (wo) sound(); act[b.dataset.k]?.(b); });
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if ('klib' in t.dataset) library(t.value);
+    if ('kfile' in t.dataset && t.files[0]) readFile(t);
+    if (/^own\d$/.test(t.name)) {
+      const box = F.$(`#sheet [data-own="${t.name.slice(3)}"]`); box.hidden = !t.checked;
+      // Beginnt mit dem, was oben gewählt ist.
+      if (t.checked && !box.querySelector(':checked')) box.querySelectorAll('input').forEach(i => { i.checked = F.$(`#kraftsetup [name=equipment][value=${i.value}]`).checked; });
+    }
+  });
+  document.addEventListener('input', e => { if (e.target.closest('#workout .stepper')) { keepInput(); persist(); } });
+  // Beim Wechsel in eine andere App gibt das Gerät den Bildschirm wieder frei.
+  document.addEventListener('visibilitychange', () => { if (wo && !document.hidden) { keepAwake(true); clock(); } });
+}

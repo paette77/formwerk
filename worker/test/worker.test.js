@@ -289,6 +289,31 @@ await test('Trainingsanalyse und Anstrengung', async () => {
   const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'nstrengung', 'analysis', 'doneHard', 'intensiver', 'habits']) assert.ok(!sent.includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
+await test('Krafttraining in der App', async () => {
+  const y = addDays(T, -1), acts = [activity(1, y, '18:05', 'strength_training', 55)], s = setup({ garmin: { acts } }), get = async () => (await s.get('/v1/summary')).data;
+  assert.deepEqual((await get()).strength, { setup: null, last: {}, logs: [] });
+  // Einstellungen: nur Bekanntes, ergänzen statt ersetzen, null entfernt
+  const put = b => s.call('PUT', '/v1/strength', b);
+  let r = await put({ level: 2, equipment: ['gym', 'quatsch', 'band'], weak: ['knie', 'x'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet', 'böse': 'goblet', 'kraft:A:1': '<b>' }, weights: { goblet: { kg: 20 }, row_kh: { kg: 900 } }, fremd: 1 });
+  eq(r.status, 200); const st = r.data.summary.strength.setup;
+  assert.deepEqual(st, { level: 2, equipment: ['band', 'gym'], weak: ['knie'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 20, at: s.clock.now } } });
+  r = await put({ swaps: { 'kraft:A:mw0': 'wgs' }, weights: { goblet: null } }); assert.deepEqual(r.data.summary.strength.setup.swaps, { 'kraft:A:0': 'goblet', 'kraft:A:mw0': 'wgs' }); assert.deepEqual(r.data.summary.strength.setup.weights, {}); eq(r.data.summary.strength.setup.level, 2);
+  assert.deepEqual((await put({ swaps: null })).data.summary.strength.setup.swaps, {}); eq((await put({ level: 9 })).status, 400);
+  // Einheit mit Anstrengung, Notiz und Platz im Plan. Dieselbe Einheit von der Uhr zählt nicht doppelt.
+  const own = session('fw-1', y, { rpe: 7, note: 'ging gut', plan: { phase: 'kraft', key: 'A' }, exercises: [{ id: 'goblet', name: 'Goblet Squat', muscles: { primary: ['quads'], secondary: ['abs'] }, sets: [{ reps: 6, kg: 22 }, { reps: 6, kg: 22 }] }] });
+  r = await s.post('/v1/sessions', { sessions: [own, session('morgen', addDays(T, 1))], summary: true }); eq(r.data.saved, 1); assert.deepEqual(r.data.rejected, ['morgen']);
+  let d = r.data.summary; const day = d.calendar.flatMap(w => w.days).find(x => x.date === y);
+  eq(day.units.length, 1); eq(day.units[0].log, 'fw-1'); eq(day.units[0].rpe, 7); eq(d.strength.last.goblet.rpe, 7); assert.deepEqual(d.strength.last.goblet.sets[0], { reps: 6, kg: 22, sec: null }); assert.deepEqual(d.strength.logs[0].plan, { phase: 'kraft', key: 'A' }); eq(d.strength.logs[0].note, 'ging gut');
+  // Später geänderte Anstrengung gilt, auch wenn die Einheit noch einmal ankommt
+  await s.storage.put('e:sfw-1', { id: 'sfw-1', date: y, rpe: 9 }); await s.post('/v1/sessions', { sessions: [own] }); eq((await get()).strength.last.goblet.rpe, 9);
+  await s.post('/v1/sessions', { sessions: Array.from({ length: 12 }, (_, i) => session('alt' + i, addDays(T, -20 - i))) }); eq((await get()).strength.logs.length, 8); eq((await s.get('/v1/strength')).data.logs.length, 13);
+  // Export ja, KI nein, Löschen ganz
+  const ex = (await s.get('/v1/export')).data; eq(ex.strength.level, 2); eq(ex.sessions.find(x => x.id === 'fw-1').note, 'ging gut');
+  const ai = fakeAI(s); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
+  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['goblet', 'Goblet', 'knie', 'Knie', 'ging gut', '"kg"', 'chwachstelle']) assert.ok(!sent.includes(t), t);
+  await s.post('/v1/sessions', { deleted: ['fw-1'] }); assert.ok(!s.storage.map.has('s:fw-1') && !s.storage.map.has('e:sfw-1'));
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
 await test('Pulsverlauf aus den Originaldateien', async () => {
   const day = i => addDays(T, -i), secs = (n, hr) => Array.from({ length: n }, (_, i) => [i, hr(i)]);
   const file = fitZip(secs(3600, i => (i < 2700 ? 135 : 150))); // Uhr: 40 % intensiv, Profil ab 141: 25 %
@@ -610,6 +635,8 @@ await test('docs/ ist eine genaue Kopie von app/', () => {
   const a = files('app/'); assert.deepEqual(files('docs/').filter(f => f !== '.nojekyll'), a);
   for (const f of a) assert.ok(readFileSync(new URL('app/' + f, root)).equals(readFileSync(new URL('docs/' + f, root))), f + ' ist verschieden');
   // Die Offline-Liste muss jede Datei kennen.
-  const sw = readFileSync(new URL('app/sw.js', root), 'utf8'); for (const f of a) if (!/^(sw\.js|_headers|.*\.txt)$/.test(f)) assert.ok(sw.includes(f), f + ' fehlt in sw.js');
+  const list = new Function(readFileSync(new URL('app/sw.js', root), 'utf8').match(/const FILES[^]*?\];/)[0] + 'return FILES')();
+  for (const f of a) if (!/^(sw\.js|index\.html|_headers|.*\.txt)$/.test(f)) assert.ok(list.includes(f), f + ' fehlt in sw.js');
+  for (const f of list) assert.ok(f === './' || a.includes(f), f + ' gibt es nicht');
 });
 console.log(`Server: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

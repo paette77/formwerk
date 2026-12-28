@@ -9,6 +9,10 @@ import { withTargets } from '../src/session.js';
 import { zones as profileZones } from '../src/profile.js';
 import { fitZip, poolSwim, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
+import * as K from '../../app/kraft/logic.js';
+import { EXERCISES, byId } from '../../app/kraft/data.js';
+import { mergeSetup } from '../src/strength.js';
+import { TAU } from '../src/model.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import * as P from '../src/profile.js';
@@ -506,5 +510,44 @@ test('Belastung und Intensität einer Einheit', () => {
   assert.deepEqual(D.planned(plan, 'run', { runPace: 300 }), { dist: 9840, dur: 3600, about: true, factor: 0.82, points: 67 }); eq(D.planned({ ...plan, dist: 9000 }, 'run', { runPace: 300 }).dist, 9000); eq(D.planned({ ...plan, dist: 9000 }, 'run', { runPace: 300 }).about, false);
   eq(D.planned({ ...plan, steps: [] }, 'run', { runPace: 300 }).points, null); eq(D.planned({ ...plan, sport: 'multi' }, 'run', {}), null); eq(D.planned(null, 'run', {}), null); eq(D.planned({ sport: 'swim', dur: 1800, dist: 1500, steps: [] }, 'swim', {}).factor, null);
   eq(Y.compare({ id: 'a', sport: 'run', dur: 3600, steps: [] }, [done({ dur: 3744 })]).pct, 104); eq(Y.compare({ id: 'a', sport: 'run', steps: [] }, [done()]).pct, null);
+});
+// ---------- Kraft (läuft in der App) ----------
+test('Kraft: Muskeln passen zum Server', () => {
+  for (const e of EXERCISES) { const m = K.muscles(e.id); for (const k of [...m.primary, ...m.secondary]) assert.ok(k in TAU, `${e.id}: ${k}`); eq(m.primary.length > 0, e.cat !== 'mobility', e.id); assert.ok(!m.primary.some(k => m.secondary.includes(k)), e.id); }
+  assert.deepEqual(K.muscles('pushup'), { primary: ['chest'], secondary: ['triceps', 'fdelt', 'abs'] }); assert.deepEqual(K.muscles('unbekannt'), { primary: [], secondary: [] });
+});
+test('Kraft: Wettkampf, Phase und Woche', () => {
+  const season = (...r) => ({ races: r.map(([date, main]) => ({ id: date, date, main })) }), rd = (...r) => K.raceDate(season(...r), T);
+  eq(rd(), ''); eq(K.raceDate(null, T), ''); eq(rd(['2026-04-01', false], ['2026-06-20', true]), '2026-06-20'); eq(rd(['2026-06-20', true], ['2026-09-06', true]), '2026-06-20');
+  eq(rd(['2026-03-01', true], ['2026-08-01', true]), '2026-03-01'); eq(rd(['2026-03-01', true], ['2026-04-10', true]), '2026-04-10'); eq(rd(['2026-02-01', true]), '');
+  const at = (setup, s, perWeek = 2) => K.weekOf(K.athlete({ setup, season: s, today: T, perWeek }), T);
+  eq(at(null, null).phase.key, 'grundlage'); eq(at(null, season(['2026-03-01', true])).phase.key, 'uebergang'); eq(at(null, season(['2026-03-18', true])).phase.key, 'taper');
+  const w = at(null, null, 3); eq(w.sessions.length, 3); assert.ok(w.sessions.every(x => x.items.length > 5 && x.items.every(i => byId[i.exId].eq === 'koerper')));
+  assert.ok(at({ equipment: ['gym'] }, null).sessions[0].items.some(i => byId[i.exId].eq === 'gym')); eq(K.athlete({ setup: null, today: T, experience: 'viel' }).level, 3); eq(K.athlete({ setup: { level: 1 }, today: T, experience: 'viel' }).level, 1);
+  const log = (date, key, quick) => ({ date, plan: { key }, quick }); assert.deepEqual([...K.doneKeys([log(T, 'A'), log(T, 'B', true), log('2026-03-08', 'C')], T)], ['A']);
+});
+test('Kraft: Gewicht', () => {
+  const it = { exId: 'goblet', sets: 3, reps: 8 }, last = (reps, kg, rpe, at = 100) => ({ at, rpe, sets: reps.map(r => ({ reps: r, kg })) }), w = (...a) => K.suggestion(it, last(...a)).weight;
+  eq(w([8, 8, 8], 20, 7), 22); eq(w([8, 8, 8], 20, 9), 20); eq(w([8, 8, 8], 20, null), 20); eq(w([8, 7, 6], 20, 7), 20); eq(w([8, 6, 5], 20, 9), 18); eq(w([8, 8], 20, 6), 20); eq(w([8, 8, 8], 0, 6), 0); eq(K.suggestion(it, null), null);
+  eq(K.suggestion({ exId: 'leg_press', sets: 1, reps: 8 }, last([8], 50, 8)).weight, 52.5); eq(K.suggestion({ exId: 'plank', sets: 3, time: 30 }, last([0], 0, 5)), null);
+  eq(K.planned(it, last([8, 8, 8], 20, 7), { goblet: { kg: 30, at: 200 } }).weight, 30); eq(K.planned(it, last([8, 8, 8], 20, 7), { goblet: { kg: 30, at: 50 } }).weight, 22); eq(K.planned(it, null).weight, null); eq(K.planned({ exId: 'pushup', sets: 3, reps: 8 }, last([8, 8, 8], 0, 6)).weight, null);
+  eq(K.parseNum('22,5'), 22.5); eq(K.parseNum('-3'), 0); eq(K.parseNum('x'), 0);
+});
+test('Kraft: Einstellungen auf Gerät und Server gleich', () => {
+  const old = { level: 2, equipment: ['kh'], weak: [], weakness: '', own: [], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 10, at: 5 } } };
+  for (const p of [{ swaps: { 'kraft:A:1': 'rdl' } }, { swaps: null }, { weights: { goblet: null } }, { level: 3, equipment: ['band'] }]) { assert.deepEqual(K.mergeSetup(old, p), mergeSetup(old, p, 100)); assert.deepEqual(K.mergeSetup(null, p), mergeSetup(null, p, 100)); }
+  eq(K.mergeSetup(null, null), null); const j = K.joinPatch({ swaps: { a: 'x' }, level: 1 }, { swaps: { b: null } }); assert.deepEqual(j, { swaps: { a: 'x', b: null }, level: 1 }); eq(K.joinPatch({ swaps: { a: 'x' } }, { swaps: null }).swaps, null);
+});
+test('Kraft: Einheit über Mitternacht', () => {
+  const now = Date.parse('2026-03-09T23:20:00Z'), s = K.toSession({ id: 'fw-x', startedAt: now - 40 * 60000, title: 'Ganzkörper A', phaseKey: 'kraft', key: 'A', results: [{ exId: 'goblet', sets: [{ reps: 6, kg: 20 }] }, { exId: 'plank', sets: [] }] }, { now, tz: TZ, rpe: 7, note: '' });
+  eq(s.date, '2026-03-09'); eq(s.end - s.start, 40 * 60000); eq(s.exercises.length, 1); eq(s.rpe, 7); eq('note' in s, false); eq('quick' in s, false);
+});
+test('Kraft: Sicherungsdatei der Athletik-App', () => {
+  const file = JSON.stringify({ athletes: [{ id: 'a', name: 'Testperson', level: 2, equipment: ['koerper', 'kh', 'xx'], weakSpots: ['knie', 'zz'], sessionSetup: [{ equipment: ['band'] }, {}], swaps: { 'kraft:A:0': 'goblet', q: 'weg' }, weights: { goblet: { kg: 12, at: '2026-03-01T10:00:00Z' }, weg: { kg: 1 } },
+    logs: [{ id: 'l 1', date: '2026-03-05T18:00:00Z', sessionKey: 'A', phase: 'kraft', durationMin: 50, rpe: 8, note: 'x', items: [{ exId: 'goblet', sets: [{ reps: 8, weight: 12 }] }, { exId: 'plank', sets: [{ time: 30 }] }, { exId: 'rdl', sets: [] }] }, { id: 2, date: 'kaputt', items: [] }, { id: 3, date: '2026-03-06T18:00:00Z', items: [] }] }] });
+  const [p] = K.readBackup(file, TZ); eq(p.name, 'Testperson'); eq(p.sessions.length, 1); const l = p.sessions[0];
+  eq(l.id, 'ath-l1'); eq(l.date, '2026-03-05'); eq(l.rpe, 8); eq(l.exercises.length, 2); assert.deepEqual(l.exercises[0].sets, [{ reps: 8, kg: 12, sec: null }]); eq(l.exercises[1].sets[0].sec, 30); eq(K.readBackup(file, TZ)[0].sessions[0].id, l.id);
+  assert.deepEqual(p.setup, { level: 2, equipment: ['kh'], weak: ['knie'], weakness: '', own: [['band'], null], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 12, at: Date.parse('2026-03-01T10:00:00Z') } } });
+  assert.throws(() => K.readBackup('x', TZ), /nicht lesbar/); assert.throws(() => K.readBackup('{}', TZ), /keine Sicherungsdatei/); assert.throws(() => K.readBackup('{"athletes":[]}', TZ), /niemand/);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

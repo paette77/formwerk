@@ -515,12 +515,12 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
         const twin = sportOf(a.type) === 'strength' && sessions.find(s => s.date === date && sameStrength(a, s, tz));
         // Die eigene Angabe gilt vor der vom Garmin-Gerät.
         const own = ratings['g' + a.id] || (twin && ratings['s' + twin.id]) || null, told = pulse[`${date}:${a.id}`];
-        return { id: 'g' + a.id, rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), ...(sportOf(a.type) === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
+        return { id: 'g' + a.id, ...(twin ? { log: twin.id } : {}), rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport: sportOf(a.type), ...(sportOf(a.type) === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
       });
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of sessions) {
         if (s.date !== date || date > today || list.some(a => sportOf(a.type) === 'strength' && sameStrength(a, s, tz))) continue;
-        units.push({ id: 's' + s.id, rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
+        units.push({ id: 's' + s.id, log: s.id, rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
       }
       units.sort((a, b) => a.time.localeCompare(b.time));
       for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
