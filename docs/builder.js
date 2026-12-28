@@ -121,7 +121,7 @@ function draw() {
   const el = F.$('#bsteps'); if (!el) return;
   const add = (part, text) => `<button type="button" class="btn line" data-b="add" data-part="${part}">${text}</button>`;
   el.innerHTML = B.sport === 'other' ? '' : B.sport === 'strength'
-    ? `<section class="stack"><h3>Übungen</h3>${B.ex.map(exBox).join('')}${B.ex.length < MAX_EX ? add('ex', 'Übung hinzufügen') : ''}<p class="soft small">${B.ex.length ? 'Mobilisieren kommt beim Speichern an den Anfang, Dehnen ans Ende.' : 'Ohne eigene Übungen wählt Formwerk sie wie bisher nach den Regeln aus.'}</p></section>`
+    ? `<section class="stack"><h3>Übungen</h3>${B.ex.map(exBox).join('')}${B.ex.length < MAX_EX ? add('ex', 'Übung hinzufügen') : ''}<p class="soft small">${B.ex.length ? 'Mobilisieren kommt beim Speichern an den Anfang, Dehnen ans Ende.' : 'Ohne eigene Übungen wählt die App sie wie bisher nach den Regeln aus.'}</p></section>`
     : Object.entries(F.PART).map(([k, l]) => `<section class="stack"><h3>${l}</h3>${B.steps.map((x, i) => (x.part === k ? stepBox(x, i) : '')).join('')}${B.steps.length < MAX_STEPS ? add(k, k === 'main' ? 'Block hinzufügen' : `${l} hinzufügen`) : ''}</section>`).join('');
   sums();
 }

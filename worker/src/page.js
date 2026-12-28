@@ -1,7 +1,7 @@
 // Testseite unter „/test“: zeigt, was Garmin liefert und was die App daraus liest.
 const HTML = `<!doctype html>
 <html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>Formwerk – Testseite</title>
+<meta name="robots" content="noindex"><title>TRI[A]HOLIC365 Coach – Testseite</title>
 <style>
 body{font:16px/1.5 system-ui,sans-serif;background:#050913;color:#e9eefb;margin:0;padding:20px;max-width:900px;margin:auto}
 h1{font-size:24px}h2{font-size:18px;margin-top:32px}p{color:#a9b4cf}
@@ -11,7 +11,7 @@ button:disabled{opacity:.6}.scroll{overflow-x:auto}table{border-collapse:collaps
 td:first-child,th:first-child{text-align:left}details{border:1px solid #1d2742;border-radius:12px;padding:10px 14px;margin:10px 0}summary{cursor:pointer;min-height:28px;overflow-wrap:anywhere}
 pre{overflow:auto;max-height:420px;font-size:12px;color:#c5d0ea}.ok{color:#34dfa0}.bad{color:#ff8495}
 </style></head><body>
-<h1>Formwerk – Testseite</h1>
+<h1>TRI[A]HOLIC365 Coach – Testseite</h1>
 <p>Passwort eingeben und 7 Tage laden. Die Seite speichert nichts. Die Rohdaten sind Gesundheitsdaten: nur an Menschen weitergeben, denen du vertraust.</p>
 <form id="f"><input id="p" type="password" autocomplete="current-password" aria-label="Passwort" placeholder="Passwort" required><button id="b">7 Tage laden</button></form>
 <p id="m" role="status"></p><div id="o"></div>

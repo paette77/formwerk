@@ -97,7 +97,7 @@ export function todayStart() {
   const p = plans.find(isOpen), s = p && assigned(date).of[p.id];
   return s && !pending() ? `<p class="soft small">Kraft: ${facts(s)}</p><button class="btn main" data-k="startplan" data-id="${esc(p.id)}">Krafttraining starten</button>` : '';
 }
-export const setupHint = () => (setup() ? '' : '<p class="soft small">Sag Formwerk einmal, welche Ausrüstung du hast. Bis dahin siehst du Übungen ohne Geräte.</p><button class="btn" data-k="setup">Ausrüstung wählen</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button>');
+export const setupHint = () => (setup() ? '' : '<p class="soft small">Sag der App einmal, welche Ausrüstung du hast. Bis dahin siehst du Übungen ohne Geräte.</p><button class="btn" data-k="setup">Ausrüstung wählen</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button>');
 
 // Spontan: nächste Einheit der Woche. Steht schon eine im Kalender, fragt die App, ob diese sie ersetzt.
 function spontaneous(key) {
@@ -235,7 +235,7 @@ async function readFile(input) {
   const err = F.$('#sheet .error'); err.textContent = '';
   try {
     people = readBackup(await input.files[0].text(), F.tz());
-    F.$('#kimport').innerHTML = `${people.length > 1 ? '<p>In der Datei stehen mehrere Personen. Welche bist du?</p>' : ''}${people.map((p, i) => `<button class="btn ${people.length === 1 ? 'main' : 'line'}" data-k="doimport" data-i="${i}">${esc(p.name)}: ${count(p.sessions.length, 'Einheit', 'Einheiten')} übernehmen</button>`).join('')}${setup() ? '<p class="soft small">Deine Ausrüstung und Schwachstellen in Formwerk werden durch die aus der Datei ersetzt.</p>' : ''}`;
+    F.$('#kimport').innerHTML = `${people.length > 1 ? '<p>In der Datei stehen mehrere Personen. Welche bist du?</p>' : ''}${people.map((p, i) => `<button class="btn ${people.length === 1 ? 'main' : 'line'}" data-k="doimport" data-i="${i}">${esc(p.name)}: ${count(p.sessions.length, 'Einheit', 'Einheiten')} übernehmen</button>`).join('')}${setup() ? '<p class="soft small">Deine Ausrüstung und Schwachstellen in dieser App werden durch die aus der Datei ersetzt.</p>' : ''}`;
   } catch (e) { F.$('#kimport').innerHTML = ''; err.textContent = e.message; }
 }
 async function doImport(b) {
@@ -247,7 +247,7 @@ async function doImport(b) {
   });
   if (!ok) return;
   F.render(); const left = p.sessions.length - saved;
-  F.openSheet('Übernommen', `<p>${count(saved, 'Einheit ist', 'Einheiten sind')} jetzt in Formwerk.${left ? ` ${count(left, 'Einheit war', 'Einheiten waren')} zu alt oder nicht lesbar.` : ''}</p><p class="soft">Einheiten, die auch deine Uhr aufgezeichnet hat, zählen nur einmal. Trag neue Einheiten ab jetzt nur noch in Formwerk ein.</p><button class="btn main" data-act="close">Fertig</button>`);
+  F.openSheet('Übernommen', `<p>${count(saved, 'Einheit ist', 'Einheiten sind')} jetzt in dieser App.${left ? ` ${count(left, 'Einheit war', 'Einheiten waren')} zu alt oder nicht lesbar.` : ''}</p><p class="soft">Einheiten, die auch deine Uhr aufgezeichnet hat, zählen nur einmal. Trag neue Einheiten ab jetzt nur noch in dieser App ein.</p><button class="btn main" data-act="close">Fertig</button>`);
 }
 
 // ---------- Trainierte Einheiten ----------

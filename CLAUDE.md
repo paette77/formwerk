@@ -1,4 +1,6 @@
-# Formwerk
+# TRI[A]HOLIC365 Coach (Projektname Formwerk)
+
+Seit 1.19.0 heißt die App für den Nutzer **TRI[A]HOLIC365 Coach**, unter dem Symbol „365 Coach“. In Texten der App steht „die App“, nie mehr „Formwerk“. Intern bleibt überall `formwerk` (Repository, Adresse, Speicher, Schlüssel, Cache, `app` in Antworten und Export): nie umbenennen.
 
 Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutzer hat keine Programmierkenntnisse: Schritte einfach und auf Deutsch erklären.
 
@@ -139,7 +141,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Schätzung: Minuten × Zone, ausgeglichen mit eigenen Einheiten (0,7 bis 1,3). Erst über 110 % der Grenze ein Vorschlag, immer nur für die größte Einheit: `cut` (gleicher Ablauf, kürzer), `light`, `move`, sonst `short` oder `rest`. Geändert wird nur nach einem Tipp über `POST /v1/adapt`. Nie mehr Training vorschlagen.
   - Nach PubMed: Steuern nach dem Belastungsverhältnis senkte Beschwerden bei 482 Nachwuchsfußballern nicht (10.1136/bjsports-2020-103003), Kritik am Verhältnis (10.1123/ijspp.2019-0864); Rechenmodelle für Ermüdung haben deutliche Schwächen (10.1038/s41598-025-88153-7); Erkrankungen häuften sich bei 25 Sportlern über der persönlichen Schwelle (10.1097/00005768-199807000-00023); Läufe über 110 % des längsten der letzten 30 Tage: mehr Überlastungsverletzungen bei 5.205 Läufern (10.1136/bjsports-2024-109380), dazu nur ein Hinweis.
   - Nie behaupten, die Grenze schütze vor Verletzungen oder sei gemessen. Offen für 1.16: Steuerung der ganzen Woche und Prüfung des KI-Entwurfs auf dem eigenen Server.
-- Logo (seit 1.18.4): Triaholic-Schriftzug aus der Athletik-App als `LOGO` in `app.js`, oben auf jeder Seite, auf breiten Bildschirmen in der Leiste links. Das App-Symbol ist weiter das eigene von Formwerk.
+- Logo (seit 1.18.4): Triaholic-Schriftzug aus der Athletik-App als `LOGO` in `app.js`, mit „Coach“ dahinter (`BRAND`), oben auf jeder Seite, auf breiten Bildschirmen in der Leiste links. Das App-Symbol ist weiter das eigene von Formwerk.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

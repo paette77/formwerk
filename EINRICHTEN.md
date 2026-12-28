@@ -1,4 +1,4 @@
-# Formwerk einrichten
+# TRI[A]HOLIC365 Coach einrichten
 
 Dauer: etwa 45 Minuten. Du brauchst dein iPhone, deine Garmin-Uhr und **einmal kurz den PC**, um die Dateien hochzuladen. Alles andere geht am iPhone in Safari.
 
@@ -66,7 +66,7 @@ Steht irgendwo ein Strich, obwohl Garmin Connect einen Wert zeigt, oder ist ein 
 
 1. Öffne deine Server-Adresse in **Safari**, zum Beispiel `https://formwerk.dein-name.workers.dev`.
 2. Tippe auf das Teilen-Symbol und auf **Zum Home-Bildschirm**.
-3. Öffne Formwerk **über das neue Symbol** und melde dich erst dort mit dem App-Passwort an.
+3. Öffne die App **über das neue Symbol** und melde dich erst dort mit dem App-Passwort an.
 4. Beim ersten Mal lädt der Server 120 Tage. Das kann bis zu einer Minute dauern.
 5. Sieh unter **Mehr**, Abschnitt „Datenschutz“ nach. Dort muss stehen: **Speicherort der Datenbank: EU**.
 
@@ -89,7 +89,7 @@ Früher lief die App unter `https://dein-github-name.github.io/formwerk/`. Dort 
 | „Auf dem Server fehlt das Passwort“ | Schritt 5 wiederholen, Name genau `APP_PASSWORD`. |
 | „Garmin-Schlüssel ist abgelaufen“ | Neuen Schlüssel erstellen (Schritt 3), bei Cloudflare ersetzen (Schritt 5), dann „Mehr“ und „Garmin neu laden“. |
 | „Zu viele falsche Passwörter“ | 15 Minuten warten. Bereits angemeldete Geräte sind nicht betroffen. |
-| „Warte auf die Nacht“ | Garmin Connect kurz öffnen, bis die Uhr übertragen hat. Dann in Formwerk nach unten ziehen. |
+| „Warte auf die Nacht“ | Garmin Connect kurz öffnen, bis die Uhr übertragen hat. Dann in der App nach unten ziehen. |
 | „Basis wird aufgebaut“ | Normal, bis 5 Nächte da sind. Bis 14 Nächte steht „vorläufig“ dabei. |
 
 ## KI-Trainingsplan (freiwillig, kostet Geld)
@@ -108,8 +108,8 @@ Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 ## Datenschutz
 
 - **Mitnehmen:** „Mehr“, dann „Daten exportieren“. Die Datei enthält Gesundheitsdaten, bewahre sie sicher auf.
-- **Löschen:** „Mehr“, dann „Alles löschen“. Das leert die Datenbank und dieses Gerät. Alle Geräte werden dabei abgemeldet. Dort verschwinden die Werte, sobald Formwerk mit Internet geöffnet wird.
+- **Löschen:** „Mehr“, dann „Alles löschen“. Das leert die Datenbank und dieses Gerät. Alle Geräte werden dabei abgemeldet. Dort verschwinden die Werte, sobald die App mit Internet geöffnet wird.
 - **Ganz aufhören:** nach dem Löschen auch den Garmin-Schlüssel bei Garmin entfernen und den Worker bei Cloudflare löschen.
 - Cloudflare kann technische Sicherungen noch bis zu 30 Tage aufbewahren.
 - **Gerät verloren:** „Mehr“, dann „Alle Geräte abmelden“. Ändere danach `APP_PASSWORD` bei Cloudflare.
-- Nutzt du noch die alte GitHub-Adresse: Andere Seiten unter demselben GitHub-Konto können dort technisch auf den Gerätespeicher von Formwerk zugreifen. Wechsle deshalb zur Server-Adresse.
+- Nutzt du noch die alte GitHub-Adresse: Andere Seiten unter demselben GitHub-Konto können dort technisch auf den Gerätespeicher der App zugreifen. Wechsle deshalb zur Server-Adresse.
