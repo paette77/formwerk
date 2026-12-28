@@ -202,3 +202,7 @@ button.unit { width: 100%; min-height: 44px; }
 .wheel > span { flex: 1 1 0; min-width: 0; } .wheel > .btn { flex: none; width: auto; }
 .lengths { display: block; width: 100%; height: 120px; touch-action: pan-y; cursor: crosshair; } .lengths rect { fill: var(--accent); } .lengths rect.on { fill: var(--text); }
 .versus.sets .group th { text-align: left; color: var(--text); font-weight: 600; padding-top: 16px; white-space: normal; } .sets .group span { display: block; font-weight: 400; }
+.weeks { position: relative; overflow: hidden; } .weeks .pages { direction: rtl; display: flex; align-items: flex-start; margin: -18px; overflow-x: auto; overflow-y: hidden; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; scrollbar-width: none; transition: height .2s ease; }
+.weeks .pages::-webkit-scrollbar { display: none; } .weeks .pages > section { direction: ltr; flex: 0 0 100%; padding: 18px; scroll-snap-align: start; scroll-snap-stop: always; align-content: start; }
+.weeks .dots { position: absolute; top: 8px; right: 4px; display: flex; } .dots button { width: 44px; height: 44px; display: grid; place-items: center; } .dots i { width: 9px; height: 9px; border-radius: 9px; background: var(--soft); opacity: .45; } .dots [aria-pressed=true] i { background: var(--accent); opacity: 1; }
+.weeks .right { text-align: right; } .weeks .item .soft { white-space: nowrap; } .weeks h2, .weeks h2 + p { padding-right: 80px; } @media (prefers-reduced-motion: reduce) { .weeks .pages { transition: none; } }

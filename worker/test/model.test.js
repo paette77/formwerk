@@ -1,6 +1,7 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
 import * as A from '../src/adapt.js';
 import * as Y from '../src/analysis.js';
+import { review } from '../src/review.js';
 import { readFile } from '../src/fit.js';
 import * as D from '../src/detail.js';
 import * as W from '../src/swim.js';
@@ -306,6 +307,39 @@ test('Geplant gegen trainiert', () => {
   eq(Y.compare({ id: 'g', sport: 'strength', dur: 3600 }, [done({ sport: 'strength' })]).effort, null);
 });
 const week = (monday, units, planned = []) => ({ monday, days: Array.from({ length: 7 }, (_, i) => ({ date: M.addDays(monday, i), units: i === 1 ? units : [], planned: i === 1 ? planned : [] })) });
+test('Wochenrückblick: Zeiten, Schnitt der Nächte, Sätze', () => {
+  const today = '2026-03-11', W = i => M.addDays('2026-03-09', -7 * i), P = (id, o = {}) => ({ id, sport: 'run', dur: 3600, ...o }); // Mittwoch, erfundene Werte
+  const U = (o, plan, check = {}) => ({ sport: 'run', dur: 3600, dist: 0, split: { sec: o.dur || 3600, hard: 0, own: true }, ...o, ...(plan ? { plan, check: { time: 'ok', effort: 'ok', easyPlan: true, ...check } } : {}) });
+  const make = (last, planned = [], o = {}) => {
+    const cal = [...(o.before || [1, 1, 1]).map((h, i) => week(W(4 - i), h ? [U({ dur: h * 3600 })] : [])), week(W(1), last, planned), week(W(0), o.now || [], o.left || [])];
+    return review({ cal, weeks: Y.balance(cal, today), style: '8020', goals: { strengthGoal: 2, rideGoal: 3, stepGoal: 8000 }, today, days: o.days || {}, strengthDates: new Set(o.strength || []), nights: o.nights || (() => null), races: o.races, season: o.season, gaps: o.gaps });
+  };
+  // Zeiten, Schritte ohne heute, noch Geplantes ohne Ausgesetztes
+  const r = make([U({}, P('a')), U({ sport: 'ride', dur: 7200 }, P('b', { sport: 'ride', dur: 9000 })), U({ sport: 'yoga', dur: 600, split: null })], [P('c', { sport: 'swim', missed: true }), P('x', { off: true })],
+    { now: [U({ dur: 1800 })], left: [P('l', { missed: false }), P('m', { dur: 0 }), P('n', { off: true })], strength: ['2026-03-03', '2026-03-10'], days: { '2026-03-09': { steps: 6000 }, '2026-03-10': { steps: 9000 }, '2026-03-11': { steps: 1 } } });
+  assert.deepEqual(r.last.total, { dur: 11400, plan: 16200 }); assert.deepEqual(r.last.sports.map(s => [s.sport, s.dur, s.plan]), [['swim', 0, 3600], ['ride', 7200, 9000], ['run', 3600, 3600], ['other', 600, 0]]);
+  assert.deepEqual([r.last.strength.done, r.now.strength.done, r.last.ride.done, r.now.steps.avg, r.last.steps.avg], [1, 1, 1, 7500, null]); assert.deepEqual(r.now.left, { n: 2, dur: 0 }); eq(r.now.total.plan, 0);
+  assert.deepEqual([r.last.good, r.last.care, r.last.rest], [[], [], { sleep: null, hrv: null, rhr: null }]);
+  // Koppeltraining aus zwei Einheiten zählt beim Koppeltraining
+  const b = P('b', { sport: 'multi', dur: 7200 }); assert.deepEqual(make([U({ sport: 'ride', dur: 5400 }, b), U({ dur: 1800 }, b)]).last.sports, [{ sport: 'multi', n: 2, dur: 7200, plan: 7200 }]);
+  // Nächte: ab vier Werten, Unterschied zur Woche davor
+  const nights = n => d => (d >= W(1) && d < M.addDays(W(1), n) ? { sleep: 27000, hrv: 60, rhr: null } : d >= W(2) && d < W(1) ? { sleep: 25200, hrv: 60, rhr: 50 } : null);
+  const n4 = make([], [], { nights: nights(4) }).last; assert.deepEqual(n4.rest, { sleep: { value: 27000, diff: 1800 }, hrv: { value: 60, diff: 0 }, rhr: null }); assert.match(n4.good[0], /0:30 h länger geschlafen/);
+  eq(make([], [], { nights: nights(3) }).last, null); // zu wenig Nächte und kein Training: keine letzte Woche
+  assert.match(make([], [], { nights: d => (d >= W(1) ? { sleep: 23000 } : { sleep: 25200 }) }).last.care[0], /kürzer geschlafen/);
+  // Sätze
+  const says = (last, planned, o) => { const x = make(last, planned, o).last; return [...x.good, '|', ...x.care].join(' '); };
+  const four = [1, 2, 3, 4].map(i => U({}, P('p' + i))), big = { before: [4, 4, 4] };
+  assert.match(says(four, [], big), /^Alle 4 geplanten .*100? \|$|^Alle 4 geplanten Einheiten trainiert\. \|$/); assert.match(says(four, [P('q')], big), /^4 von 5 geplanten/); assert.match(says([four[0]], [P('q'), P('s')], big), /\| 1 von 3 geplanten .*nicht nach/); assert.doesNotMatch(says([four[0]], [P('q', { off: true }), P('s', { off: true })], big), /geplanten/);
+  assert.match(says(four.map(u => ({ ...u, split: { sec: 3600, hard: 700, own: true } })), [], big), /81 % deiner Ausdauerzeit waren locker\. Das passt/); assert.match(says(four.map(u => ({ ...u, split: { sec: 3600, hard: 1800, own: true } })), [], big), /\| Nur 50 %/);
+  const hot = four.map((u, i) => ({ ...u, check: { ...u.check, effort: i < 2 ? 'harder' : 'ok' } })); assert.match(says(hot, [], big), /\| 2 von 4 lockeren Einheiten waren intensiver/);
+  assert.doesNotMatch(says(hot.map(u => ({ ...u, split: { ...u.split, own: false } })), [], { ...big, gaps: [{ sport: 'all' }] }), /lockeren|80:20/); // Zonen der Uhr weichen ab: keine Aussage
+  assert.match(says(four, [], { before: [2, 2, 2] }), /deutlich mehr trainiert .* 4:00 statt 2:00 h/); assert.doesNotMatch(says(four, [], { before: [2, 0, 2] }), /deutlich mehr/);
+  const cut = [U({ dur: 1800 }, P('r', { sport: 'ride', dur: 5400 }), { time: 'muchless' })]; assert.match(says(cut, [], big), /Rad am Dienstag war deutlich kürzer/);
+  assert.doesNotMatch(says(cut, [], { ...big, season: { weeks: [{ monday: W(1), phase: 'taper' }] } }), /kürzer/); assert.doesNotMatch(says(cut, [], { ...big, races: [{ date: '2026-03-08' }] }), /kürzer/);
+  assert.match(says(four, [], { ...big, strength: ['2026-03-03', '2026-03-05'] }), /Krafttraining ist erreicht: 2 von 2/);
+  const most = make(hot.map(u => ({ ...u, check: { ...u.check, time: 'muchless' } })), [], { before: [2, 2, 2], nights: d => (d >= W(1) ? { sleep: 20000 } : { sleep: 25200 }) }).last; eq(most.care.length, 2);
+});
 test('Wochenbilanz und Hinweise', () => {
   const run = (sec, hard) => done({ dur: sec, split: { sec, hard } }), today = '2026-03-10', W = i => M.addDays('2026-03-09', -7 * i);
   const cal = [week(W(1), [run(9000, 3000), done({ sport: 'swim', dur: 1800, split: null }), done({ sport: 'strength', split: null })]), week(W(0), [], [{ ...easyRun }, { ...easyRun, id: 'x', off: true, steps: [S1({ seconds: 999, zone: 5 })] }]), week(M.addDays(W(0), 7), [run(1, 1)])];

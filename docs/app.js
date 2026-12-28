@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.12.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.13.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -278,7 +278,46 @@ function tiles() {
   return `<div class="tiles">${t('sleep', 'Schlaf', dur(sleep.total), 'h', `Bedarf ${dur(sleep.need)} h`, 'sleep')}${t('stats', 'HRV', num(vitals.hrv.value), 'ms', usual(vitals.hrv.base), 'hrv')}
     ${t('stats', 'Belastung', num(l.today), '', l.high ? 'mehr als gewohnt' : l.ratio ? `Verhältnis ${num(l.ratio, 1)}` : `gestern ${num(l.yesterday)}`, 'load')}${t('stats', 'Ruhepuls', num(vitals.rhr.value), '', usual(vitals.rhr.base), 'rhr')}</div>`;
 }
-function week() {
+// Diese und letzte Woche nebeneinander zum Wischen. In der Reihe steht rechts „Diese Woche“ (direction: rtl), deshalb ist sie ohne Zutun zuerst zu sehen.
+function weekPages() {
+  const r = S.data.review; if (!r?.now) return week();
+  const pages = [['Diese Woche', r.now], ...(r.last ? [['Letzte Woche', r.last]] : [])];
+  return card(`<div class="pages" data-pages>${pages.map(([title, w]) => `<section class="stack" aria-label="${title}">${weekPage(title, w)}</section>`).join('')}</div>${pages.length > 1 ? `<div class="dots" role="group" aria-label="Woche wählen">${pages.map(([title], i) => `<button type="button" data-page="${i}" aria-label="${title}" aria-pressed="${i === 0}"><i></i></button>`).reverse().join('')}</div>` : ''}`, 'weeks');
+}
+function weekPage(title, w) {
+  const line = (label, text, pct) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${pct === null ? '' : bar(pct)}</div>`;
+  const time = (label, s) => line(label, s.plan ? `${dur(s.dur)} von ${dur(s.plan)} h` : `${dur(s.dur)} h`, s.plan ? s.dur / s.plan * 100 : null);
+  const count = (label, c, what) => (c.goal || c.done ? line(label, c.goal ? `${c.done} von ${c.goal} ${what}` : `${c.done} ${what}`, c.goal ? c.done / c.goal * 100 : null) : '');
+  const by = Object.fromEntries(w.sports.map(s => [s.sport, s])), sport = k => (by[k] ? time(SPORTS[k], by[k]) : '');
+  const days = w.left ? `Seit Montag, ${dayText(w.monday, { day: 'numeric', month: 'long' })}` : `${dayText(w.monday, { day: 'numeric', month: 'long' })} bis ${dayText(w.to, { day: 'numeric', month: 'long' })}`;
+  const rows = [w.total.dur || w.total.plan ? time('Gesamt', w.total) : '', sport('swim'), by.ride?.plan ? sport('ride') : count('Rad', w.ride, 'Fahrten'), sport('run'), sport('multi'), count('Kraft', w.strength, 'Einheiten'), sport('other'),
+    line('Schritte am Tag', `${num(w.steps.avg)} von ${num(w.steps.goal)}`, w.steps.avg === null ? 0 : w.steps.goal ? w.steps.avg / w.steps.goal * 100 : 100)].join('');
+  const share = w.easy === null ? '' : `<div class="share"><p><b>${w.easy} % locker, ${100 - w.easy} % intensiv</b></p>${bar(w.easy)}${w.left && w.planEasy !== null ? `<p class="soft small">Geplant für die ganze Woche: ${w.planEasy} % locker.</p>` : S.data.goal?.style === '8020' ? '<p class="soft small">Richtwert 80:20.</p>' : ''}</div>`;
+  const left = w.left?.n ? `<h3>Noch geplant</h3><p>${w.left.n === 1 ? 'Eine Einheit' : `${w.left.n} Einheiten`}${w.left.dur ? `, ${dur(w.left.dur)} h` : ''}</p>` : '';
+  const than = (d, show) => (d === null ? '' : d === 0 ? 'wie Vorwoche' : `${d > 0 ? '+' : '−'}${show(Math.abs(d))} zur Vorwoche`);
+  const night = (label, x, unit, show = num) => (x ? `<div class="row"><span>${label}</span><span class="right"><b>${show(x.value)}${unit}</b> <span class="soft small">${than(x.diff, show)}</span></span></div>` : '');
+  const nights = w.rest ? night('Schlaf', w.rest.sleep, ' h', dur) + night('HRV', w.rest.hrv, ' ms') + night('Ruhepuls', w.rest.rhr, '') : '';
+  const says = (head, list) => (list?.length ? `<h3>${head}</h3>${list.map(t => `<p class="banner info">${esc(t)}</p>`).join('')}` : '');
+  return `<div><h2>${title}</h2><p class="soft small">${days}</p></div>${rows}${share}${left}${nights ? `<h3>Erholung im Schnitt</h3>${nights}` : ''}${says('Gut gelaufen', w.good)}${says('Darauf kannst du achten', w.care)}`;
+}
+// Die Karte ist so hoch wie die sichtbare Woche, die Punkte zeigen, welche es ist.
+let pagesTimer = 0;
+const pageAt = box => Math.round(Math.abs(box.scrollLeft) / (box.clientWidth || 1));
+function fitPages() {
+  const box = $('[data-pages]'); if (!box || !box.clientWidth) return;
+  const i = Math.min(pageAt(box), box.children.length - 1); S.weekPage = i;
+  [...box.children].forEach((p, k) => { p.inert = k !== i; });
+  box.style.height = box.children[i].offsetHeight + 'px';
+  document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.page === i)));
+}
+function showPage(i, smooth = true) {
+  const box = $('[data-pages]'); if (!box) return;
+  box.scrollTo({ left: -i * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
+}
+document.addEventListener('scroll', e => { if (e.target.matches?.('[data-pages]')) { clearTimeout(pagesTimer); pagesTimer = setTimeout(fitPages, 60); } }, { capture: true, passive: true });
+addEventListener('resize', () => { const i = S.weekPage || 0; showPage(i, false); fitPages(); });
+document.fonts?.ready.then(() => fitPages());
+function week() { // solange der Server noch keinen Rückblick liefert
   const w = S.data.week;
   const line = (label, done, goal, text) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${bar(goal ? done / goal * 100 : 100)}</div>`;
   return card(`<div class="stack"><h2>Diese Woche</h2>${line('Kraft', w.strength.done, w.strength.goal, `${w.strength.done} von ${w.strength.goal}`)}${line('Rad', w.ride.done, w.ride.goal, `${w.ride.done} von ${w.ride.goal}`)}${line('Schritte am Tag', w.steps.avg, w.steps.goal, `${num(w.steps.avg)} von ${num(w.steps.goal)}`)}</div>`);
@@ -1000,7 +1039,7 @@ async function movePlan(id, date) {
 // ---------- Reiter ----------
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : calendarView()); },
-  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + adaptCard() + draftCard() + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + adaptCard() + draftCard() + todayPlan() + raceCard() + tiles() + weekPages() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner() + weekCard() + progressCard() + longCard() + habitCard()
@@ -1042,6 +1081,8 @@ const views = {
         <p>In Studien trainieren Ausdauersportler meist zu einem großen Teil locker. Dass 80:20 schneller macht als andere Aufteilungen, ist nicht gesichert. Bei wenigen Stunden pro Woche bringt mehr Intensives ähnlich viel. Die Grenze zwischen locker und intensiv ist aus deinen Leistungswerten geschätzt, nicht gemessen.</p>
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung von Formwerk. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
+        <h3>Wochenrückblick</h3><p>In der Übersicht wischst du zwischen dieser und letzter Woche. Fehlt bei einer geplanten Einheit die Dauer, steht dort nur die trainierte Zeit. Schritte zählen bis gestern. Schlaf, HRV und Ruhepuls erscheinen ab vier vollständigen Nächten in der Woche.</p>
+        <p>„Gut gelaufen“: mindestens 80 % der geplanten Einheiten trainiert, 75 bis 90 % locker bei 80:20, Wochenziel Kraft erreicht oder im Schnitt mindestens 15 Minuten länger geschlafen. „Darauf kannst du achten“: weniger als 60 % der geplanten Einheiten trainiert, zwei lockere Einheiten zu intensiv, unter 75 % locker, über 30 % mehr Trainingszeit als im Schnitt der drei Wochen davor, mindestens 30 Minuten weniger Schlaf oder eine lange Einheit deutlich gekürzt. Es stehen höchstens je zwei Sätze da. Diese Grenzen sind eine Festlegung von Formwerk, keine medizinische Bewertung, und ändern nie deinen Plan.</p>
         <h3>Trainingsanalyse</h3><p>Bei einer trainierten Einheit vergleicht der Server Dauer (sonst Strecke) und den lockeren Anteil mit dem Plan. Unter 80 % der geplanten Dauer heißt „kürzer“, unter 60 % „deutlich kürzer“, über 125 % „länger“. Weicht der intensive Anteil um mehr als 20 Prozentpunkte ab, heißt es „intensiver“ oder „lockerer“.</p>
         <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen nach Puls gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Beim Schwimmen zählt mit eingetragener CSS das Tempo statt des Pulses, Pausen sind locker. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>
         <p>Intervalle: Der Server sucht in der Aufzeichnung der Reihe nach die Abschnitte mit den meisten Watt oder dem höchsten Tempo, die zu den geplanten Wiederholungen ab Zone 3 passen. Bis 2 % neben dem Ziel gilt als getroffen. Heben sie sich zu wenig vom Rest ab, gibt es keine Aussage. Unter etwa einer Minute prüft er nicht.</p>
@@ -1086,6 +1127,8 @@ function render() {
   main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty');
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  if (S.weekPage && S.data) showPage(S.weekPage, false);
+  fitPages();
   const nav = $('#tabs');
   nav.hidden = start || !S.data;
   nav.innerHTML = TABS.map(([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`).join('');
@@ -1396,6 +1439,7 @@ document.addEventListener('click', e => {
   else if (d.view) showView(d.view);
   else if (d.swimMode) { drawLengths(d.swimMode); $(`[data-swim-mode=${d.swimMode}]`)?.focus({ preventScroll: true }); }
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
+  else if (d.page) showPage(+d.page);
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);

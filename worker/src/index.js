@@ -13,7 +13,7 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.12.0';
+const VERSION = '1.13.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;

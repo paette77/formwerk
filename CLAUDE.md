@@ -11,6 +11,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/ai.js` Anfrage an die KI und Kosten · `src/session.js` Ablauf einer Einheit, eigene Werte je Zone, Abgleich mit dem Profil
   - `src/adapt.js` Plan an die Erholung anpassen: Stufen, leichtere Fassung, Verschieben, Original
   - `src/analysis.js` Trainingsanalyse: geplant gegen trainiert, Wochenbilanz, Formverlauf, Gewohnheiten
+  - `src/review.js` Wochenrückblick: diese und letzte Woche, Schnitt der Nächte, Sätze
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
@@ -29,7 +30,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Befinden, Räder, Ergebnisse der Trainingsanalyse, Strecken, private Orte), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung, Anstrengung, Befinden, Räder, Ergebnisse der Trainingsanalyse, Wochenrückblick, Strecken, private Orte), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -83,15 +84,20 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Räder (seit 1.11.2): Liste unter `raeder` (`id`, `name`, `kinds`), Auswahl je Fahrt unter `b:` und der Kennung der Einheit (`bike: ''` heißt kein Rad). Ohne Auswahl gilt das Rad zur Aktivitätsart (`bikeKind`), rückwirkend für alle Fahrten. Jede Art gehört zu höchstens einem Rad.
   - Garmins persönliche Schnittstelle gibt die Ausrüstung nicht heraus (28.12.2026 an einer echten Fahrt gesehen), und in der Originaldatei steht sie nicht. `gear` und `gearError` in `h:` sind Reste aus 1.11.1 und werden nicht mehr benutzt.
 - Schwimmen (seit 1.12), alle Grenzen sind Annahmen und stehen in `swim.js`. Nur Anzeige, ändert nie den Plan, geht nie an die KI.
-  - Bahnen stehen in der Originaldatei in den Nachrichten „length“ (101), die Beckenlänge in der Session (Feld 44). An echten Einheiten noch ungeprüft. Ohne Bahnen (Freiwasser) zählt das Tempo der Uhr je Minute.
+  - Bahnen stehen in der Originaldatei in den Nachrichten „length“ (101), die Beckenlänge in der Session (Feld 44). An einer echten Einheit geprüft (28.12.2026). Ohne Bahnen (Freiwasser) zählt das Tempo der Uhr je Minute.
   - Eine neue Serie beginnt nach einer Pause oder mit der Rundentaste. Tempozonen zählen im Becken in Stücken von etwa 100 m, weil einzelne Bahnen zu ungenau sind.
   - Nur „locker oder intensiv“ rechnet mit dem Tempo (`hardSwim`). TRIMP, Formkurve und Belastungsverhältnis bleiben beim Puls.
   - Geplante Serien: nur Hauptteil mit Strecke, Anzahl und Strecke müssen genau passen, sonst keine Aussage. 2 % Spielraum.
   - Technik: Züge je Bahn in zwei Hälften, nur Kraulbahnen mit ähnlichem Tempo. Mehr Züge nie als Beweis für Ermüdung bezeichnen. Nach PubMed wurde der Zug bei 13 Langstreckenschwimmern über 30 Minuten an der Schwelle tendenziell kürzer (PMID 25177189).
   - Die CSS nie als gemessene Grenze bezeichnen: Bei 8 trainierten Schwimmern lag sie über dem Tempo im maximalen Laktat-Gleichgewicht (10.1055/s-2004-821227).
   - Stand 5 der Originaldatei gilt nur fürs Schwimmen (`isRead`), andere Einheiten bleiben bei 4 gültig.
+- Wochenrückblick (seit 1.13), alle Grenzen sind Annahmen und stehen in `review.js` (`LIMITS`). Steht als `review` in `GET /v1/summary`, wird nur aus vorhandenen Daten gerechnet und nicht gespeichert, ändert nie den Plan und geht nie an die KI.
+  - Fehlt einer geplanten Einheit die Dauer, gibt es für die Sportart und die Summe keinen Vergleich. Ausgesetzte Einheiten zählen nicht. Rad ohne Plan zählt nach Fahrten und Wochenziel.
+  - Nachtwerte: Schnitt ab 4 vollständigen Nächten. Schritte ohne heute.
+  - Höchstens je zwei Sätze („Gut gelaufen“, „Darauf kannst du achten“). In Tapering, Wettkampf- und Erholungswochen keine Sätze zu 80:20 oder gekürzten Einheiten. Nie zum Nachholen auffordern.
+  - App: Wischen mit Scroll-Snap in einer Reihe mit `direction: rtl`, damit „Diese Woche“ ohne Zutun zuerst steht. Ohne `review` (älterer Server) zeigt sie die alte Karte.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 
 ## Noch nicht gebaut, Aufbau dafür offen halten
-Mitteilungen (Web-Push), 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, Langzeit-Auswertungen, Wochenbericht, verschiebbare Kacheln.
+Mitteilungen (Web-Push), 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, Langzeit-Auswertungen, verschiebbare Kacheln.

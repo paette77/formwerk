@@ -41,7 +41,7 @@ async function open(server, { width = 390, theme = 'dark', connected = true, las
     if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT' } });
     if (net.fail && q.method() === net.fail) return route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"error":"server","message":"Auf dem Server ist etwas schiefgegangen."}' });
     const r = await server.call(q.method(), q.url().slice(API.length), q.postData() ?? undefined, { Authorization: q.headers().authorization });
-    let body = r.text; if (net.strip && q.url().includes('/v1/unit?')) { const j = JSON.parse(body); for (const k of net.strip) delete j[k]; body = JSON.stringify(j); } // Antwort eines älteren Servers
+    let body = r.text; if (net.strip && /\/v1\/(unit\?|summary)/.test(q.url())) { const j = JSON.parse(body); for (const k of net.strip) delete j[k]; body = JSON.stringify(j); } // Antwort eines älteren Servers
     return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body });
   });
   await page.clock.setFixedTime(server.clock.now);
@@ -65,7 +65,7 @@ async function inspect(page, name) {
     const texts = [];
     for (const e of root.querySelectorAll('*')) {
       const r = e.getBoundingClientRect(); if (!r.width || !r.height) continue;
-      if (e.closest('details:not([open]) > :not(summary)') || e.closest('.scroll')) continue;
+      if (e.closest('details:not([open]) > :not(summary)') || e.closest('.scroll, [inert]')) continue; // inert: die gerade weggewischte Woche
       if (r.right > innerWidth + 1 || r.left < -1) out.push(`ragt heraus: ${e.tagName}.${e.className}`);
       if (e.matches('button, .chip, .seg label, summary') && (r.height < 43.5 || r.width < 43.5)) out.push(`Tippfläche ${Math.round(r.width)}×${Math.round(r.height)}: ${e.textContent.trim() || e.getAttribute('aria-label')}`);
       if (e.matches('input') && parseFloat(getComputedStyle(e).fontSize) < 16) out.push('Eingabefeld unter 16 px');
@@ -408,6 +408,32 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await step(`${tag}: Ort gespeichert`, async () => { assert.match(await text('#sheet'), /Zuhause <b> · Umkreis 800 m/); assert.deepEqual((await s.get('/v1/export')).data.privacy.places.map(p => [p.lat, p.lon, p.r]), [[10.01234, 20.01234, 800]]); assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('10.01234')); }); await inspect(page, `${tag}-orte`);
   await page.click('[data-act=placedel]'); await page.waitForSelector('[data-act=placedel]', { state: 'detached' }); await page.selectOption('#privat [name=on]', '0'); await page.click('#privat .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await step(`${tag}: Strecken aus`, async () => { const e = (await s.get('/v1/export')).data; assert.equal(e.routes.length, 0); assert.equal(e.privacy.on, false); }); await tab('cal'); await page.click('#main [data-unit=g1]'); await step(`${tag}: Strecken aus sichtbar`, () => page.waitForFunction(() => /Strecken speicherst du nicht/.test(document.querySelector('#v-flow')?.textContent))); await page.click('#sheet [data-act=close]');
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
+// ---------- Diese und letzte Woche in der Übersicht ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const mon = addDays(T, -(new Date(T + 'T12:00:00Z').getUTCDay() + 6) % 7), at = i => addDays(mon, i), list = [], z = min => ({ hrTimeInZone_1: min * 24, hrTimeInZone_2: min * 26, hrTimeInZone_3: min * 10, hrTimeInZone_4: 0 }); // erfundene Einheiten
+  [[-7, 'lap_swimming', 60], [-6, 'road_biking', 90], [-5, 'running', 50], [-3, 'running', 40], [-2, 'road_biking', 40], [-1, 'running', 70], [0, 'running', 45]].forEach(([i, type, min], n) => list.push(activity(n + 1, at(i), '07:00', type, min, { distance: min * 150, averageHR: 130, ...z(min) })));
+  const s = setup({ iso: ISO, garmin: { acts: list, day: (d, i) => (d < at(-7) ? { sleep: { sleepTimeSeconds: 24000 } } : {}) } }), page = await open(s, { width, theme }), tag = `woche-${width}-${theme}`;
+  const plan = (id, i, sport, min) => s.storage.put('p:' + id, { id, date: at(i), sport, name: id, note: '', dur: min * 60, dist: 0, created: 1 });
+  for (const p of [['a', -7, 'swim', 60], ['b', -6, 'ride', 90], ['c', -5, 'run', 50], ['d', -3, 'run', 45], ['e', -2, 'ride', 180], ['f', -4, 'strength', 45], ['g', 0, 'run', 45], ['h', 3, 'swim', 60], ['i', 5, 'ride', 150]]) await plan(...p);
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(300);
+  const shown = () => page.evaluate(() => { const b = document.querySelector('[data-pages]'), r = b.getBoundingClientRect(); return { title: [...b.children].find(c => Math.abs(c.getBoundingClientRect().left - r.left) < 2)?.querySelector('h2').textContent, fits: Math.abs(b.offsetHeight - [...b.children].find(c => Math.abs(c.getBoundingClientRect().left - r.left) < 2)?.offsetHeight) < 2, dot: document.querySelector('[data-page][aria-pressed=true]').getAttribute('aria-label') }; });
+  const is = async title => assert.deepEqual(await shown(), { title, fits: true, dot: title }), texts = () => page.locator('[data-pages] > section').allInnerTexts();
+  const wide = () => step(`${tag}: passt in die Breite`, async () => { assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-pages] > section')].filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.innerText.slice(0, 30))), []); assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); });
+  await step(`${tag}: zuerst diese Woche`, async () => { await is('Diese Woche'); assert.match((await texts())[0], /Seit Montag, \d+\. [^]*Gesamt[^]*0:45 von 4:15 h[^]*Laufen[^]*0:45 von 0:45 h[^]*Kraft[^]*Schritte am Tag[^]*% locker[^]*Noch geplant[^]*2 Einheiten, 3:30 h/); }); await wide(); await page.locator('.weeks').screenshot({ path: join(OUT, `${tag}-diese.png`) });
+  // Wischen wie mit dem Finger
+  const box = await page.locator('[data-pages]').boundingBox(), cdp = await page.context().newCDPSession(page), swipe = async dx => { await page.locator('.weeks').scrollIntoViewIfNeeded(); const b = await page.locator('[data-pages]').boundingBox(); const x0 = b.x + b.width / 2 - dx / 2, y = Math.max(b.y, 0) + 60, touch = (type, x) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: x === null ? [] : [{ x, y }] });
+    if (width < 900) { await touch('touchStart', x0); for (let i = 1; i <= 20; i++) { await touch('touchMove', x0 + dx * i / 20); await page.waitForTimeout(8); } await touch('touchEnd', null); } else { await page.mouse.move(x0, y); await page.mouse.wheel(-dx, 0); } await page.waitForTimeout(700); };
+  await swipe(box.width * 0.7); await step(`${tag}: nach rechts gewischt`, async () => { await is('Letzte Woche'); assert.match((await texts())[1], /bis[^]*Gesamt[^]*5:50 von 7:50 h[^]*Schwimmen[^]*1:00 von 1:00 h[^]*Rad[^]*2:10 von 4:30 h[^]*Laufen[^]*Erholung im Schnitt[^]*Schlaf[^]*\+\d:\d\d zur Vorwoche[^]*HRV[^]*Ruhepuls[^]*Gut gelaufen[^]*5 von 6 geplanten[^]*Darauf kannst du achten[^]*Rad am Samstag war deutlich kürzer/); }); await page.locator('.weeks').screenshot({ path: join(OUT, `${tag}-letzte.png`) }); await inspect(page, `${tag}-letzte-ganz`);
+  await page.reload(); await settle(page); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(300); await step(`${tag}: nach dem Öffnen wieder diese Woche`, () => is('Diese Woche'));
+  await page.click('[data-page="1"]'); await page.waitForTimeout(700); await step(`${tag}: Punkt angetippt`, () => is('Letzte Woche'));
+  await page.click('#tabs [data-tab=stats]'); await page.click('#tabs [data-tab=home]'); await page.waitForTimeout(200); await step(`${tag}: Woche bleibt beim Wechsel`, () => is('Letzte Woche'));
+  await page.setViewportSize({ width: width === 320 ? 400 : width - 40, height: 800 }); await page.waitForTimeout(400); await step(`${tag}: nach dem Drehen`, () => is('Letzte Woche')); await swipe(-box.width * 0.7); await step(`${tag}: zurück gewischt`, () => is('Diese Woche'));
+  // Älterer Server ohne Rückblick
+  page.net.strip = ['review']; await page.reload(); await settle(page); await page.click('#tabs [data-tab=home]'); await step(`${tag}: alter Server`, async () => { assert.equal(await page.locator('[data-pages]').count(), 0); await has(page, /Diese Woche[^]*Kraft[^]*Rad[^]*Schritte am Tag/); });
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 

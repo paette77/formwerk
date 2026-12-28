@@ -3,6 +3,7 @@ import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
 import { adaptPlan } from './adapt.js';
 import { addChecks, analysisHints, balance, habits, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
+import { review } from './review.js';
 
 // ---------- Datum und Zeit ----------
 // Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
@@ -697,7 +698,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   const plan = season({ races, targets, cal, today, time: profile?.time }), weeks = balance(cal, today), gaps = zoneGap(hr, z);
   const night = date => {
     const d = days[date];
-    return hasSleep(d) && !isPartialNight(d, baseline(days, date, checks)) ? { sleep: d.sleep.total, hrv: d.hrv ?? null } : null;
+    return hasSleep(d) && !isPartialNight(d, baseline(days, date, checks)) ? { sleep: d.sleep.total, hrv: d.hrv ?? null, rhr: d.rhr ?? null } : null;
   };
   return {
     today,
@@ -726,6 +727,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     zones: z,
     form: formCurve(trimpOf, today, firstDate),
     calendar: cal, season: plan,
+    review: review({ cal, weeks, season: plan, races, gaps, style, goals, today, days, strengthDates, nights: night }),
     analysis: {
       weeks, hints: analysisHints({ cal, weeks, season: plan, races, gaps, style, today }), zoneGap: gaps,
       progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY, night }), long: longOnes({ acts, pulse, today }),
