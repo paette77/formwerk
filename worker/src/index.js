@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, TAU } from './model.js';
+import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
@@ -10,7 +10,7 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.8.0';
+const VERSION = '1.8.1';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -96,7 +96,7 @@ function cleanCheck(b, date) {
     feel: scales ? (scales.energy <= 2 ? 1 : scales.energy === 5 ? 3 : 2) : Math.round(numIn(b.feel, 1, 3) ?? 2),
     alc: b.alc === true, stress: scales ? scales.calm <= 2 : b.stress === true, sick: health === 'sick',
     sleepEst: h === null ? null : { h, q: ['schlecht', 'okay', 'gut'].includes(q) ? q : 'okay' },
-    health, note: text(b.note, 300), ...(scales ? { scales } : {}),
+    health, note: text(b.note, 300), yesterday: YESTERDAY.filter(k => list(b.yesterday, 20).includes(k)), ...(scales ? { scales } : {}),
   };
 }
 function cleanPlan(b, today) {

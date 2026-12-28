@@ -282,6 +282,8 @@ export function formCurve(trimpOf, today, firstDate, show = 90) {
 // ---------- Morgen-Check und Anzeichen für schlechte Erholung ----------
 // Fünf Fragen von 1 (schlecht) bis 5 (gut), zusammen 5 bis 25 Punkte. Ältere Einträge haben nur „feel“.
 export const SCALES = ['energy', 'sleep', 'muscles', 'calm', 'drive'];
+// Angaben zu gestern. Sie erklären nur und zählen nie als Anzeichen. Alkohol steht aus älteren Versionen in „alc“.
+export const YESTERDAY = ['late', 'caffeine', 'food', 'drink', 'work', 'travel', 'relax', 'nap'];
 export const checkScore = c => (c?.scales ? SCALES.reduce((n, k) => n + c.scales[k], 0) : null);
 
 const SIGN_Z = -0.5; // Annahme: halbe übliche Schwankung

@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.8.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.8.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -31,6 +31,10 @@ const SPOTS = { nacken: 'Nacken', schulter: 'Schulter', ellbogen: 'Ellbogen', ru
 // Fünf Fragen im Morgen-Check, 5 ist immer gut.
 const ASK = [['energy', 'Energie', 'Wie frisch bist du?', 'völlig erschöpft', 'voller Energie'], ['sleep', 'Schlaf', 'Wie gut hast du geschlafen?', 'sehr schlecht', 'sehr gut'], ['muscles', 'Muskeln', 'Wie fühlen sich deine Muskeln an?', 'sehr schwer', 'ganz locker'], ['calm', 'Stress', 'Wie angespannt bist du?', 'sehr gestresst', 'ganz entspannt'], ['drive', 'Lust', 'Wie gern willst du trainieren?', 'gar nicht', 'sehr gern']];
 const GROUPS = { brust: 'Brust', lat: 'Latissimus', trapez: 'Trapez', schultern: 'Schultern', bizeps: 'Bizeps', trizeps: 'Trizeps', griff: 'Unterarme', rumpf: 'Rumpf', vorn: 'Beine vorn', hinten: 'Po & Beinbeuger', waden: 'Waden' };
+// Angaben zu gestern: Text zum Antippen, Kurztext. Reihenfolge und Schlüssel wie YESTERDAY im Server, Alkohol ist dort „alc“.
+const STRAIN = { alc: ['Alkohol getrunken', 'Alkohol'], late: ['Spät noch schwer gegessen', 'spät schwer gegessen'], caffeine: ['Kaffee oder Energydrink am Abend', 'Koffein am Abend'], food: ['Zu wenig gegessen', 'zu wenig gegessen'], drink: ['Zu wenig getrunken', 'zu wenig getrunken'], work: ['Sehr langer oder harter Arbeitstag', 'langer Arbeitstag'], travel: ['Lange Reise', 'lange Reise'] };
+const RELIEF = { relax: ['Sauna, Massage oder Dehnen', 'Sauna, Massage oder Dehnen'], nap: ['Mittagsschlaf', 'Mittagsschlaf'] };
+const pastDay = (c, from) => Object.entries(from).filter(([k]) => (k === 'alc' ? c?.alc : c?.yesterday?.includes(k))).map(([, v]) => v[1]);
 const ICON = {
   cal: '<path d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 11h16M8 3v5M16 3v5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', chart: '<path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/>',
@@ -209,7 +213,8 @@ function checkText(c) {
   if (Object.keys(c.sore).length) list.push('Muskelkater');
   if (Object.keys(c.pain).length) list.push('Schmerz');
   if (!c.scales && c.feel !== 2) list.push(c.feel === 3 ? 'fit' : 'schlapp');
-  if (c.alc) list.push('Alkohol'); if (c.stress && !c.scales) list.push('Stress');
+  const past = pastDay(c, { ...STRAIN, ...RELIEF }); if (past.length) list.push(`gestern: ${past.join(', ')}`);
+  if (c.stress && !c.scales) list.push('Stress');
   if (c.sleepEst) list.push(`Schlaf ${num(c.sleepEst.h, 1)} h`);
   return list.join(', ') || 'Alles gut';
 }
@@ -252,6 +257,7 @@ function adaptCard() {
     return hint || keptLine || notes ? card(`<div class="stack">${hint}${keptLine}${notes}<p class="error" id="adapterr" role="alert"></p></div>`) : '';
   }
   const top = Math.max(...open.map(u => u.level));
+  const past = checkOpen() ? [] : pastDay(S.data.checkin, STRAIN);
   const reasons = [...new Set(open.flatMap(u => u.reasons))];
   const rows = open.map(u => {
     const p = findPlan(u.id), id = esc(u.id);
@@ -260,7 +266,7 @@ function adaptCard() {
     return `<div class="stack adapt"><p><span class="soft small">Geplant:</span> <b class="names">${esc(planName(p))}</b>${p && info(sportKey(p.sport), p) ? ` <span class="soft small">${info(sportKey(p.sport), p)}</span>` : ''}</p>
       ${u.options.map((o, i) => `<button class="btn ${i ? '' : 'main'}" data-adapt="${o.action}" data-id="${id}">${say(o)}</button>`).join('')}<button class="btn" data-adapt="keep" data-id="${id}">Wie geplant</button>${more}</div>`;
   }).join('');
-  return card(`<div class="stack"><div><h2>${top >= 3 ? 'Heute lieber Pause' : 'Heute lieber locker'}</h2><p class="soft small">Mein Vorschlag, du entscheidest.${checkOpen() ? ' Noch ohne deinen Morgen-Check.' : ''}</p></div><div><p class="small"><b>Grund</b></p><ul class="why">${reasons.map(t => `<li class="small">${esc(t)}</li>`).join('')}</ul></div>${rows}${notes}<p class="error" id="adapterr" role="alert"></p></div>`);
+  return card(`<div class="stack"><div><h2>${top >= 3 ? 'Heute lieber Pause' : 'Heute lieber locker'}</h2><p class="soft small">Mein Vorschlag, du entscheidest.${checkOpen() ? ' Noch ohne deinen Morgen-Check.' : ''}</p></div><div><p class="small"><b>Grund</b></p><ul class="why">${reasons.map(t => `<li class="small">${esc(t)}</li>`).join('')}</ul>${past.length ? `<p class="soft small">Deine Angabe zu gestern: ${past.join(', ')}. Das kann mitspielen, muss es aber nicht.</p>` : ''}</div>${rows}${notes}<p class="error" id="adapterr" role="alert"></p></div>`);
 }
 const planName = p => (p ? p.name || sportName(p) : 'Einheit');
 const adaptPlan = (b, action, id) => submit(b, $('#sheet:not([hidden]) .error') || $('#adapterr'), () => post('/v1/adapt', { id, action }, { keep: 'Bleibt wie geplant', undo: 'Zurück zum Original' }[action] || 'Übernommen'));
@@ -683,7 +689,7 @@ const views = {
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p>
         <h3>Morgen-Check</h3><p>Fünf Fragen mit je 1 bis 5 Punkten, zusammen höchstens 25. Fragen dieser Art werden bei Sportlern häufig verwendet, wie eng sie mit der Belastung zusammenhängen, ist aber uneinheitlich (Übersicht: doi.org/10.4085/1062-6050-0528.19).</p>
-        <h3>Vorschlag für heute</h3><p>Es gibt vier mögliche Anzeichen: HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich (zählen zusammen nur als eines), zwei schlechte Nächte hintereinander, dein Morgen-Check und deutlich mehr Belastung als gewohnt. Eines allein ändert nichts, bei zweien kommt eine leichtere Einheit, ab dreien eine Pause. „Angeschlagen“ reicht für eine leichtere Einheit, „krank“ oder Schmerzen ab Stärke 4 für eine Pause. Diese Grenzen sind eine Annahme.</p><p>Training nach mehreren Erholungswerten brachte Freizeitläufern in einer kleinen Studie mehr als ein fester Plan (doi.org/10.1249/MSS.0000000000002968). Nach der HRV allein war der Vorteil klein und nicht gesichert (doi.org/10.1016/j.jsams.2021.04.012).</p>
+        <h3>Vorschlag für heute</h3><p>Es gibt vier mögliche Anzeichen: HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich (zählen zusammen nur als eines), zwei schlechte Nächte hintereinander, dein Morgen-Check und deutlich mehr Belastung als gewohnt. Eines allein ändert nichts, bei zweien kommt eine leichtere Einheit, ab dreien eine Pause. „Angeschlagen“ reicht für eine leichtere Einheit, „krank“ oder Schmerzen ab Stärke 4 für eine Pause. Diese Grenzen sind eine Annahme. Deine Angaben zu gestern ändern den Plan nicht, sie stehen nur als mögliche Erklärung dabei.</p><p>Training nach mehreren Erholungswerten brachte Freizeitläufern in einer kleinen Studie mehr als ein fester Plan (doi.org/10.1249/MSS.0000000000002968). Nach der HRV allein war der Vorteil klein und nicht gesichert (doi.org/10.1016/j.jsams.2021.04.012).</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
@@ -764,7 +770,7 @@ function checkSheet() {
     ${ASK.map(([k, label, q, low, high]) => `<fieldset><legend><b>${label}:</b> ${q}</legend>${radio('q_' + k, [1, 2, 3, 4, 5].map(n => [n, n, n === 1 ? `1, ${low}` : n === 5 ? `5, ${high}` : '']), c.scales?.[k])}<div class="row ends soft small" aria-hidden="true"><span>${low}</span><span>${high}</span></div></fieldset>`).join('')}
     ${own ? `<label class="field">Wie viele Stunden hast du geschlafen?<input name="h" type="text" inputmode="decimal" autocomplete="off" placeholder="z. B. 7,5" value="${est ? num(est.h, 1) : ''}"></label>` : ''}
     <fieldset><legend>Bist du gesund?</legend>${radio('health', [['ok', 'gesund'], ['weak', 'angeschlagen'], ['sick', 'krank']], health)}</fieldset>
-    <fieldset><legend>Gestern</legend><div class="chips">${chip('alc', 'Alkohol getrunken', c.alc)}</div></fieldset>
+    <fieldset><legend>Was war gestern?</legend><p class="soft small">Nur antippen, was zutrifft.</p>${[['Kann die Erholung stören', STRAIN], ['Kann der Erholung guttun', RELIEF]].map(([t, l]) => `<div class="item past" role="group" aria-label="${t}"><span class="small">${t}</span><div class="chips">${Object.entries(l).map(([k, v]) => chip('past_' + k, v[0], pastDay(c, { [k]: v }).length)).join('')}</div></div>`).join('')}</fieldset>
     <fieldset><legend>Schmerzen?</legend><div class="chips">${Object.entries(SPOTS).map(([k, l]) => chip('pain_' + k, l, c.pain[k])).join('')}</div>
       ${Object.entries(SPOTS).map(([k, l]) => `<div class="item" data-painrow="${k}" role="radiogroup" aria-label="Wie stark: ${l}" ${c.pain[k] ? '' : 'hidden'}><span class="small">${l}: 1 = leicht, 5 = sehr stark</span>${radio('level_' + k, one, c.pain[k])}</div>`).join('')}</fieldset>
     <details data-sore ${Object.keys(c.sore).length || c.scales?.muscles <= 3 ? 'open' : ''}><summary>Muskelkater genauer angeben</summary><p class="soft small">0 = keiner, 5 = stark</p>${Object.entries(GROUPS).map(([k, l]) => `<div class="item" role="radiogroup" aria-label="${esc(l)}"><span class="small">${esc(l)}</span>${radio('sore_' + k, [0, 1, 2, 3, 4, 5].map(n => [n, n]), c.sore[k] || 0)}</div>`).join('')}</details>
@@ -812,7 +818,7 @@ const forms = {
       if (!(h >= 0 && h <= 16)) return stop('Bitte die Stunden als Zahl angeben, zum Beispiel 7,5.');
       sleepEst = { h, q: scales.sleep <= 2 ? 'schlecht' : scales.sleep === 3 ? 'okay' : 'gut' };
     }
-    if (await submit(btn, sheetErr(), () => sendCheck({ scales, sore, pain, alc: d.has('alc'), health: d.get('health'), note: d.get('note'), sleepEst }))) closeSheet();
+    if (await submit(btn, sheetErr(), () => sendCheck({ scales, sore, pain, alc: d.has('past_alc'), yesterday: Object.keys({ ...STRAIN, ...RELIEF }).filter(k => k !== 'alc' && d.has('past_' + k)), health: d.get('health'), note: d.get('note'), sleepEst }))) closeSheet();
   },
   async goal(f, btn) {
     const d = new FormData(f), focus = Object.fromEntries(TRI.map(s => [s, Number(d.get('f_' + s).trim() || 0)]));
@@ -918,7 +924,7 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Alkohol am Vortag, Notiz), Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung eine leichtere Einheit vorzuschlagen. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
