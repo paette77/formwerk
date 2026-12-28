@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activity, fakeAI, PASSWORD, setup } from './helpers.js';
+import { activity, fakeAI, fitZip, PASSWORD, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
@@ -414,8 +414,13 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await page.click('#rating .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gespeichert`, async () => { await has(page, /Anstrengung 8 von 10/); assert.equal((await s.get('/v1/export')).data.ratings[0].rpe, 8); });
   await page.click('#main [data-unit=g300]'); await page.waitForTimeout(320); await step(`${tag}: hart angefühlt`, async () => assert.match(await page.innerText('#sheet'), /hart angefühlt/)); await page.click('#sheet summary'); await inspect(page, `${tag}-bewertet`);
   await page.click('[data-act=ratingdel]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: gelöscht`, async () => assert.equal((await s.get('/v1/export')).data.ratings.length, 0));
-  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Karten`, async () => { await has(page, /Diese Woche[^]*% locker[^]*Richtwert 80:20/); await has(page, /lockeren Läufe waren oft intensiver/); await has(page, /Zone 3 bei Puls 132/); await has(page, /Laufen bei Puls 1\d\d[^]*min\/km[^]*Rad bei Puls 1\d\d[^]*W/); await has(page, /Alkohol getrunken[^]*kürzer geschlafen[^]*kein Beweis/); });
+  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Karten`, async () => { await has(page, /Diese Woche[^]*% locker[^]*Richtwert 80:20/); await has(page, /lockeren Läufe waren oft intensiver/); await has(page, /\d+ Einheiten zählen hier noch nach den Pulszonen deiner Uhr: Zone 3 beginnt dort bei Puls 132, in deinem Profil bei 144[^]*nach und nach/); await has(page, /Laufen bei Puls 1\d\d[^]*min\/km[^]*Rad bei Puls 1\d\d[^]*W/); await has(page, /Alkohol getrunken[^]*kürzer geschlafen[^]*kein Beweis/); });
   await page.evaluate(() => document.querySelector('#main details').open = true); await inspect(page, `${tag}-karten`);
+  // Danach liest der Server die Originaldateien: Es gilt das Profil, der Hinweis zur Uhr verschwindet
+  for (const a of list) if (a.averageHR) s.garmin.files[a.activityId] = fitZip(Array.from({ length: a.duration / 10 }, (_, i) => [i * 10, i % 10 < 8 ? 130 : 150]));
+  for (let i = 0; i < 12; i++) await s.alarm();
+  await page.reload(); await settle(page); await page.click('#tabs [data-tab=stats]'); await step(`${tag}: nach Profil`, async () => { await has(page, /80 % locker, 20 % intensiv/); assert.doesNotMatch(await page.innerText('#main'), /Pulszonen deiner Uhr|oft intensiver/); }); await page.evaluate(() => document.querySelector('#main details').open = true); await inspect(page, `${tag}-profil`);
+  await page.click('#tabs [data-tab=more]'); await step(`${tag}: Stand der Dateien`, () => has(page, /Pulsverlauf ausgewertet: 49 von 49 Einheiten\./));
   await page.click('#tabs [data-tab=cal]'); await inspect(page, `${tag}-kalender`); await page.click('#main [data-unit=g301]'); await page.waitForTimeout(320); await inspect(page, `${tag}-schwimmen`); await page.click('#sheet [data-act=close]');
   assert.deepEqual(page.errors, []); await page.context().close();
 }

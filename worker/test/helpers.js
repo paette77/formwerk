@@ -1,4 +1,5 @@
 // Nachgebauter Speicher und nachgebautes Garmin – alle Werte erfunden.
+import { deflateRawSync } from 'node:zlib';
 import worker, { Store } from '../src/index.js';
 import { addDays, diffDays, isWeekend, localToUtc } from '../src/model.js';
 
@@ -9,7 +10,8 @@ export function fakeStorage() {
   const map = new Map();
   const cap = n => { if (n > 100) throw new Error('mehr als 100 Schlüssel'); };
   return {
-    map,
+    map, alarm: null,
+    async getAlarm() { return this.alarm; }, async setAlarm(t) { this.alarm = t; }, async deleteAlarm() { this.alarm = null; },
     async get(k) { return structuredClone(map.get(k)); },
     async put(k, v) {
       const e = typeof k === 'string' ? [[k, v]] : Object.entries(k);
@@ -24,11 +26,33 @@ export function fakeStorage() {
   };
 }
 
+// Baut eine Originaldatei wie von Garmin: ZIP mit FIT. samples: [Sekunde, Puls oder null]. Mit erfundener Strecke.
+export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0 } = {}) {
+  const parts = [], bytes = (...b) => parts.push(Buffer.from(b)), n = (v, len) => { const b = Buffer.alloc(len); if (big) b.writeUIntBE(v, 0, len); else b.writeUIntLE(v, 0, len); return b; };
+  const T0 = 1100000000;
+  bytes(0x41, 0, big ? 1 : 0); parts.push(n(0, 2)); bytes(2, 4, 4, 0x86, 0, 1, 0); bytes(1); parts.push(n(T0, 4)); bytes(4); // file_id, wird übersprungen
+  // record: Zeit, Breite, Länge, Puls und ein Feld eines Zusatzgeräts
+  const define = time => { bytes(0x60, 0, big ? 1 : 0); parts.push(n(20, 2)); bytes(time ? 4 : 3, ...(time ? [253, 4, 0x86] : []), 0, 4, 0x85, 1, 4, 0x85, 3, 1, 2, 1, 0, 2, 0); };
+  const point = hr => { parts.push(n(613566756, 4), n(159072862, 4)); bytes(hr ?? 255, 7, 7); };
+  define(true);
+  samples.forEach(([t, hr], i) => {
+    if (short && i === 1) define(false);
+    if (short && i) bytes(0x80 | ((T0 + t) & 31)); else { bytes(0); parts.push(n(T0 + t, 4)); }
+    point(hr);
+  });
+  const body = Buffer.concat(parts), head = Buffer.alloc(14); head[0] = 14; head[1] = 32; head.writeUInt32LE(body.length, 4); head.write('.FIT', 8);
+  const fit = Buffer.concat([head, body, Buffer.alloc(2)]).subarray(0, cut ? -cut : undefined), data = stored ? fit : deflateRawSync(fit), file = Buffer.from(name);
+  const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(file.length, 26);
+  const dir = Buffer.alloc(46); dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(stored ? 0 : 8, 10); dir.writeUInt32LE(data.length, 20); dir.writeUInt32LE(fit.length, 24); dir.writeUInt16LE(file.length, 28);
+  const end = Buffer.alloc(22); end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 8); end.writeUInt16LE(1, 10); end.writeUInt32LE(46 + file.length, 12); end.writeUInt32LE(30 + file.length + data.length, 16);
+  return new Uint8Array(Buffer.concat([local, file, data, dir, file, end])).buffer;
+}
+
 const jwt = (n, exp) => `x.${btoa(JSON.stringify({ exp, n })).replace(/=/g, '')}.y`;
 
 // opts: today, nights, skip:Set(Tage ohne Nacht), day:(date,i)=>Zusatzfelder, acts:[…], fail:{Pfadteil:status}
 export function fakeGarmin(clock, opts) {
-  const g = { calls: [], tokens: 0, badTokens: new Set(), fail: {}, acts: [], skip: new Set(), nights: 120, day: () => ({}), delay: 0, ...opts };
+  const g = { calls: [], tokens: 0, badTokens: new Set(), fail: {}, acts: [], files: {}, skip: new Set(), nights: 120, day: () => ({}), delay: 0, ...opts };
   const all = (a, b) => { const l = []; for (let d = a; d <= b; d = addDays(d, 1)) l.push(d); return l; };
   const index = d => diffDays(g.today, d);
   const has = d => index(d) >= 0 && index(d) < g.nights && !g.skip.has(d);
@@ -56,6 +80,7 @@ export function fakeGarmin(clock, opts) {
     const [a, b] = q.get('startDate') ? [q.get('startDate'), q.get('endDate')] : (p.match(/\d{4}-\d{2}-\d{2}/g) || []);
     const nights = a ? all(a, b || a).filter(has) : [];
     const hrv = d => ({ calendarDate: d, lastNightAvg: 58 + wave(d, 6), ...g.day(d, index(d)).hrv });
+    if (p.startsWith('/download-service/files/activity/')) { const f = g.files[p.split('/').at(-1)]; return f ? new Response(f) : new Response('', { status: 404 }); }
     const J = x => new Response(JSON.stringify(x));
     if (p.startsWith('/hrv-service/hrv/daily')) return J({ hrvSummaries: nights.map(hrv) });
     if (p.startsWith('/hrv-service')) return has(a) ? J({ hrvSummary: hrv(a) }) : new Response(null, { status: 204 });
@@ -100,7 +125,7 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
     return { status: res.status, headers: res.headers, text, data };
   };
   const send = request => worker.fetch(request, e); // ganze Anfrage, z. B. mit Cookie statt Passwort
-  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
+  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
 }
 
 // Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen. Antwortet in kleinen Stücken wie die echte.

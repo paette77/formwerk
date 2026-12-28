@@ -16,6 +16,7 @@ export const PATHS = {
   stress: (a, b) => `/usersummary-service/stats/stress/daily/${a}/${b}`,
   steps: (a, b) => `/usersummary-service/stats/steps/daily/${a}/${b}`,
   activities: (a, b, start = 0) => `/activitylist-service/activities/search/activities?start=${start}&limit=100&startDate=${a}&endDate=${b}`,
+  file: id => `/download-service/files/activity/${id}`, // Originaldatei als ZIP
   zones: () => '/biometric-service/heartRateZones/v2',
   weight: (a, b) => `/weight-service/weight/range/${a}/${b}?includeAll=true`,
 };
@@ -75,15 +76,17 @@ export function createClient({ apiKey, store, fetch, now }) {
     return pending;
   }
 
-  return async function get(path) {
+  // raw: Datei statt JSON
+  return async function get(path, { raw = false } = {}) {
     let t = await token();
-    const call = () => request(path, { headers: { Accept: 'application/json', Authorization: `Bearer ${t.jwt}` } });
+    const call = () => request(path, { headers: { Accept: raw ? 'application/zip, application/x-zip-compressed, application/octet-stream' : 'application/json', Authorization: `Bearer ${t.jwt}` } });
     let res = await call();
     if (res.status === 401) {
       await res.text();
       t = await token(t.jwt);
       res = await call();
     }
+    if (raw && res.ok) return res.arrayBuffer();
     const text = await res.text();
     if (!res.ok) throw new GarminError(res.status, `Antwort ${res.status}`);
     if (!text.trim()) return null;

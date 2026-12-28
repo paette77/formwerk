@@ -1,6 +1,6 @@
 // Trainingsanalyse: geplant gegen trainiert, locker und intensiv, Tempo und Watt bei gleichem Puls, Gewohnheiten.
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Die Analyse ändert nie den Plan und geht nie an die KI.
-import { addDays, diffDays, mondayOf } from './model.js';
+import { addDays, diffDays, mondayOf, sportOf } from './model.js';
 import { intensity } from './session.js';
 
 const ENDURANCE = ['swim', 'ride', 'run', 'multi'];
@@ -15,6 +15,20 @@ export function split(act) {
   if (!(act.dur > 0) || sum < act.dur / 2) return null;
   return { sec: Math.round(Math.max(act.dur, sum)), hard: Math.round((zones[2] || 0) + (zones[3] || 0) + (zones[4] || 0)) };
 }
+// Ab diesem Puls gilt eine Sportart als intensiv (Beginn von Zone 3 im Profil). Schwimmen und Mehrkampf nehmen den Wert vom Rad (Annahme).
+function hardFrom(zones, sport) {
+  const keys = sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax'];
+  return ENDURANCE.includes(sport) ? keys.map(k => zones.find(z => z.key === k)?.rows[2]?.from).find(Boolean) || null : null;
+}
+// Teilt nach den gemessenen Pulswerten und dem Profil (own). Fehlen Datei oder Profilwert, zählen die Pulszonen der Uhr.
+export const splitter = (pulse, zones) => a => {
+  const sec = pulse[`${a.date}:${a.id}`]?.sec, from = sec && hardFrom(zones, sportOf(a.type));
+  if (from) {
+    const list = Object.entries(sec), sum = list.reduce((n, [, s]) => n + s, 0);
+    if (a.dur > 0 && sum >= a.dur / 2) return { sec: Math.round(Math.max(a.dur, sum)), hard: list.reduce((n, [hr, s]) => n + (+hr >= from ? s : 0), 0), own: true };
+  }
+  return split(a);
+};
 const merge = list => (list.length && list.every(Boolean) ? { sec: list.reduce((n, s) => n + s.sec, 0), hard: list.reduce((n, s) => n + s.hard, 0) } : null);
 const plannedHard = plan => { const i = intensity([plan]); return i ? 100 - i.easy : null; };
 // Kurze Wiederholungen: Der Puls steigt verzögert und zeigt sie zu locker an.
@@ -53,7 +67,7 @@ export function balance(cal, today, n = 8) {
     const share = l => { const s = merge(l.map(u => u.split)); return s ? 100 - pct(s.hard, s.sec) : null; };
     const plans = new Map(w.days.flatMap(d => [...d.units.map(u => u.plan).filter(Boolean), ...d.planned.filter(p => !p.off)]).map(p => [p.id, p]));
     return {
-      monday: w.monday, sec: known.reduce((s, u) => s + u.split.sec, 0), easy: share(known), noPulse: units.filter(u => !u.split).reduce((s, u) => s + u.dur, 0),
+      monday: w.monday, sec: known.reduce((s, u) => s + u.split.sec, 0), easy: share(known), watch: known.filter(u => !u.split.own).length, noPulse: units.filter(u => !u.split).reduce((s, u) => s + u.dur, 0),
       sports: Object.fromEntries(ENDURANCE.map(k => [k, share(known.filter(u => u.sport === k))]).filter(([, v]) => v !== null)),
       plan: intensity([...plans.values()])?.easy ?? null,
     };
@@ -62,20 +76,19 @@ export function balance(cal, today, n = 8) {
 
 // Höchstens zwei Hinweise zu den letzten vier Wochen.
 export function analysisHints({ cal, weeks, season, races = [], gaps = [], style, today }) {
-  // Liegen die Pulszonen der Uhr anders als im Profil, wäre ein Hinweis zur Intensität nicht fair.
+  // Liegen die Pulszonen der Uhr anders als im Profil, zählen für Hinweise nur Einheiten, die nach dem Profil ausgewertet sind.
   const off = sport => gaps.some(g => g.sport === sport || g.sport === 'all');
   const out = [], from = addDays(today, -27), raceDays = new Set(races.map(r => r.date));
   for (const [sport, name] of [['run', 'Läufe'], ['ride', 'Radeinheiten'], ['swim', 'Schwimmeinheiten']]) {
-    if (off(sport)) continue;
     const easy = cal.flatMap(w => w.days).filter(d => d.date >= from && d.date <= today && !raceDays.has(d.date)).flatMap(d => d.units)
-      .filter(u => u.sport === sport && u.check?.easyPlan && u.check.effort);
+      .filter(u => u.sport === sport && u.check?.easyPlan && u.check.effort && (u.split?.own || !off(sport)));
     const hot = easy.filter(u => u.check.effort === 'harder').length;
     if (hot >= 3 && hot * 2 >= easy.length) out.push(`Deine lockeren ${name} waren oft intensiver als geplant: ${hot} von ${easy.length} in den letzten vier Wochen. Hier darfst du bewusst langsamer machen.`);
   }
-  if (style === '8020' && !gaps.length) {
+  if (style === '8020') {
     const skip = new Set((season?.weeks || []).filter(w => ['taper', 'race', 'recover'].includes(w.phase)).map(w => w.monday));
     const raceWeeks = new Set(races.map(r => mondayOf(r.date)));
-    const full = weeks.filter(w => w.monday < mondayOf(today) && w.monday >= addDays(mondayOf(today), -28) && w.sec >= 4 * 3600 && !skip.has(w.monday) && !raceWeeks.has(w.monday));
+    const full = weeks.filter(w => w.monday < mondayOf(today) && w.monday >= addDays(mondayOf(today), -28) && w.sec >= 4 * 3600 && (!gaps.length || !w.watch) && !skip.has(w.monday) && !raceWeeks.has(w.monday));
     if (full.length >= 2) {
       const sec = full.reduce((n, w) => n + w.sec, 0), easy = Math.round(full.reduce((n, w) => n + w.easy * w.sec, 0) / sec);
       if (easy < 75) out.push(`Laut Puls waren zuletzt nur ${easy} % deiner Ausdauerzeit locker (${full.length} Wochen). Dein Richtwert ist 80:20.`);
@@ -100,12 +113,12 @@ const PROGRESS = [
   { sport: 'run', fits: (a, type) => a.dur >= 1800 && a.dist > 0 && /run/.test(type) && !/trail|treadmill|indoor|virtual/.test(type) && !(a.up > a.dist * 0.015), value: a => a.dist / a.dur },
   { sport: 'ride', fits: (a, type) => a.dur >= 2700 && a.watts > 0 && /cycl|bik|rid/.test(type), value: a => a.watts },
 ];
-export function progress({ acts, rest, races = [], today, weeks = 12 }) {
+export function progress({ acts, split: parts = split, rest, races = [], today, weeks = 12 }) {
   if (!(rest > 0)) return [];
   const first = addDays(mondayOf(today), -7 * (weeks - 1)), raceDays = new Set(races.map(r => r.date));
   return PROGRESS.flatMap(({ sport, fits, value }) => {
     const all = Object.values(acts).flat().filter(a => a.date >= first && a.date <= today && !raceDays.has(a.date) && a.avgHr > rest + 20 && fits(a, String(a.type || '').toLowerCase()))
-      .filter(a => { const s = split(a); return s && s.hard <= s.sec * 0.2; });
+      .filter(a => { const s = parts(a); return s && s.hard <= s.sec * 0.2; });
     if (all.length < 3) return [];
     const ref = Math.round(median(all.map(a => a.avgHr)));
     const points = all.filter(a => Math.abs(a.avgHr - ref) <= 10).map(a => ({ date: a.date, v: value(a) * (ref - rest) / (a.avgHr - rest) }));

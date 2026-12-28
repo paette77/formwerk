@@ -1,7 +1,8 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, TAU, YESTERDAY } from './model.js';
+import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
-import { createClient, fetchRange, fetchRaw } from './garmin.js';
+import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
+import { readPulse } from './fit.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
@@ -10,11 +11,13 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.9.0';
+const VERSION = '1.9.1';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
+const SHOW_DAYS = 125; // so weit zurück rechnet die Übersicht
+const FILES = 5, FILES_GAP = 20000, FILE_TRIES = 3; // Originaldateien je Durchgang, Abstand der Durchgänge, Versuche je Datei
 const AI_PER_DAY = 10; // Kostenbremse
 const DAY = 1440 * MIN;
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
@@ -188,7 +191,7 @@ export class Store {
   async fetch(request) {
     const url = new URL(request.url);
     try {
-      if (url.pathname === '/cron') { await this.refresh('cron'); return json({ ok: true }); }
+      if (url.pathname === '/cron') { await this.refresh('cron'); await this.pulseSoon(); return json({ ok: true }); }
       if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request, url);
       const access = await this.access(request, url);
       if (access.denied) return access.denied;
@@ -348,6 +351,9 @@ export class Store {
       if (!m.paused && this.now() - (m.lastTry || 0) < 90000) return fail(429, 'wait', 'Gerade erst geladen. Bitte in zwei Minuten noch einmal.');
       if (this.running) await this.running;
       await this.db.put('meta', { ...await this.meta(), paused: false, normVersion: 0, fullTries: 0, lastTry: 0 });
+      // Auch Dateien, die bisher nicht zu lesen waren, noch einmal versuchen.
+      await this.deleteKeys(['puls', ...Object.entries(await this.listAll('h:')).filter(([, h]) => !h.sec).map(([k]) => 'h:' + k)]);
+      await this.db.deleteAlarm();
       await this.refresh('force');
       return json({ ok: true, summary: await this.summary() });
     },
@@ -440,23 +446,74 @@ export class Store {
     if (gone.length) await this.deleteKeys(gone);
   }
 
+  // ---------- Pulsverlauf aus den Originaldateien ----------
+  // Läuft als eigener Aufruf (Alarm) in kleinen Portionen, weil der kostenlose Plan 50 Anfragen nach außen je Aufruf erlaubt.
+  // Unter „h:“ + Tag + „:“ + Garmin-Nummer stehen nur Sekunden je Pulswert oder die Zahl der Versuche.
+  pulseState(acts, pulse) {
+    const wanted = Object.values(acts).flat().filter(a => a.avgHr > 0 && a.dur >= 300 && ['swim', 'ride', 'run', 'multi'].includes(sportOf(a.type)));
+    const keys = new Set(wanted.map(a => `${a.date}:${a.id}`)), tries = a => pulse[`${a.date}:${a.id}`];
+    return {
+      all: wanted.length, done: wanted.filter(a => tries(a)?.sec).length,
+      open: wanted.filter(a => !tries(a)?.sec && (tries(a)?.tries || 0) < FILE_TRIES).sort((a, b) => b.date.localeCompare(a.date)),
+      gone: Object.keys(pulse).filter(k => !keys.has(k)), // bei Garmin gelöscht oder verschoben
+    };
+  }
+  async pulseSoon(state) {
+    if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
+    const from = addDays(this.today(), -SHOW_DAYS);
+    const { open, gone } = state || this.pulseState(await this.listAll('a:', from), await this.listAll('h:', from));
+    if ((open.length || gone.length) && (await this.db.getAlarm()) === null) await this.db.setAlarm(this.now() + 1000);
+  }
+  async alarm() {
+    try { await this.loadPulse(); } catch (e) { console.error(e?.stack); } // nur der Programmfehler, keine Werte
+  }
+  async loadPulse() {
+    if (this.running) await this.running;
+    const epoch = this.epoch, from = addDays(this.today(), -SHOW_DAYS);
+    if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
+    const pulse = await this.listAll('h:', from), { open, gone } = this.pulseState(await this.listAll('a:', from), pulse);
+    if (epoch !== this.epoch) return;
+    if (gone.length) await this.deleteKeys(gone.map(k => 'h:' + k));
+    const get = this.client();
+    for (const { id, date } of open.slice(0, FILES)) {
+      const key = `h:${date}:${id}`, tries = pulse[`${date}:${id}`]?.tries || 0;
+      if (epoch !== this.epoch) return; // inzwischen wurde alles gelöscht
+      await this.db.put(key, { id, date, tries: tries + 1 }); // vorher zählen, falls eine Datei den Server überfordert
+      let sec = null, error = null;
+      try { sec = await readPulse(await get(PATHS.file(id), { raw: true })); } catch (e) { error = { kind: e.kind || 'other', status: e.status || 0 }; }
+      if (epoch !== this.epoch) return;
+      // Sperre, Bremse oder Störung bei Garmin: Das liegt nicht an der Datei, also später weiter.
+      const save = value => this.db.put({ [key]: { id, date, ...value }, puls: { error, at: this.now() } });
+      if (error && (['key', 'rate'].includes(error.kind) || (error.kind === 'other' && (!error.status || error.status >= 500)))) {
+        await save({ tries });
+        await this.db.setAlarm(this.now() + (error.kind === 'key' ? DAY : 60 * MIN));
+        return;
+      }
+      await save(error ? { tries: tries + 1 } : Object.keys(sec).length ? { sec } : { tries: FILE_TRIES }); // ohne Puls nicht noch einmal
+    }
+    if (open.length > FILES) await this.db.setAlarm(this.now() + FILES_GAP);
+  }
+
   // ---------- Ausgabe ----------
   async summary() {
-    const now = this.now(), today = this.today(), from = addDays(today, -125);
-    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal] = await Promise.all([
+    const now = this.now(), today = this.today(), from = addDays(today, -SHOW_DAYS);
+    const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
-      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'),
+      this.listAll('s:'), this.listAll('p:'), this.listAll('r:'), this.listAll('v:'), this.settings(), this.db.get('hr'), this.meta(), this.db.get('profile'), this.listAll('e:'), this.db.get('goal'), this.listAll('h:', from), this.db.get('puls'),
     ]);
+    const files = this.pulseState(acts, pulse);
+    await this.pulseSoon(files);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, style: goal?.style, now, tz: this.tz }),
+      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, style: goal?.style, now, tz: this.tz }),
       settings,
       goal: goal || null,
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
         ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }),
+        pulse: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien mit Puls
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
@@ -718,7 +775,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), pulseSeconds: await values('h:'), weights: await values('w:'),
       settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
@@ -726,6 +783,7 @@ export class Store {
   async deleteEverything(b) {
     if (b.confirm !== 'ALLES LÖSCHEN') throw new BadRequest('Die Bestätigung fehlt.');
     this.epoch++;
+    await this.db.deleteAlarm();
     await this.db.deleteAll();
     // Danach ruht der Abruf, sonst wären die Daten beim nächsten Öffnen wieder da.
     await this.db.put('meta', { paused: true });

@@ -1,6 +1,8 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
 import * as A from '../src/adapt.js';
 import * as Y from '../src/analysis.js';
+import { readPulse } from '../src/fit.js';
+import { fitZip } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
@@ -8,6 +10,7 @@ import * as P from '../src/profile.js';
 
 let ok = 0;
 const test = (name, fn) => { try { fn(); ok++; } catch (e) { console.error(`FEHLER: ${name}\n  ${e.message}`); process.exitCode = 1; } };
+const testAsync = async (name, fn) => { try { await fn(); ok++; } catch (e) { console.error(`FEHLER: ${name}\n  ${e.message}`); process.exitCode = 1; } };
 const eq = assert.equal, r = Math.round;
 const TZ = 'Europe/Berlin', T = '2026-03-10';
 const H = 3600, HMS = 3600000;
@@ -331,6 +334,20 @@ test('Gewohnheiten erst ab je fünf Nächten', () => {
   assert.deepEqual(run(5, 5), [{ key: 'alc', n: 5, without: 5, sleep: -50, hrv: -10 }, { key: 'late', n: 5, without: 5, sleep: -50, hrv: -10 }]);
   eq(run(4, 9)[0].sleep, null); assert.deepEqual(run(5, 0, 5).map(h => [h.key, h.without, h.sleep]), [['alc', 5, -50], ['late', 0, null]]); assert.deepEqual(run(0, 9), []);
   assert.deepEqual(Y.habits({ checks: { [T]: { alc: true } }, keys: [], night: () => null }), []);
+});
+await testAsync('Originaldatei: Sekunden je Puls', async () => {
+  const run = [[0, 120], [1, 120], [2, 121], [10, 121], [200, 140], [201, null], [211, 141]], want = { 120: 2, 121: 9, 140: 1, 141: 1 };
+  for (const o of [{}, { stored: true }, { big: true }]) assert.deepEqual(await readPulse(fitZip(run, o)), want, JSON.stringify(o));
+  const dense = Array.from({ length: 100 }, (_, i) => [i, i < 50 ? 120 : 150]); assert.deepEqual(await readPulse(fitZip(dense, { short: true })), { 120: 50, 150: 50 }); // kurze Zeitangaben
+  assert.deepEqual(await readPulse(fitZip([[0, null], [1, 5]])), {});
+  for (const f of [new ArrayBuffer(0), new ArrayBuffer(50), fitZip(run, { name: 'x.gpx' }), fitZip(run, { cut: 20 })]) await assert.rejects(readPulse(f), e => e.kind === 'file');
+});
+test('Pulswerte nach dem Profil teilen', () => {
+  const today = '2026-03-10';
+  const zones = [{ key: 'lthrRun', rows: [{}, {}, { from: 141 }] }, { key: 'lthrRide', rows: [{}, {}, { from: 130 }] }], a = (type, o = {}) => ({ id: '1', date: today, type, dur: 1000, zones: [0, 0, 1000, 0, 0], ...o });
+  const sec = { 129: 200, 135: 500, 141: 300 }, f = Y.splitter({ [`${today}:1`]: { sec } }, zones);
+  assert.deepEqual(f(a('running')), { sec: 1000, hard: 300, own: true }); assert.deepEqual(f(a('road_biking')).hard, 800); assert.deepEqual(f(a('lap_swimming')).hard, 800);
+  assert.deepEqual(f(a('strength_training')), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { id: '2' })), { sec: 1000, hard: 1000 }); assert.deepEqual(f(a('running', { dur: 5000, zones: [] })), null); assert.deepEqual(Y.splitter({ [`${today}:1`]: { sec } }, [])(a('running')).own, undefined);
 });
 test('Pulszonen der Uhr gegen Profil', () => {
   const zones = [{ key: 'lthrRun', rows: [{}, {}, { from: 150 }] }, { key: 'lthrRide', rows: [{}, {}, { from: 143 }] }], z = f => Y.zoneGap({ floors: [95, 114, f, 152, 171] }, zones);

@@ -5,6 +5,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 ## Aufbau
 - `worker/`: Server (Cloudflare Worker + Durable Object `Store` mit SQLite). Keine Bibliotheken.
   - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
+  - `src/fit.js` Originaldatei einer Einheit: nur Sekunden je Pulswert
   - `src/profile.js` Athletenprofil, Trainingszonen, Zieltempo · `src/input.js` Hilfen zum Prüfen von Eingaben · `src/auth.js` Anmeldeschlüssel und Cookie
   - `src/ai.js` Anfrage an die KI und Kosten · `src/session.js` Ablauf einer Einheit, eigene Werte je Zone, Abgleich mit dem Profil
   - `src/adapt.js` Plan an die Erholung anpassen: Stufen, leichtere Fassung, Verschieben, Original
@@ -15,7 +16,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung je Einheit, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung je Einheit, `h:` Sekunden je Pulswert, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -59,11 +60,13 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Geändert wird erst nach einem Tipp (`POST /v1/adapt`). Das Original steht in `orig`, Grund und Datum in `adapt`, `off` heißt ausgesetzt (sichtbar, zählt aber nicht). Mehr Training schlägt der Server nie vor.
   - Nach PubMed: Training nach mehreren Erholungswerten besser als fester Plan bei 30 Freizeitläufern (10.1249/MSS.0000000000002968); nach HRV allein kleiner, nicht gesicherter Vorteil (10.1016/j.jsams.2021.04.012); eigenes Empfinden zeigt Belastung empfindlicher an als viele Messwerte (10.1136/bjsports-2015-094758); Einzelfragen: Zusammenhang uneinheitlich (10.4085/1062-6050-0528.19).
 - Trainingsanalyse (seit 1.9), alle Grenzen sind Annahmen und stehen in `analysis.js`. Sie wird nur angezeigt, ändert nie den Plan und geht nie an die KI.
-  - Locker/intensiv zählt nach der Zeit je Pulszone der Uhr, Zeit unter Zone 1 ist locker. Fehlt der Puls für mehr als die Hälfte, gibt es keine Aussage. Bei kurzen Intervallen steigt der Puls verzögert: nie „lockerer als geplant“ behaupten (`lag`).
+  - Locker/intensiv zählt seit 1.9.1 nach den Pulswerten aus der Originaldatei und dem Beginn von Zone 3 im Profil (`split.own`), Schwimmen und Mehrkampf nach dem Rad. Ohne Datei oder Profilwert zählt die Zeit je Pulszone der Uhr. Zeit unter Zone 1 ist locker. Fehlt der Puls für mehr als die Hälfte, gibt es keine Aussage. Bei kurzen Intervallen steigt der Puls verzögert: nie „lockerer als geplant“ behaupten (`lag`).
   - `hr.floors` (Beginn der Pulszonen) und `up` (Höhenmeter) sind vermutete Garmin-Felder. Fehlen sie, entfällt nur der Zonenvergleich und das Aussortieren hügeliger Läufe.
   - Formverlauf: lineare Umrechnung auf denselben Puls über den Ruhepuls. Nach PubMed passte ein ähnlicher Wert bei 45 Freizeitläufern mittelstark zum Leistungstest (10.1519/JSC.0000000000000349). Nie als Leistungstest bezeichnen.
   - Gewohnheiten: ab je 5 Nächten mit und ohne Angabe, immer als Zusammenhang, nie als Ursache.
   - Anstrengung (1 bis 10) liegt unter `e:` und der Kennung der Einheit: `g` + Garmin-Nummer oder `s` + Nummer der Trainings-App.
+  - Originaldateien lädt der Alarm des Durable Object, 5 je Durchgang, höchstens 3 Versuche je Datei. Sie enthalten GPS: nie speichern, protokollieren oder anzeigen, nur die Sekunden je Pulswert behalten.
+  - Die Belastung (TRIMP) rechnet weiter mit den Pulszonen der Uhr. Ändert der Nutzer sie, verschiebt sich das Belastungsverhältnis für einige Wochen.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

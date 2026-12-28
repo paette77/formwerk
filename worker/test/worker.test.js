@@ -1,7 +1,7 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { PASSWORD, activity, setup, fakeAI } from './helpers.js';
+import { fitZip, PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
@@ -253,6 +253,40 @@ await test('Trainingsanalyse und Anstrengung', async () => {
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
   const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'nstrengung', 'analysis', 'doneHard', 'intensiver', 'habits']) assert.ok(!sent.includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
+await test('Pulsverlauf aus den Originaldateien', async () => {
+  const day = i => addDays(T, -i), secs = (n, hr) => Array.from({ length: n }, (_, i) => [i, hr(i)]);
+  const file = fitZip(secs(3600, i => (i < 2700 ? 135 : 150))); // Uhr: 40 % intensiv, Profil ab 141: 25 %
+  const acts = [1, 2, 3, 4, 5, 6, 7].map(i => activity(i, day(i - 1), '06:00', 'running', 60)).concat(activity(8, day(1), '18:00', 'strength_training', 50), activity(9, day(2), '18:00', 'road_biking', 60, { averageHR: null }));
+  const s = setup({ garmin: { acts, files: Object.fromEntries([1, 2, 3, 4, 5, 6, 7].map(i => [i, file])) } }), files = () => s.garmin.calls.filter(c => c.includes('download-service'));
+  const get = async () => (await s.get('/v1/summary')).data, unit = (d, id) => d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === id);
+  await s.call('PUT', '/v1/profile', { perf: { lthrRun: 157, lthrRide: 157 } });
+  let d = await get(); assert.deepEqual(d.status.pulse, { all: 7, done: 0, open: 7, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 1440 });
+  eq(files().length, 0); eq(s.storage.alarm, s.clock.now + 1000); const at = s.storage.alarm; await get(); eq(s.storage.alarm, at); // nicht im selben Aufruf, nur ein Wecker
+  const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 5); eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 7); eq(s.storage.alarm, null);
+  d = await get(); assert.deepEqual(d.status.pulse, { all: 7, done: 7, open: 0, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 900, own: true }); eq(d.analysis.weeks.at(-1).easy, 75); eq(d.analysis.weeks.at(-1).watch, 0); eq(s.storage.alarm, null);
+  // Gespeichert sind nur Sekunden je Puls, keine Strecke. Export ja, KI nein.
+  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 } }); eq((await s.get('/v1/export')).data.pulseSeconds.length, 7);
+  // Neue Schwelle im Profil: gilt sofort für alles, ohne neuen Abruf
+  await s.call('PUT', '/v1/profile', { perf: { lthrRun: 140 } }); eq(unit(await get(), 'g1').split.hard, 3600); eq(files().length, 7);
+  await s.call('PUT', '/v1/profile', { perf: {} }); await s.storage.put('profile', {}); eq(unit(await get(), 'g1').split.own, undefined);
+  // Bei Garmin gelöscht: Pulswerte verschwinden mit
+  s.garmin.acts.splice(0, 1); s.later(31); await get(); await s.alarm(); assert.ok(!s.storage.map.has(`h:${T}:1`)); eq([...s.storage.map.keys()].filter(k => k.startsWith('h:')).length, 6);
+  await s.get('/v1/summary'); await s.storage.setAlarm(1); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']); eq(s.storage.alarm, null); await s.alarm(); await get(); assert.deepEqual([...s.storage.map.keys()], ['meta']); eq(s.storage.alarm, null);
+});
+await test('Pulsverlauf: Fehler von Garmin und kaputte Dateien', async () => {
+  const acts = [1, 2, 3].map(i => activity(i, addDays(T, 1 - i), '06:00', 'running', 60)), good = fitZip(Array.from({ length: 3000 }, (_, i) => [i, 130]));
+  const s = setup({ garmin: { acts, files: { 1: new TextEncoder().encode('kein zip').buffer, 2: fitZip([[0, null], [1, null]]), 3: good }, fail: { 'download-service': 403 } } }), get = async () => (await s.get('/v1/summary')).data.status.pulse;
+  await get(); await s.alarm(); assert.deepEqual(await get(), { all: 3, done: 0, open: 3, error: { kind: 'key', status: 403 } }); eq(s.garmin.calls.filter(c => c.includes('download')).length, 1); eq(s.storage.alarm, s.clock.now + 86400000);
+  s.garmin.fail = { 'download-service': 429 }; await s.alarm(); eq((await get()).error.kind, 'rate'); eq(s.storage.alarm, s.clock.now + 3600000); eq(s.storage.map.get(`h:${T}:1`).tries, 0);
+  s.garmin.fail = { 'download-service': 500 }; await s.alarm(); eq((await get()).open, 3); eq(s.storage.alarm, s.clock.now + 3600000);
+  // Kaputte Datei: höchstens drei Versuche. Ohne Puls: nur einer.
+  s.garmin.fail = {}; for (let i = 0; i < 5; i++) await s.alarm(); const n = id => s.garmin.calls.filter(c => c.endsWith('/activity/' + id)).length; eq(s.storage.map.get(`h:${T}:1`).tries, 3); eq(n(2), 1); eq(n(3), 1);
+  let p = await get(); assert.deepEqual([p.done, p.open], [1, 0]); eq(s.storage.alarm, null); eq((await s.get('/v1/summary')).data.analysis.weeks.at(-1).easy, 60);
+  // „Garmin neu laden“ versucht es noch einmal
+  s.garmin.files[1] = good; s.later(3); eq((await s.post('/v1/refetch')).status, 200); await s.alarm(); p = await get(); assert.deepEqual([p.done, p.error], [2, null]);
+  // Während des Ladens alles gelöscht: Danach steht nichts mehr da
+  s.garmin.files = { 1: good, 2: good, 3: good }; await s.storage.delete([`h:${T}:1`]); s.garmin.delay = 30; const run = s.alarm(); await new Promise(r => setTimeout(r, 10)); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); await run; assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
 await test('KI erfährt nichts von Morgen-Check und Anpassung', async () => {
   const s = setup(), ai = fakeAI(s); await s.get('/v1/summary');
