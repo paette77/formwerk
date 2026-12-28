@@ -6,20 +6,28 @@ export const PARTS = ['warmup', 'main', 'cooldown'];
 export const STEP_SPORTS = ['swim', 'ride', 'run', 'strength'];
 const int = (v, lo, hi, or) => Math.round(numIn(v, lo, hi) ?? or);
 
-// Eigener Bereich in Prozent der FTP (seit 1.18, nur Rad): [von, bis], ein einzelner Wert steht doppelt.
-// Die Zone dazu folgt aus der Mitte, mit denselben Grenzen wie im Profil. So rechnen alle anderen Stellen weiter mit Zonen.
-function cleanPct(v) {
-  const p = list(v, 2).map(x => numIn(x, 20, 250)).filter(x => x !== null).map(Math.round);
+// Eigener Bereich in Prozent der Schwelle (Rad seit 1.18, Laufen und Schwimmen seit 1.18.1): [von, bis], ein einzelner Wert steht doppelt.
+// Rad: Anteil der FTP. Laufen und Schwimmen: Anteil des Tempos an Schwelle oder CSS, mehr ist also immer schneller.
+// Die Zone dazu folgt aus der Mitte. start = Beginn von Zone 2 bis 5, passend zum Profil. So rechnen alle anderen Stellen weiter mit Zonen.
+// Beim Schwimmen sind die Zonen Sekunden Abstand zur CSS, hier umgerechnet für eine CSS von 1:40 (Annahme).
+const OWN = {
+  ride: { min: 20, max: 250, start: [56, 76, 91, 106] },
+  run: { min: 50, max: 150, start: [129, 114, 106, 99].map(p => 1e4 / p) },
+  swim: { min: 50, max: 150, start: [112, 106, 102, 97].map(p => 1e4 / p) },
+};
+function cleanPct(v, sport) {
+  if (!OWN[sport]) return null;
+  const p = list(v, 2).map(x => numIn(x, OWN[sport].min, OWN[sport].max)).filter(x => x !== null).map(Math.round);
   return p.length ? [Math.min(...p), Math.max(...p)] : null;
 }
-const pctZone = p => 1 + [56, 76, 91, 106].filter(x => (p[0] + p[1]) / 2 >= x).length;
+const pctZone = (p, sport) => 1 + OWN[sport].start.filter(x => (p[0] + p[1]) / 2 >= x).length;
 
 // Ein Schritt: repeat × (seconds oder meters) in einer Zone (0 = ohne Angabe), dazwischen rest Sekunden Pause.
 export function cleanSteps(steps, sport) {
-  return list(steps, 30).filter(isObj).map(s => ({ ...s, sport: sport === 'multi' ? (STEP_SPORTS.includes(s.sport) ? s.sport : 'run') : sport })).map(s => ({ s, pct: s.sport === 'ride' ? cleanPct(s.pct) : null })).map(({ s, pct }) => ({
+  return list(steps, 30).filter(isObj).map(s => ({ ...s, sport: sport === 'multi' ? (STEP_SPORTS.includes(s.sport) ? s.sport : 'run') : sport })).map(s => ({ s, pct: cleanPct(s.pct, s.sport) })).map(({ s, pct }) => ({
     part: PARTS.includes(s.part) ? s.part : 'main', sport: s.sport,
     repeat: int(s.repeat, 1, 100, 1), seconds: int(s.seconds, 0, 43200, 0), meters: int(s.meters, 0, 300000, 0),
-    zone: pct ? pctZone(pct) : int(s.zone, 0, 5, 0), rest: int(s.rest, 0, 3600, 0), text: text(s.text, 200), ...(pct ? { pct } : {}),
+    zone: pct ? pctZone(pct, s.sport) : int(s.zone, 0, 5, 0), rest: int(s.rest, 0, 3600, 0), text: text(s.text, 200), ...(pct ? { pct } : {}),
   })).filter(s => s.seconds || s.meters || s.text);
 }
 // Kraftübung: reserve = so viele Wiederholungen wären noch möglich (null = ohne Angabe).
@@ -44,14 +52,19 @@ export function stepTotals(steps) {
 
 // Die KI kennt nur Zonen. Eigene Werte (Watt, Pace, Puls) setzt erst dieser Server dazu, immer nach dem aktuellen Profil.
 const SCALES = { ride: ['ftp', 'lthrRide'], run: ['runPace', 'lthrRun'], swim: ['css'] };
-// Mit eigenem Prozentwert (pct) gelten die Watt daraus. Die FTP dafür hängt an der Liste der Zonen (zones.ftp).
+// Mit eigenem Prozentwert (pct) gelten Watt oder Tempo daraus. Die Schwellen dafür hängen an der Liste der Zonen (zones.base).
+const BASE = { ride: ['ftp', 'W', (v, p) => v * p / 100], run: ['runPace', 'min/km', (v, p) => v * 100 / p], swim: ['css', 'min/100 m', (v, p) => v * 100 / p] };
+function ownTarget(s, base) {
+  const [key, unit, at] = BASE[s.sport], v = base?.[key];
+  return v ? [{ key, unit, from: Math.round(at(v, s.pct[0])), to: Math.round(at(v, s.pct[1])) }] : [];
+}
 export function withTargets(unit, zones) {
   if (!unit.steps?.length) return unit;
   const find = key => zones.find(z => z.key === key);
   return {
     ...unit,
     steps: unit.steps.map(s => {
-      if (s.pct) return { ...s, targets: zones.ftp ? [{ key: 'ftp', unit: 'W', from: Math.round(s.pct[0] * zones.ftp / 100), to: Math.round(s.pct[1] * zones.ftp / 100) }] : [] };
+      if (s.pct) return { ...s, targets: ownTarget(s, zones.base) };
       let groups = (SCALES[s.sport] || []).map(find).filter(Boolean);
       if (!groups.length && ['ride', 'run'].includes(s.sport) && find('hrMax')) groups = [find('hrMax')];
       return { ...s, targets: s.zone ? groups.map(g => ({ key: g.key, unit: g.unit, from: g.rows[s.zone - 1].from, to: g.rows[s.zone - 1].to })) : [] };

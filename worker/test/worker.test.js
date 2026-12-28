@@ -696,14 +696,18 @@ await test('Baukasten: Prozent der FTP, Summen und eigene Kennung', async () => 
   assert.deepEqual(shown.steps.map(x => x.targets.map(t => [t.key, t.from, t.to])), [[['ftp', null, 111]], [['ftp', 176, 188]], [['ftp', 120, 120]], []]);
   // Ohne build bleibt der Ablauf: So schicken ältere Apps und das Verschieben die Einheit.
   await s.post('/v1/plan', { ...shown, date: addDays(T, 3), steps: [] }); let q = s.storage.map.get('p:' + p.id); eq(q.steps.length, 4); eq(q.own, true); assert.deepEqual(q.steps[1].pct, [88, 94]);
-  // Nur Rad kennt Prozent der FTP, Strecken ergeben die Distanz.
-  p = await made([step({ pct: [90], zone: 2, seconds: 0, meters: 400, repeat: 10 })], { sport: 'run', name: 'Lauf', dur: 3000 }); eq('pct' in p.steps[0], false); eq(p.steps[0].zone, 2); assert.deepEqual([p.dist, p.dur], [4000, 3000]);
+  // Laufen und Schwimmen: Prozent vom Tempo an der Schwelle, mehr ist schneller. Strecken ergeben die Distanz.
+  p = await made([step({ pct: [90], zone: 2, seconds: 0, meters: 400, repeat: 10 })], { sport: 'run', name: 'Lauf', dur: 3000 }); assert.deepEqual([p.steps[0].pct, p.steps[0].zone], [[90, 90], 3]); assert.deepEqual([p.dist, p.dur], [4000, 3000]);
+  await s.call('PUT', '/v1/profile', { perf: { runPace: 300, css: 100 } }); const aims = async id => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(x => x.id === id).steps.map(x => x.targets.map(t => [t.key, t.from, t.to]));
+  p = await made([step({ pct: [75] }), step({ pct: [100, 96] }), step({ pct: [105] }), step({ pct: [40, 200], zone: 2 })], { sport: 'run', name: 'Lauf 2' }); assert.deepEqual(p.steps.map(x => x.zone), [1, 4, 5, 2]); assert.deepEqual((await aims(p.id)).slice(0, 3), [[['runPace', 400, 400]], [['runPace', 313, 300]], [['runPace', 286, 286]]]);
+  p = await made([step({ pct: [85] }), step({ pct: [92] }), step({ pct: [96] }), step({ pct: [100] }), step({ pct: [105] })], { sport: 'swim', name: 'Bahnen' }); assert.deepEqual(p.steps.map(x => x.zone), [1, 2, 3, 4, 5]); assert.deepEqual((await aims(p.id))[1], [['css', 109, 109]]);
+  p = await made([step({ sport: 'strength', pct: [90], zone: 0 })], { sport: 'multi', name: 'Koppel' }); eq('pct' in p.steps[0], false); assert.ok(Array.isArray((await s.get('/v1/summary')).data.zones));
   // Kraft: nur bekannte Übungen, Namen aus der Datenbank
   p = await made(undefined, { sport: 'strength', name: 'Beine', dur: 2400, exercises: [{ id: 'squat_bw', name: '<b>', sets: 9, count: 12, rest: 60 }, { id: 'gibtsnicht', sets: 3 }] }); eq(p.exercises.length, 1); assert.deepEqual([p.exercises[0].name, p.exercises[0].sets, p.exercises[0].count], ['Kniebeuge', 5, 12]);
   // „KI-Plan entfernen“ lässt Eigenes stehen, auch mit Ablauf. Eine umgebaute KI-Einheit zählt weiter zur KI.
   await s.storage.put('p:ki', { id: 'ki', date: day, sport: 'run', name: 'KI', note: '', dur: 1800, dist: 0, steps: [step({ sport: 'run', zone: 2 })], ai: true, created: 1 });
   await s.post('/v1/plan', { id: 'ki', date: day, sport: 'run', name: 'KI neu', build: true, steps: [step({ zone: 3 })] }); eq(s.storage.map.get('p:ki').fromAi, true); eq(s.storage.map.get('p:ki').steps[0].zone, 3);
-  eq((await s.post('/v1/ai-clear', {})).data.removed, 1); eq([...s.storage.map.keys()].filter(k => k.startsWith('p:')).length, 3);
+  eq((await s.post('/v1/ai-clear', {})).data.removed, 1); eq([...s.storage.map.keys()].filter(k => k.startsWith('p:')).length, 6);
   eq((await s.post('/v1/plan', { date: day, sport: 'golf', build: true, steps: [] })).status, 400);
 });
 await test('Trainingsbibliothek: speichern, ändern, einplanen, löschen', async () => {

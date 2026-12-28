@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.18.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.18.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -554,11 +554,12 @@ const PART = { warmup: 'Aufwärmen', main: 'Hauptteil', cooldown: 'Ausklang' };
 const hasDetail = p => !!(p.steps?.length || p.exercises?.length);
 const amount = sec => (sec < 60 ? `${sec} s` : sec % 60 ? `${mss(sec)} min` : `${sec / 60} min`);
 const UNIT = { css: ' min/100 m', runPace: ' min/km', ftp: ' W' };
-const percent = p => `${p[0] === p[1] ? p[0] : `${p[0]} bis ${p[1]}`} % der FTP`; // eigener Bereich statt Zone
+const OF = { ride: '% der FTP', run: '% vom Schwellentempo', swim: '% vom CSS-Tempo' };
+const percent = ({ pct: p, sport }) => `${p[0] === p[1] ? p[0] : `${p[0]} bis ${p[1]}`} ${OF[sport]}`; // eigener Bereich statt Zone
 function stepRow(s, multi) {
   const size = [s.meters ? km(s.sport === 'swim' || s.meters < 1000 ? 'swim' : s.sport, s.meters) : '', s.seconds ? amount(s.seconds) : ''].filter(Boolean).join(' in ');
   const goal = (s.targets || []).map(t => `${UNIT[t.key] ? '' : 'Puls '}${span(t.key, t)}${UNIT[t.key] || ''}`);
-  return `<li><b>${multi ? `${SPORTS[s.sport]}: ` : ''}${s.repeat > 1 ? `${s.repeat} × ` : ''}${size || esc(s.text)}</b>${s.pct ? `<span class="small">${percent(s.pct)}, Zone ${s.zone}</span>` : s.zone ? `<span class="small">Zone ${s.zone}, ${ZONES[s.zone]}</span>` : ''}${goal.length ? `<span class="small aim">${goal.join(' · ')}</span>` : ''}${size && s.text ? `<span class="soft small">${esc(s.text)}</span>` : ''}${s.rest && s.repeat > 1 ? `<span class="soft small">dazwischen ${amount(s.rest)} Pause</span>` : ''}</li>`;
+  return `<li><b>${multi ? `${SPORTS[s.sport]}: ` : ''}${s.repeat > 1 ? `${s.repeat} × ` : ''}${size || esc(s.text)}</b>${s.pct ? `<span class="small">${percent(s)}, Zone ${s.zone}</span>` : s.zone ? `<span class="small">Zone ${s.zone}, ${ZONES[s.zone]}</span>` : ''}${goal.length ? `<span class="small aim">${goal.join(' · ')}</span>` : ''}${size && s.text ? `<span class="soft small">${esc(s.text)}</span>` : ''}${s.rest && s.repeat > 1 ? `<span class="soft small">dazwischen ${amount(s.rest)} Pause</span>` : ''}</li>`;
 }
 function detail(p) {
   const steps = p.steps || [], ex = p.exercises || [];

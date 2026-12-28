@@ -32,6 +32,8 @@ function fromStep(s) {
     also: s.meters && s.seconds ? s.seconds : 0, open: false, // Strecke mit Zeitvorgabe bleibt, bis die Länge geändert wird
   };
 }
+const RANGE = { ride: [20, 250], run: [50, 150], swim: [50, 150] };
+const inRange = (sport, ...v) => v.every(p => p >= RANGE[sport][0] && p <= RANGE[sport][1]);
 // Ein Block für den Server oder { error }.
 function toStep(x) {
   const repeat = readInt(x.repeat) ?? 1, raw = x.unit === 'min' ? readTime(x.value) : x.value.trim() ? F.decimal(x.value) * (x.unit === 'km' ? 1000 : 1) : 0, rest = repeat > 1 ? readTime(x.rest) : 0;
@@ -42,7 +44,7 @@ function toStep(x) {
   const step = { part: x.part, sport: x.sport, repeat, seconds: x.unit === 'min' ? raw : x.also || 0, meters: x.unit === 'min' ? 0 : Math.round(raw), zone: x.zone === 'pct' ? 0 : +x.zone, rest, text: x.text.trim() };
   if (x.zone === 'pct') {
     const lo = readInt(x.lo), hi = readInt(x.hi) ?? lo;
-    if (!(lo >= 20 && lo <= 250 && hi >= 20 && hi <= 250)) return { error: 'Den eigenen Wert bitte in ganzen Prozent angeben, von 20 bis 250.' };
+    if (!inRange(x.sport, lo, hi)) return { error: `Den eigenen Wert bitte in ganzen Prozent angeben, von ${RANGE[x.sport].join(' bis ')}.` };
     step.pct = [Math.min(lo, hi), Math.max(lo, hi)];
   }
   return { step };
@@ -61,7 +63,7 @@ function toExercise(x) {
 function stepLine(x) {
   const { step, error } = toStep(x); if (error) return x.value ? 'Bitte prüfen' : 'Neuer Block';
   const size = step.meters ? F.km(step.sport === 'swim' || step.meters < 1000 ? 'swim' : step.sport, step.meters) : step.seconds ? F.amount(step.seconds) : step.text;
-  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step.pct)}` : step.zone ? ` · Zone ${step.zone}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
+  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step)}` : step.zone ? ` · Zone ${step.zone}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
 }
 const exLine = x => { const ex = byId[x.id], { exercise: e } = toExercise(x); return ex ? `${ex.name}${e ? ` · ${e.sets} × ${e.time ? `${e.time} s` : e.count}${ex.perSide ? ' je Seite' : ''}` : ''}` : 'Neue Übung'; };
 // Summen nur zur Anzeige beim Bauen. Verbindlich rechnet der Server.
@@ -74,16 +76,17 @@ function totals() {
   if (!list.length || list.some(s => !s)) return { dur: null, dist: null };
   return { dur: list.every(s => s.seconds) ? sum(s => s.repeat * s.seconds + (s.repeat - 1) * s.rest) : null, dist: list.every(s => s.meters) ? sum(s => s.repeat * s.meters) : null };
 }
-// Eigene Werte zur gewählten Intensität: aus den Zonen des Servers, bei Prozent aus der FTP.
+// Eigene Werte zur gewählten Intensität: aus den Zonen des Servers, bei Prozent aus FTP, Schwellenpace oder CSS.
 const watts = x => {
   if (x.zone === '0') return '';
   if (x.zone !== 'pct') {
     const z = F.S.data.zones || [], g = ({ ride: ['ftp', 'lthrRide'], run: ['runPace', 'lthrRun'], swim: ['css'] })[x.sport]?.map(k => z.find(y => y.key === k)).find(Boolean);
     return g ? `Bei dir ${/^lthr/.test(g.key) ? 'Puls ' : ''}${F.span(g.key, g.rows[+x.zone - 1])}${F.UNIT[g.key] || ''}` : '';
   }
-  const ftp = F.S.data.profile?.perf?.ftp, lo = readInt(x.lo), hi = readInt(x.hi) ?? lo; if (!(lo >= 20 && hi >= 20 && lo <= 250 && hi <= 250)) return '';
-  if (!ftp) return 'Watt dazu erscheinen, sobald deine FTP im Profil steht.';
-  const w = [lo, hi].sort((a, b) => a - b).map(p => Math.round(p * ftp / 100)); return `Bei dir ${w[0] === w[1] ? w[0] : `${w[0]} bis ${w[1]}`} W`;
+  const ride = x.sport === 'ride', key = { ride: 'ftp', run: 'runPace', swim: 'css' }[x.sport], base = F.S.data.profile?.perf?.[key], lo = readInt(x.lo), hi = readInt(x.hi) ?? lo;
+  if (!base) return `${ride ? 'Watt' : 'Das Tempo'} dazu ${ride ? 'erscheinen, sobald deine FTP' : `erscheint, sobald deine ${x.sport === 'run' ? 'Schwellenpace' : 'CSS'}`} im Profil steht.`;
+  const why = ride ? '' : ` 100 % ist ${x.sport === 'run' ? 'deine Schwellenpace' : 'deine CSS'}, mehr ist schneller.`; if (!inRange(x.sport, lo, hi)) return why.trim();
+  const [from, to] = [lo, hi].sort((a, b) => a - b).map(p => Math.round(ride ? p * base / 100 : base * 100 / p)); return `Bei dir ${F.span(key, { from, to })}${F.UNIT[key]}${ride ? '' : `.${why}`}`;
 };
 
 // ---------- Baukasten zeichnen ----------
@@ -94,14 +97,14 @@ const tools = (i, list) => `<div class="btools"><button type="button" class="btn
 // Nächster Block im selben Abschnitt, -1 wenn es keinen gibt.
 function neighbour(list, i, d) { for (let k = i + d; k >= 0 && k < list.length; k += d) if (list === B.ex || list[k].part === list[i].part) return k; return -1; }
 function zoneOptions(sport) {
-  return [['0', 'Ohne Angabe'], ...F.ZONES.slice(1).map((n, i) => [String(i + 1), `Zone ${i + 1}, ${n}`]), ...(sport === 'ride' ? [['pct', 'Eigener Wert in % der FTP']] : [])];
+  return [['0', 'Ohne Angabe'], ...F.ZONES.slice(1).map((n, i) => [String(i + 1), `Zone ${i + 1}, ${n}`]), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
 }
 function stepBox(x, i) {
   return `<details class="bstep s-${x.sport}" data-i="${i}" ${x.open ? 'open' : ''}><summary><b data-sum>${esc(stepLine(x))}</b></summary><div class="stack">
     ${B.sport === 'multi' ? label('Sportart', select('sport', STEP_SPORTS.map(s => [s, F.SPORTS[s]]), x.sport)) : ''}
     <div class="pair">${label('Länge', input('value', x.value, x.unit === 'min' ? 'text' : 'decimal', x.unit === 'min' ? '4 oder 1:30' : ''))}${label('Einheit', select('unit', allowed(x.sport).map(u => [u, UNITS[u]]), x.unit))}</div>
     ${label('Intensität', select('zone', zoneOptions(x.sport), x.zone))}
-    ${x.zone === 'pct' ? `<div class="pair">${label('Von %', input('lo', x.lo, 'numeric', 'z. B. 88'))}${label('Bis % (freiwillig)', input('hi', x.hi, 'numeric', 'z. B. 94'))}</div>` : ''}<p class="soft small" data-watt>${watts(x)}</p>
+    ${x.zone === 'pct' ? `<div class="pair">${label('Von %', input('lo', x.lo, 'numeric', x.sport === 'ride' ? 'z. B. 88' : 'z. B. 96'))}${label('Bis % (freiwillig)', input('hi', x.hi, 'numeric', x.sport === 'ride' ? 'z. B. 94' : 'z. B. 100'))}</div>` : ''}<p class="soft small" data-watt>${watts(x)}</p>
     <div class="pair">${label('Wieder&shy;holungen', input('repeat', x.repeat, 'numeric'))}<div data-rest ${readInt(x.repeat) > 1 ? '' : 'hidden'}>${label('Pause dazwischen (Min.)', input('rest', x.rest, 'text', '2 oder 0:30'))}</div></div>
     ${label('Hinweis (freiwillig)', input('text', x.text, 'text', 'z. B. hohe Trittfrequenz'))}
     ${tools(i, B.steps)}</div></details>`;
@@ -164,13 +167,12 @@ function setSport(sport) {
   B.sport = sport;
   for (const x of B.steps) {
     if (sport === 'multi') continue;
-    if (STEP_SPORTS.includes(sport)) x.sport = sport;
-    fixStep(x);
+    if (STEP_SPORTS.includes(sport) && x.sport !== sport) { x.sport = sport; fixStep(x); }
   }
   F.$('[data-bdist]').textContent = F.distLabel(sport); draw();
 }
 function fixStep(x) {
-  if (x.sport !== 'ride' && x.zone === 'pct') x.zone = '2';
+  if (x.zone === 'pct') { x.zone = '2'; x.lo = x.hi = ''; } // 90 % heißen in jeder Sportart etwas anderes
   if (!allowed(x.sport).includes(x.unit)) { const m = F.decimal(x.value) * 1000; x.value = m > 0 ? String(Math.round(m)) : ''; x.unit = 'm'; }
 }
 function edit(t) {

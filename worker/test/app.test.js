@@ -404,7 +404,12 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await page.fill('#build [name=name]', 'Schwelle <b>'); await saveIt(); await step('Gespeichert', () => has(page, /Schwelle <b>/));
   // Schwimmen mit Metern
   await page.click('[data-b=new]'); await sport('swim'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('100'); await f(0, 'repeat').fill('8'); await f(0, 'zone').selectOption('3'); await page.fill('#build [name=name]', 'Bahnen'); await page.fill('#build [name=min]', '40');
-  await step('Schwimmen: Summe', async () => { assert.match(await page.innerText('#bsum'), /800 m/); assert.doesNotMatch(await f(0, 'zone').innerText(), /FTP/); }); await inspect(page, `${tag}-schwimmen`); await saveIt();
+  await step('Schwimmen: Summe', async () => { assert.match(await page.innerText('#bsum'), /800 m/); assert.doesNotMatch(await f(0, 'zone').innerText(), /FTP/); }); await f(0, 'zone').selectOption('pct'); await f(0, 'lo').fill('96'); await f(0, 'hi').fill('100');
+  await step('Schwimmen: Prozent der CSS', async () => { assert.match(await box(0).innerText(), /96 bis 100 % vom CSS-Tempo[^]*Bei dir 1:44 bis 1:40 min\/100 m\. 100 % ist deine CSS/); }); await inspect(page, `${tag}-schwimmen`); await saveIt();
+  // Laufen: Prozent vom Schwellentempo, ein Wechsel der Sportart setzt sie zurück
+  await page.click('[data-b=new]'); await sport('run'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('20'); await f(0, 'zone').selectOption('pct'); await f(0, 'lo').fill('95');
+  await step('Laufen: Prozent der Schwelle', async () => { assert.match(await box(0).innerText(), /95 % vom Schwellentempo[^]*Bei dir 5:16 min\/km/); }); await inspect(page, `${tag}-laufen`);
+  await sport('ride'); await step('Wechsel der Sportart', async () => assert.equal(await f(0, 'zone').inputValue(), '2')); await page.click('#sheet header [data-act=close]'); await page.click('#sheet header [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   // Koppeltraining
   await page.click('[data-b=new]'); await sport('multi'); for (const [i, k, v] of [[0, 'ride', '60'], [1, 'run', '20']]) { await page.click('#bsteps [data-part=main][data-b=add]'); await f(i, 'sport').selectOption(k); await f(i, 'unit').selectOption('min'); await f(i, 'value').fill(v); } await page.fill('#build [name=name]', 'Koppeln'); await inspect(page, `${tag}-koppeln`); await saveIt();
   // Kraft

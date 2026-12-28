@@ -105,7 +105,7 @@ export function intervals(stream, plan, sport) {
   const inside = new Uint8Array(n); for (const f of found) inside.fill(1, f.a, f.e);
   const rest = x.filter((v, i) => !inside[i] && stream[signal][i] !== null), hard = mean(found.map(f => avg(f.a, f.e)));
   if (rest.length * STEP < 60 || hard < mean(rest) * 1.08 || found.some(f => avg(f.a, f.e) < expected(f.r.s) * 0.7)) return { reason: 'unclear' };
-  const room = t => (t.from === t.to ? 0.05 : 0.02); // Spielraum, bei einem einzelnen eigenen Wert mehr
+  const room = t => (t.from !== t.to ? 0.02 : sport === 'ride' ? 0.05 : 0.03); // Spielraum, bei einem einzelnen eigenen Wert mehr
   return {
     list: found.map(({ r, a, e }) => {
       const v = avg(a, e), t = target(r.s), lo = speed(t.from), hi = speed(t.to);
