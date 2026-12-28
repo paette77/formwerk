@@ -303,7 +303,7 @@ await test('Trainingsanalyse und Anstrengung', async () => {
 });
 await test('Krafttraining in der App', async () => {
   const y = addDays(T, -1), acts = [activity(1, y, '18:05', 'strength_training', 55)], s = setup({ garmin: { acts } }), get = async () => (await s.get('/v1/summary')).data;
-  assert.deepEqual((await get()).strength, { setup: null, last: {}, logs: [] });
+  assert.deepEqual((await get()).strength, { setup: null, custom: [], last: {}, logs: [] });
   // Einstellungen: nur Bekanntes, ergänzen statt ersetzen, null entfernt
   const put = b => s.call('PUT', '/v1/strength', b);
   let r = await put({ level: 2, equipment: ['gym', 'quatsch', 'band'], weak: ['knie', 'x'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet', 'böse': 'goblet', 'kraft:A:1': '<b>' }, weights: { goblet: { kg: 20 }, row_kh: { kg: 900 } }, fremd: 1 });
@@ -560,6 +560,49 @@ await test('KI-Plan: Ablauf, eigene Werte, Hinweise', async () => {
   const old = [...s.storage.map.values()].find(p => p?.sport === 'strength' && p.ai); await s.storage.put('p:' + old.id, { ...old, exercises: [{ name: 'Kniebeuge', sets: 3, reps: '8', reserve: 2, rest: 120 }, { name: 'Unterarmstütz', sets: 3, reps: '45 Sekunden', reserve: null, rest: 60 }] });
   const k = await find('strength'); await s.post('/v1/plan', { ...k, steps: undefined, exercises: undefined }); eq((await find('strength')).exercises.length, 2);
   await s.post('/v1/plan', { ...k, steps: null }); eq('exercises' in await find('strength'), false);
+});
+await test('KI-Coach: Krafteinheiten, Beschwerden, neue Übungen', async () => {
+  const s = setup(), ai = fakeAI(s), monday = '2026-03-16'; ai.full = true;
+  const draft = (o = {}) => s.post('/v1/ai-draft', { monday, hours: 10, ...o }), power = r => r.data.units.find(u => u.sport === 'strength'), ids = u => u.exercises.map(e => e.id), body = i => ai.calls.at(i).body, user = i => JSON.parse(body(i).messages[0].content);
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 }, wishes: 'WUNSCHTEXT' });
+  await s.call('PUT', '/v1/strength', { level: 2, equipment: ['kh'], weak: ['achilles'], weights: { goblet: { kg: 33, at: 1 } } });
+  // Ohne Antwort zu Beschwerden (ältere App) bleibt es bei Tag und Dauer.
+  let r = await draft(); eq('exercises' in power(r), false); eq('krafttraining' in user(-1), false); eq(r.data.coach, false);
+  // Keine Beschwerden: ein Aufruf, Übungen aus der Datenbank, Unpassendes wird ersetzt (keine Langhantel vorhanden).
+  let n = ai.calls.length; r = await draft({ pain: [] }); eq(ai.calls.length, n + 1); eq(r.status, 200);
+  let k = power(r); eq(k.exercises.length, 5); assert.ok(!ids(k).includes('back_squat')); eq(k.exercises[1].name, 'Kniebeuge'); eq(k.exercises[3].time, 40); eq(k.exercises[3].reps, '40 Sekunden'); assert.deepEqual(k.exercises.map(e => e.part), ['warm', 'main', 'main', 'main', 'cool']);
+  const sent = body(-1).messages[0].content, all = user(-1).krafttraining; eq(all.erfahrung, 'Fortgeschritten'); assert.deepEqual(all.geräte, ['Kurzhanteln / Kettlebell']); assert.ok(all.übungen.length > 30 && !all.übungen.some(e => /Studio|Klimmzug/.test(e.gerät)));
+  assert.doesNotMatch(sent, /Achilles.*schwach|weak|\b33\b|beschwerden/i); eq(body(-1).output_config.format.schema.properties.units.items.properties.exercises.items.properties.id.enum.length, all.übungen.length);
+  // Beschwerden nur mit Zustimmung und nur bekannte Angaben.
+  const pain = [{ spot: 'knie', level: 2, when: ['lauf', 'quatsch'], note: 'FREITEXT' }]; n = ai.calls.length;
+  for (const o of [{ pain }, { pain: [{ spot: 'herz', level: 1 }], painOk: true }, { pain: [{ spot: 'knie' }], painOk: true }, { pain: 'knie', painOk: true }, { pain: [{ spot: 'constructor', level: 1 }], painOk: true }]) eq((await draft(o)).status, 400);
+  eq(ai.calls.length, n); r = await draft({ pain, painOk: true }); eq(ai.calls.length, n + 2);
+  assert.doesNotMatch(JSON.stringify(ai.calls[n].body.messages), /beschwerden|Knie"/i); // der Wochenplan entsteht ohne die Beschwerden
+  const q = user(-1), text = JSON.stringify(body(-1).messages); assert.deepEqual(q.beschwerden, [{ stelle: 'Knie', 'stärke': 'mittel', wann: ['beim Laufen'] }]);
+  assert.doesNotMatch(text, /FREITEXT|quatsch|WUNSCHTEXT|2026|ziel|wettkampf|\b33\b/i); assert.deepEqual(Object.keys(q), ['beschwerden', 'erfahrung', 'geräte', 'kraftphase', 'übungen', 'einheiten']);
+  k = power(r); const fresh = r.data.added[0]; assert.match(fresh.id, /^ki_[0-9a-f]{12}$/); assert.deepEqual(ids(k), ['cat_cow', 'glute_bridge', fresh.id, 'plank']); eq(k.exercises[1].why, 'Belastet das Knie wenig.'); assert.ok(k.gone.includes('Kniebeuge'));
+  assert.match(r.data.check, /Druck/); assert.deepEqual(r.data.pain, ['Knie: mittel, beim Laufen']); assert.match(r.data.hints.join(), /Ausdauereinheiten berücksichtigen/); eq(k.dur % 300, 0); eq((await s.get('/v1/summary')).data.strength.custom.length, 0);
+  // Ohne Zustimmung fällt die neue Übung weg, untergeschobene auch. Danach mit Zustimmung.
+  const apply = add => s.post('/v1/ai-apply', { monday, units: r.data.units, ...(add ? { add } : {}) }), plan = async () => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days.flatMap(d => d.planned)).find(p => p.sport === 'strength');
+  await apply(['ki_fremd']); assert.deepEqual(ids(await plan()), ['cat_cow', 'glute_bridge', 'plank']); eq((await s.get('/v1/export')).data.exercises.length, 0);
+  r = await draft({ pain, painOk: true }); const id = r.data.added[0].id; await apply([id]); assert.ok(ids(await plan()).includes(id)); let x = (await s.get('/v1/export')).data; eq(x.exercises[0].id, id); eq(x.aiDraft, null); assert.deepEqual((await s.get('/v1/summary')).data.strength.custom.map(e => e.name), ['Brücke halten <i>']);
+  // Die KI kennt sie beim nächsten Mal.
+  await draft({ pain: [] }); assert.ok(user(-1).krafttraining.übungen.some(e => e.id === id));
+  // Tauschen im Plan, Verschieben behält die Übungen, leichter kürzt sie.
+  let p = await plan(); eq((await s.post('/v1/plan-swap', { id: p.id, from: 'glute_bridge', to: 'gibtsnicht' })).status, 400); eq((await s.post('/v1/plan-swap', { id: p.id, from: 'glute_bridge', to: 'plank' })).status, 400);
+  eq((await s.post('/v1/plan-swap', { id: p.id, from: 'glute_bridge', to: 'rdl', sets: 3, reps: 10, rest: 60 })).status, 200); p = await plan(); const e = p.exercises.find(y => y.id === 'rdl'); eq(e.count, 10); eq('why' in e, false);
+  await s.post('/v1/plan', { id: p.id, date: addDays(monday, 4), sport: 'strength', name: 'Kraft', dur: 1800 }); eq((await plan()).exercises.length, 4);
+  // Löschen aus der Datenbank
+  await s.post('/v1/exercise', { delete: id }); eq((await s.get('/v1/summary')).data.strength.custom.length, 0);
+  // Stark: nichts, was das Knie belastet, auch wenn die KI es trotzdem vorschlägt. Neue Übungen mit gesperrtem Muster auch nicht.
+  ai.checked = [['squat_bw', 'main', 3, 12, 0], ['split_squat', 'main', 3, 10, 0], ['plank', 'main', 3, 0, 40], ['neu_2', 'main', 3, 10, 0]]; ai.more = [{ id: 'neu_2', name: 'Kniebeuge neu', pattern: 'squat', eq: 'koerper', level: 1, type: 'reps', per_side: false, cue: 'x', why: '', targets: [], muscles: ['quad'] }];
+  r = await draft({ pain: [{ spot: 'knie', level: 3 }], painOk: true }); assert.deepEqual(ids(power(r)), ['plank']); assert.match(r.data.hints.join(), /Starke Beschwerden \(Knie\)[^]*ärztlich/); assert.ok(!user(-1).übungen.some(y => ['Kniebeuge', 'Einbeinig', 'Sprungkraft'].includes(y.muster))); eq(r.data.added.length, 0);
+  ai.checked = [['squat_bw', 'main', 3, 12, 0]]; r = await draft({ pain: [{ spot: 'knie', level: 3 }], painOk: true }); eq(power(r), undefined); assert.match(r.data.hints.join(), /fällt weg/);
+  // Prüfung klappt nicht: Krafteinheiten fehlen, der Rest bleibt.
+  ai.checkFails = true; r = await draft({ pain, painOk: true }); eq(r.status, 200); eq(power(r), undefined); assert.ok(r.data.units.length >= 2); assert.match(r.data.hints.join(), /Prüfung der Krafteinheiten hat nicht geklappt/);
+  // Keine Krafteinheit: Beschwerden verlassen den Server nicht.
+  ai.checkFails = false; ai.full = false; n = ai.calls.length; s.later(DAY); r = await draft({ pain, painOk: true }); eq(ai.calls.length, n + 1); assert.match(r.data.hints.join(), /gingen deshalb nicht/);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
 await test('KI-Entwurf entsteht im Hintergrund', async () => {
   const s = setup(), ai = fakeAI(s), monday = '2026-03-09', state = async () => (await s.get('/v1/ai-draft')).data.draft; let go;

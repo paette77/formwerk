@@ -117,7 +117,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
     if (tab === 'more') { await page.click('summary:has-text("gerechnet")'); await inspect(page, `${tag}-more-offen`); }
   }
   await page.click('#tabs [data-tab=home]');
-  await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Muskeln', 'Belastung']); assert.equal(await page.locator('.dial .cap').count(), 1); await has(page, /höchstens \d+[^]*Kraft heute:/); });
+  await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Muskeln', 'Belastung']); assert.equal(await page.locator('.dial .cap').count(), 1); await has(page, /höchstens \d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
   await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
   await page.click('.gauge[data-area=strength]'); await step(`${tag}: Ring Muskeln führt zur Kraft`, () => has(page, /Muskelgruppen/)); await go(page, 'home');
   await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
@@ -327,7 +327,8 @@ for (const width of [375, 1280]) {
   });
   await page.click('[data-ai]'); await page.waitForTimeout(320);
   await inspect(page, `${tag}-erstellen`);
-  await step('Entwurf', async () => { await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [data-act=aiapply]'); assert.match(await page.locator('#sheet').innerText(), /Technik <b>/); });
+  await step('Beschwerden müssen beantwortet sein', async () => { await page.click('#sheet .btn.main'); assert.match(await page.innerText('#sheet .error'), /ob dir gerade etwas wehtut/); });
+  await step('Entwurf', async () => { await page.click('#sheet .chip:has([name=hurt][value=no])'); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [data-act=aiapply]'); assert.match(await page.locator('#sheet').innerText(), /Technik <b>/); });
   await page.waitForTimeout(320); await inspect(page, `${tag}-entwurf`);
   await step('Entwurf: Ablauf', async () => { await page.locator('#sheet summary').first().click(); const t = await page.innerText('#sheet'); assert.match(t, /12 × 100 m/); assert.match(t, /Zone 4, Schwelle/); assert.match(t, /gleichmäßig <i>/); assert.match(t, /20 s Pause/); assert.match(t, /Leistungswerte einträgst/); });
   await inspect(page, `${tag}-entwurf-ablauf`);
@@ -338,7 +339,7 @@ for (const width of [375, 1280]) {
   await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet [data-act=goal]'); await page.waitForSelector('#goal'); await page.click('.chip:has([name=style][value="8020"])'); await page.waitForTimeout(320); await page.locator('#goal [name=style]').first().scrollIntoViewIfNeeded(); await inspect(page, `${tag}-prinzip`); await page.click('#goal .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await step('Prinzip gespeichert', async () => { assert.equal((await s.get('/v1/summary')).data.goal.style, '8020'); await page.click('[data-ai]'); assert.match(await page.innerText('#sheet'), /Prinzip 80:20/); await page.click('#sheet [data-act=close]'); });
   let go; ai.full = true; ai.wait = new Promise(r => { go = r; });
-  await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#aiwait'); await page.waitForTimeout(320); await inspect(page, `${tag}-warten`);
+  await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .chip:has([name=hurt][value=no])'); await page.click('#sheet .btn.main'); await page.waitForSelector('#aiwait'); await page.waitForTimeout(320); await inspect(page, `${tag}-warten`);
   await page.click('#sheet [data-act=close]'); await step('Entwurf läuft', () => has(page, /Die KI plant gerade/));
   page.net.down = true; await page.waitForTimeout(1500); page.net.down = false; go(); ai.wait = null;
   await step('Entwurf wartet', async () => { await page.waitForFunction(() => /Entwurf ist fertig/.test(document.querySelector('#main').innerText)); }); await settle(page); await inspect(page, `${tag}-fertig`);
@@ -349,12 +350,29 @@ for (const width of [375, 1280]) {
   await page.click('button.plan.s-multi'); await page.waitForTimeout(320); await step('Koppeltraining ansehen', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Rad: 4 × 8 min/); assert.match(t, /182 bis 211 W/); assert.match(t, /Laufen: 20 min/); assert.match(t, /Puls \d+ bis \d+/); }); await inspect(page, `${tag}-koppeln`);
   await page.click('[data-plan-edit]'); await page.waitForSelector('#plan'); await page.waitForTimeout(320); await inspect(page, `${tag}-aendern`); await page.fill('#plan [name=name]', 'Umbenannt'); await page.click('#plan .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await page.click('button.plan.s-multi'); await step('Ablauf bleibt beim Ändern', async () => assert.match(await page.innerText('#sheet'), /Umbenannt[^]*4 × 8 min/)); await page.click('#sheet [data-act=close]');
-  await page.click('button.plan.s-strength'); await page.waitForTimeout(320); await step('Krafteinheit ansehen', async () => { await page.waitForSelector('#kplan .exrow'); assert.match(await page.innerText('#sheet'), /Der Kalender legt Tag und Dauer fest[^]*Ganzkörper A · \d+ Übungen/); assert.doesNotMatch(await page.innerText('#sheet'), /8 bis 10/); }); await step('Kraft ohne Zonen-Hinweis', async () => assert.doesNotMatch(await page.innerText('#sheet'), /Leistungswerte/)); await inspect(page, `${tag}-kraft`); await page.click('#sheet [data-act=close]');
+  await page.click('button.plan.s-strength'); await page.waitForTimeout(320); await step('Krafteinheit ansehen', async () => { await page.waitForSelector('#kplan .exrow'); assert.match(await page.innerText('#sheet'), /KI-Coach ausgewählt[^]*Ganzkörper · \d Übungen/); assert.doesNotMatch(await page.innerText('#sheet'), /8 bis 10/); }); await step('Kraft ohne Zonen-Hinweis', async () => assert.doesNotMatch(await page.innerText('#sheet'), /Leistungswerte/)); await inspect(page, `${tag}-kraft`); await page.click('#sheet [data-act=close]');
   await page.click('#tabs [data-tab=more]'); await page.click('[data-act=budget]'); await page.waitForTimeout(320); await inspect(page, `${tag}-grenze`);
   await step('Kostengrenze', async () => { await page.fill('[name=usd]', 'x'); await page.click('#budget .btn.main'); assert.match(await page.innerText('#sheet .error'), /Betrag/); await page.fill('[name=usd]', '0,30'); await page.click('#budget .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await has(page, /0,34 US-Dollar[^]*Grenze 0,30/); });
-  await inspect(page, `${tag}-kosten`); await page.click('#tabs [data-tab=cal]'); await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main');
+  await inspect(page, `${tag}-kosten`); await page.click('#tabs [data-tab=cal]'); await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .chip:has([name=hurt][value=no])'); await page.click('#sheet .btn.main');
   await step('Grenze greift', () => page.waitForFunction(() => /Kostengrenze/.test(document.querySelector('#sheet .error')?.textContent))); await s.call('PUT', '/v1/settings', { aiBudget: null }); await page.click('#sheet [data-act=close]');
-  ai.empty = true; await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet .foot [data-act=aidiscard]');
+  // KI-Coach mit Beschwerden: Angaben, Zustimmung, Prüfung, neue Übung, Tauschen, Datenbank, Training
+  const pick = (name, v) => page.locator(`#sheet .chip:has([name=${name}][value="${v}"])`).click();
+  await page.click('[data-ai]'); await page.waitForTimeout(320); await pick('hurt', 'yes'); await pick('spot', 'knie');
+  await step('Beschwerden: Stärke fehlt', async () => { await page.click('#sheet .btn.main'); assert.match(await page.innerText('#sheet .error'), /wie stark es ist: Knie/); }); await pick('lv_knie', 2); await pick('wh_knie', 'lauf');
+  await step('Beschwerden: Zustimmung fehlt', async () => { await page.click('#sheet .btn.main'); assert.match(await page.innerText('#sheet .error'), /stimme zu/); assert.equal(await page.locator('#sheet [data-hurt]:visible').count(), 1); }); await page.click('#sheet label.check'); await inspect(page, `${tag}-beschwerden`);
+  await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet [name=addex]'); await page.waitForTimeout(320); await page.evaluate(() => document.querySelectorAll('#sheet details').forEach(d => { d.open = true; })); await inspect(page, `${tag}-pruefung`);
+  await step('Prüfung im Entwurf', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Knie: mittel, beim Laufen/); assert.match(t, /Weniger Druck aufs Knie <b>/); assert.match(t, /Nicht mehr dabei: Kniebeuge/); assert.match(t, /Belastet das Knie wenig/); assert.match(t, /Neue Übungen[^]*Brücke halten <i>/); });
+  await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Neue Übung gespeichert', async () => assert.equal(s.storage.map.get('uebungen').length, 1));
+  await page.click('button.plan.s-strength'); await page.waitForSelector('#kplan .exrow'); await page.waitForTimeout(320); await page.click('#sheet .exrow:has-text("Glute Bridge")'); await page.waitForTimeout(320); await inspect(page, `${tag}-grund`); await step('Grund aus der Prüfung', async () => assert.match(await page.innerText('#sheet'), /Aus der Prüfung: Belastet das Knie wenig/));
+  await page.click('[data-k=swap]'); await inspect(page, `${tag}-coach-tauschen`); await page.click('#sheet [data-k=swapto]'); await page.waitForSelector('#kplan .exrow'); await step('Im Plan getauscht', async () => { assert.doesNotMatch(await page.innerText('#kplan'), /Glute Bridge/); assert.equal(Object.keys(s.storage.map.get('kraft')?.swaps || {}).length, 0); });
+  await page.click('#sheet .exrow:has-text("Brücke halten")'); await page.waitForTimeout(320); await inspect(page, `${tag}-neue-uebung`); await step('Neue Übung ansehen', async () => { assert.match(await page.innerText('#sheet'), /Brücke halten <i>[^]*KI vorgeschlagen[^]*Rückenlage/); assert.equal(await page.locator('#sheet .anim-box').count(), 0); }); await page.click('#sheet [data-act=close]');
+  // Heute trainieren: Die neue Übung läuft im Trainingsbegleiter und zählt für die Muskeln.
+  const mine2 = [...s.storage.map.values()].find(p => p?.sport === 'strength' && p.exercises); await s.storage.put('p:' + mine2.id, { ...mine2, date: T, exercises: mine2.exercises.filter(e => e.id.startsWith('ki_')) }); await page.click('[data-act=reload]'); await settle(page); await page.click('#tabs [data-tab=home]'); await page.waitForSelector('[data-k=startplan]'); await page.click('[data-k=startplan]'); await page.waitForTimeout(250); await inspect(page, `${tag}-coach-training`);
+  while (!await page.locator('#kfinish').count()) { if (await page.locator('[data-k=skiprest]').count()) await page.click('[data-k=quit]'); else await page.click('[data-k=byhand]'); } await page.click('#kfinish .btn.main'); await page.waitForFunction(() => /gespeichert/i.test(document.body.innerText)); await page.waitForTimeout(500);
+  await step('Coach-Training gespeichert', async () => { const x = [...s.storage.map.entries()].find(([k]) => k.startsWith('s:fw-'))?.[1]; assert.equal(x.unit, mine2.id); assert.deepEqual(x.exercises[0].muscles.primary, ['glutes', 'hams']); });
+  await page.click('#tabs [data-tab=more]'); await page.click('[data-k=library]'); await page.waitForTimeout(320); await page.locator('#sheet [data-k=lib]:has-text("Brücke halten")').scrollIntoViewIfNeeded(); await inspect(page, `${tag}-datenbank`); await page.click('#sheet [data-k=lib]:has-text("Brücke halten")'); await page.click('[data-k=exdel]'); await page.click('[data-k=exdel]'); await page.waitForSelector('[data-klib]');
+  await step('Übung gelöscht', async () => { assert.equal(s.storage.map.get('uebungen').length, 0); assert.doesNotMatch(await page.innerText('#sheet'), /Brücke halten/); }); await page.click('#sheet [data-act=close]'); await page.click('#tabs [data-tab=cal]');
+  ai.empty = true; await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .chip:has([name=hurt][value=no])'); await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet .foot [data-act=aidiscard]');
   await step('Leerer Entwurf', async () => assert.equal(await page.locator('#sheet [data-act=aiapply]').count(), 0));
   await page.click('#sheet .foot [data-act=aidiscard]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Verworfen', async () => assert.equal((await s.get('/v1/ai-draft')).data.draft, null));
   await page.click('[data-cal=season]'); await step('Ziel in der Saison', async () => has(page, /Schwimmen 30 %/)); await inspect(page, `${tag}-saison`);
@@ -599,7 +617,7 @@ if (mine()) {
   await step('Morgen-Check: Eingabe bleibt bei Fehler', async () => { await page.waitForFunction(() => document.querySelector('#sheet .error')?.textContent); assert.ok(await page.isChecked('[name=pain_knie]')); });
   await inspect(page, 'check-fehler');
   page.net.fail = null; await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
-  await step('Morgen-Check gespeichert', async () => { await has(page, /Morgen-Check: 17 von 25 Punkten, Muskelkater, Schmerz/); const c = (await s.get('/v1/checkin')).data.checkin; assert.deepEqual([c.pain, c.sore, c.feel, c.scales, c.note], [{ knie: 3 }, { vorn: 4 }, 1, { energy: 2, sleep: 4, muscles: 3, calm: 4, drive: 4 }, 'Test <b>']); await has(page, /Schonen:.*Beine vorn/); });
+  await step('Morgen-Check gespeichert', async () => { await has(page, /Morgen-Check: 17 von 25 Punkten, Muskelkater, Schmerz/); const c = (await s.get('/v1/checkin')).data.checkin; assert.deepEqual([c.pain, c.sore, c.feel, c.scales, c.note], [{ knie: 3 }, { vorn: 4 }, 1, { energy: 2, sleep: 4, muscles: 3, calm: 4, drive: 4 }, 'Test <b>']); assert.ok((await s.get('/v1/summary')).data.recommendation.tired.includes('Beine vorn')); });
   await inspect(page, 'nach-check');
 
   await page.click('#main [data-act=weight]'); await page.fill('[name=kg]', '12'); await page.click('#weight .btn.main'); await step('Gewicht zu klein', async () => assert.match(await page.innerText('#sheet .error'), /25 und 300/));
@@ -635,9 +653,9 @@ if (mine()) { // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
   await page.click('[data-act=reconnect]'); await inspect(page, 'zustand-passwort-neu'); await page.context().close();
 }
 if (mine()) { // Fremder Text darf nie als Programm laufen
-  const s = await normal(), last = (await s.get('/v1/summary')).data; last.recommendation.good = ['<img src=x onerror=alert(1)>']; last.recovery.parts[0].text = '<b>x</b>';
+  const s = await normal(), last = (await s.get('/v1/summary')).data; last.recommendation.tired = ['<img src=x onerror=alert(1)>']; last.recovery.parts[0].text = '<b>x</b>';
   const page = await open(s, { last }); page.net.down = true; await page.goto(HOME); await settle(page);
-  await step('Texte escapen', async () => { await page.click('#main .line-top summary'); assert.equal(await page.locator('#main img').count(), 0); await has(page, /<img src=x/); }); await page.context().close();
+  await step('Texte escapen', async () => { await page.waitForTimeout(400); await page.click('[data-kraft=session]'); await page.waitForSelector('#sheet .exrow'); assert.equal(await page.locator('#main img, #sheet img').count(), 0); assert.match(await page.innerText('#sheet'), /<img src=x/); }); await page.context().close();
 }
 if (mine()) { // Fenster: Seite dahinter bleibt stehen
   const page = await open(await normal()); await page.goto(HOME); await settle(page);

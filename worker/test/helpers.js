@@ -156,15 +156,21 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
     ai.calls.push({ headers: init.headers, body });
     if (ai.wait) await ai.wait;
     if (ai.status !== 200) return new Response(JSON.stringify({ error: { message: ai.error } }), { status: ai.status });
-    const days = body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
-    const plan = { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
+    const props = body.output_config.format.schema.properties, rows = l => l.map(([id, part, sets, reps, seconds, rest = 60, why = '']) => ({ id, part, sets, reps, seconds, rest, why }));
+    // Prüfung bei Beschwerden: tauscht die Kniebeuge und schlägt eine neue Übung vor.
+    const check = () => ({ summary: 'Weniger Druck aufs Knie <b>.', units: [{ nr: 1, exercises: rows(ai.checked || [['cat_cow', 'warm', 1, 8, 0, 15], ['glute_bridge', 'main', 3, 12, 0, 60, 'Belastet das Knie wenig.'], ['neu_1', 'main', 3, 0, 30, 45, 'Ruhiges Halten.'], ['plank', 'main', 3, 0, 40]]) }],
+      new_exercises: [{ id: 'neu_1', name: 'Brücke halten <i>', pattern: 'hinge', eq: 'koerper', level: 1, type: 'time', per_side: false, cue: 'Rückenlage, Füße aufstellen. Becken heben und halten.', why: 'Kräftigt Gesäß und Beinrückseite.', targets: ['beinbeuger'], muscles: ['glute', 'ham'] }, ...(ai.more || [])] });
+    if (props.new_exercises && ai.checkFails) return new Response('{}', { status: 529 });
+    const days = props.new_exercises ? [] : body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
+    const coached = !!props.units.items.properties.exercises;
+    const plan = props.new_exercises ? check() : { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
       { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 0, note: 'Saubere Technik.', exercises: [], steps: [
         step('warmup', 'swim', { meters: 300 }), step('main', 'swim', { repeat: 12, meters: 100, zone: 4, rest: 20, text: 'gleichmäßig <i>' }), step('cooldown', 'swim', { meters: 300, zone: 0 })] },
       { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.', exercises: [], steps: [step('main', 'run', { seconds: 2400, zone: 2 })] },
       ...(ai.full ? [
         { date: b, sport: 'multi', title: 'Koppeltraining', minutes: 5, distance_m: 0, note: 'Wechsel üben.', exercises: [], steps: [
           step('warmup', 'ride', { seconds: 900 }), step('main', 'ride', { repeat: 4, seconds: 480, zone: 4, rest: 180 }), step('main', 'run', { seconds: 1200, zone: 3 }), step('cooldown', 'run', { seconds: 300 })] },
-        { date: c, sport: 'strength', title: 'Ganzkörper', minutes: 45, distance_m: 0, note: 'Stabil bleiben.', steps: [step('warmup', 'strength', { seconds: 600, text: 'Mobilisieren' })], exercises: [
+        { date: c, sport: 'strength', title: 'Ganzkörper', minutes: 45, distance_m: 0, note: 'Stabil bleiben.', steps: [step('warmup', 'strength', { seconds: 600, text: 'Mobilisieren' })], exercises: coached ? rows(ai.power || [['cat_cow', 'warm', 1, 8, 0, 15], ['squat_bw', 'main', 3, 12, 0], ['back_squat', 'main', 4, 6, 0, 120], ['plank', 'main', 3, 0, 40], ['hip_flexor', 'cool', 1, 0, 40, 15]]) : [
           { name: 'Kniebeuge', sets: 3, reps: '8 bis 10', reserve: 2, rest: 120 }, { name: 'Unterarmstütz', sets: 3, reps: '45 Sekunden', reserve: -1, rest: 60 }] }] : []),
       { date: '1999-01-01', sport: 'run', title: 'falsch', minutes: 40, distance_m: 0, note: '', steps: [], exercises: [] }] };
     const json = JSON.stringify(plan), half = json.length >> 1;

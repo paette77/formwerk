@@ -1,6 +1,6 @@
 // Krafttraining: reine Rechenregeln der App. Läuft auf dem Gerät, damit im Studio alles auch ohne Netz geht.
 // data.js, plan.js, anim.js, anims.js und musclemap.js stammen unverändert aus der Athletik-App (Bilder verkleinert).
-import { byId, EQUIPMENT, WEAK_SPOTS } from './data.js';
+import { byId, EQUIPMENT, EXERCISES, WEAK_SPOTS } from './data.js';
 import { buildWeek, estimateMinutes } from './plan.js';
 import { MUSCLES } from './anims.js';
 
@@ -10,6 +10,13 @@ export const kg = v => `${Number(v).toLocaleString('de-DE', { maximumFractionDig
 export const parseNum = v => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) && n >= 0 ? n : 0; };
 const plusDays = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const mondayOf = iso => plusDays(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
+
+// ---------- Eigene Übungen ----------
+// Von der KI vorgeschlagen und vom Nutzer aufgenommen. Sie stehen neben den festen Übungen, in A, B und C und Quick Sessions kommen sie nicht von selbst (libOnly).
+export function useCustom(list = []) {
+  for (let i = EXERCISES.length - 1; i >= 0; i--) if (EXERCISES[i].ai) { delete byId[EXERCISES[i].id]; delete MUSCLES[EXERCISES[i].id]; EXERCISES.splice(i, 1); }
+  for (const e of list) { if (byId[e.id]) continue; EXERCISES.push(e); byId[e.id] = e; MUSCLES[e.id] = { work: e.work || [], ...(e.pattern === 'mob_stretch' ? { stretch: true } : {}) }; }
+}
 
 // ---------- Einstellungen ----------
 const EMPTY = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {} };
@@ -48,14 +55,17 @@ export const dateOf = noon;
 // Welche Einheiten der Woche sind schon trainiert? Quick Sessions zählen nicht.
 export const doneKeys = (logs, today) => new Set(logs.filter(l => l.plan && !l.quick && l.date >= mondayOf(today) && l.date <= today).map(l => l.plan.key));
 // Der Kalender legt Tag und Dauer fest, die Übungen kommen von hier: Die offenen Krafteinheiten einer Woche bekommen der Reihe nach A, B und C.
-// Einheiten mit eigenen Übungen (KI-Pläne bis 1.13) bleiben, wie sie sind. trained: Pläne, deren Training noch auf Netz wartet.
-export const isOpen = p => p.sport === 'strength' && !p.off && !p.missed && !p.exercises?.length;
+// Hat der KI-Coach die Übungen gewählt (mit Kennung, seit 1.16), gelten sie. Übungen aus KI-Plänen bis 1.13 haben keine Kennung und bleiben, wie sie sind.
+// trained: Pläne, deren Training noch auf Netz wartet.
+export const isCoached = p => p.sport === 'strength' && !!p.exercises?.length && p.exercises.every(e => e.id);
+export const isOpen = p => p.sport === 'strength' && !p.off && !p.missed && (!p.exercises?.length || isCoached(p));
+const coached = (p, phaseKey) => ({ key: 'K', coach: true, planId: p.id, title: p.name || 'Krafteinheit', phaseKey, items: p.exercises.filter(e => byId[e.id]).map((e, i) => ({ slot: `k${i}`, part: e.part, ...(e.part === 'act' ? { act: true } : {}), exId: e.id, sets: e.sets, reps: e.count, time: e.time, rest: e.rest, why: e.why || '' })) });
 export function assign({ a, today, monday, plans, logs, trained = new Set() }) {
   const now = monday === mondayOf(today), ref = now ? today : monday, done = now ? doneKeys(logs, today) : new Set();
-  const open = plans.filter(p => isOpen(p) && !trained.has(p.id)).sort((x, y) => x.date.localeCompare(y.date) || (x.created || 0) - (y.created || 0));
-  const w = weekOf({ ...a, sessionsPerWeek: Math.min(3, Math.max(a.sessionsPerWeek, open.length + done.size)) }, ref);
+  const all = plans.filter(p => isOpen(p) && !trained.has(p.id)), own = all.filter(isCoached), open = all.filter(p => !isCoached(p)).sort((x, y) => x.date.localeCompare(y.date) || (x.created || 0) - (y.created || 0));
+  const w = weekOf({ ...a, sessionsPerWeek: Math.min(3, Math.max(a.sessionsPerWeek, all.length + done.size)) }, ref);
   const free = w.sessions.filter(s => !done.has(s.key)), list = free.length ? free : w.sessions;
-  return { phase: w.phase, of: Object.fromEntries(open.map((p, i) => [p.id, fit(list[i % list.length], p)])) };
+  return { phase: w.phase, of: Object.fromEntries([...open.map((p, i) => [p.id, fit(list[i % list.length], p)]), ...own.map(p => [p.id, coached(p, w.phase.key)])]) };
 }
 // Passt eine Einheit an die geplante Dauer an: erst weniger Sätze in den hinteren Übungen, dann weniger Dehnen und Aktivieren, zuletzt weniger Übungen.
 // Nach „leichter“ aus der Erholung bleiben etwa zwei Drittel der Sätze. Länger als die Regeln macht sie nie.

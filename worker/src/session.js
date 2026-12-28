@@ -1,5 +1,6 @@
 // Ausführliche Einheiten: Ablauf prüfen, Zonen in eigene Werte übersetzen, Entwurf mit dem Profil vergleichen. Reine Funktionen.
 import { isObj, list, numIn, text } from './input.js';
+import { cleanCoached } from './coach.js';
 
 export const PARTS = ['warmup', 'main', 'cooldown'];
 export const STEP_SPORTS = ['swim', 'ride', 'run', 'strength'];
@@ -15,8 +16,10 @@ export function cleanSteps(steps, sport) {
   })).filter(s => s.seconds || s.meters || s.text);
 }
 // Kraftübung: reserve = so viele Wiederholungen wären noch möglich (null = ohne Angabe).
-export function cleanExercises(ex, sport) {
+// Mit id: vom KI-Coach geplant (seit 1.16), geprüft gegen die Übungsdatenbank. Ohne id: Übungen aus KI-Plänen bis 1.13.
+export function cleanExercises(ex, sport, find = () => null) {
   if (sport !== 'strength') return [];
+  if (list(ex, 20).some(e => e?.id !== undefined)) return cleanCoached(ex, find);
   return list(ex, 20).filter(isObj).map(e => {
     const reserve = numIn(e.reserve, 0, 10);
     return { name: text(e.name, 80), sets: int(e.sets, 1, 20, 1), reps: text(e.reps, 30), reserve: reserve === null ? null : Math.round(reserve), rest: int(e.rest, 0, 900, 0) };
