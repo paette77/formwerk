@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, TAU } from './model.js';
+import { addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, TAU } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw } from './garmin.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
@@ -7,9 +7,10 @@ import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
 import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
+import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.7.1';
+const VERSION = '1.8.0';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -83,10 +84,19 @@ function levels(obj, allowed) {
 function cleanCheck(b, date) {
   const h = isObj(b.sleepEst) ? numIn(b.sleepEst.h, 0, 16) : null;
   const q = b.sleepEst?.q;
+  let scales = null;
+  if (isObj(b.scales)) {
+    scales = Object.fromEntries(SCALES.map(k => [k, numIn(b.scales[k], 1, 5)]));
+    if (Object.values(scales).some(v => !Number.isInteger(v))) throw new BadRequest('Bitte beantworte alle fünf Fragen.');
+  }
+  const health = ['ok', 'weak', 'sick'].includes(b.health) ? b.health : b.sick === true ? 'sick' : 'ok';
   return {
-    date, sore: levels(b.sore, GROUPS), pain: levels(b.pain, PAIN), feel: Math.round(numIn(b.feel, 1, 3) ?? 2),
-    alc: b.alc === true, stress: b.stress === true, sick: b.sick === true,
+    date, sore: levels(b.sore, GROUPS), pain: levels(b.pain, PAIN),
+    // „feel“ und „stress“ gab es schon vor den fünf Fragen. Sie werden daraus abgeleitet, die Kraft-Empfehlung rechnet weiter damit.
+    feel: scales ? (scales.energy <= 2 ? 1 : scales.energy === 5 ? 3 : 2) : Math.round(numIn(b.feel, 1, 3) ?? 2),
+    alc: b.alc === true, stress: scales ? scales.calm <= 2 : b.stress === true, sick: health === 'sick',
     sleepEst: h === null ? null : { h, q: ['schlecht', 'okay', 'gut'].includes(q) ? q : 'okay' },
+    health, note: text(b.note, 300), ...(scales ? { scales } : {}),
   };
 }
 function cleanPlan(b, today) {
@@ -300,6 +310,7 @@ export class Store {
       return json({ ok: true, summary: await this.summary() });
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
+    'POST /v1/adapt': (q, b) => this.adapt(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
       await this.db.put('goal', cleanGoal(b, await this.db.get('goal')));
@@ -484,8 +495,30 @@ export class Store {
       const key = old ? id : crypto.randomUUID();
       // Der genaue Ablauf bleibt beim Ändern und Verschieben stehen. steps: null oder eine andere Sportart entfernen ihn.
       const keep = old && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
+      // Original und Grund einer Anpassung bleiben erhalten. Wer eine ausgesetzte Einheit ändert, plant sie damit wieder ein.
+      for (const k of ['orig', 'adapt']) if (old?.[k]) keep[k] = old[k];
       await this.db.put('p:' + key, { ...plan, ...keep, id: key, created: old?.created ?? this.now() });
     }
+    return json({ ok: true, summary: await this.summary() });
+  }
+
+  // Vorschlag annehmen (light, short, rest, move), ablehnen (keep) oder zum Original zurück (undo).
+  // Der Server rechnet den Vorschlag dafür neu, die App schickt nur, welchen sie meint.
+  async adapt(b) {
+    const id = text(b.id, 64), plan = id ? await this.db.get('p:' + id) : null, today = this.today();
+    if (!plan) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
+    let next;
+    if (b.action === 'undo') {
+      if (plan.date < today) throw new BadRequest('Vergangene Einheiten lassen sich nicht zurücksetzen.');
+      next = restore(plan, today);
+    } else {
+      const u = (await this.summary()).adapt.units.find(x => x.id === id);
+      const found = b.action === 'keep' && u?.options.length ? { action: 'keep' } : u?.options.find(o => o.action === b.action);
+      if (!found) throw new BadRequest('Dieser Vorschlag gilt nicht mehr. Bitte lade neu.');
+      const option = found.unit ? { ...found, unit: { ...found.unit, ...(found.unit.steps ? { steps: cleanSteps(found.unit.steps, found.unit.sport) } : {}) } } : found;
+      next = applyOption(plan, option, { today, level: u.level, reasons: u.reasons, at: this.now() });
+    }
+    await this.db.put('p:' + id, next);
     return json({ ok: true, summary: await this.summary() });
   }
 
@@ -583,7 +616,7 @@ export class Store {
     const race = summary.season.races.find(r => r.id === (season?.race ?? summary.season.main));
     const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
     const perSport = w => Object.fromEntries([...AI_SPORTS, ...(w.sums.multi.n ? ['multi'] : [])].map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
-    const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist })));
+    const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai && !p.off).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist })));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
       ...(goal.style === '8020' ? { trainingsprinzip: '80:20' } : {}),

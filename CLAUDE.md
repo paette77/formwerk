@@ -7,6 +7,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
   - `src/profile.js` Athletenprofil, Trainingszonen, Zieltempo · `src/input.js` Hilfen zum Prüfen von Eingaben · `src/auth.js` Anmeldeschlüssel und Cookie
   - `src/ai.js` Anfrage an die KI und Kosten · `src/session.js` Ablauf einer Einheit, eigene Werte je Zone, Abgleich mit dem Profil
+  - `src/adapt.js` Plan an die Erholung anpassen: Stufen, leichtere Fassung, Verschieben, Original
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
@@ -25,7 +26,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
 - Keine medizinischen Aussagen oder Diagnosen.
-- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
+- An die KI (`worker/src/ai.js`) nie Messwerte (HRV, Puls, Schlaf, Gewicht, Morgen-Check, Gründe einer Anpassung), Leistungswerte (FTP, Schwellen, CSS) oder Namen schicken. Aus dem Athletenprofil hat der Nutzer nur freigegeben: Zeiten je Wochentag, Ruhe- und Schwimmtage, zwei Einheiten, Obergrenze, Krafterfahrung und Geräte. Alles andere erst nach seiner ausdrücklichen Zustimmung. Die KI schreibt Zonen, Watt, Pace und Puls setzt der Server dazu. Ändert sich, was gesendet wird: `PRIVACY` und den Hinweis im Fenster „KI-Plan erstellen“ anpassen.
 
 ## Prüfen
 ```
@@ -52,6 +53,10 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Trainingsprinzip 80:20 (`goal.style`, freiwillig): Zeit in Zone 1 und 2 plus Pausen = locker, Zone 3 bis 5 = intensiv, über alle Ausdauersportarten, ohne Kraft. Hinweise unter 75 % und über 90 % locker, keine unter 4 Stunden und in Tapering und Wettkampfwoche. Diese Grenzen sind eine Annahme, keine Studie nennt sie.
   - Nach PubMed: kein gesicherter Vorteil im Zeitfahren (doi 10.1007/s40279-024-02034-z, 10.1007/s40279-024-02149-3); mindestens 70 % locker bei Läufern (10.1055/a-1559-3623); bei wenig Umfang gleichwertig zu mehr Intensität (10.3389/fspor.2019.00070); nach Einheiten gezählt fällt der lockere Anteil kleiner aus als nach Zeit (10.1123/IJSPP.2013-0298); Tapering: Umfang runter, Intensität halten (10.1371/journal.pone.0282838); Grundlage pyramidal, zum Wettkampf hin polarisierter, bei Läufern (10.1123/ijspp.2021-0435).
   - Nie behaupten: 80:20 sei bewiesen das Beste, schütze vor Verletzungen oder die Zonengrenze sei gemessen.
+- Morgen-Check (seit 1.8): `scales` mit fünf Fragen von 1 bis 5, 5 ist immer gut. `feel`, `stress` und `sick` werden daraus abgeleitet, weil die Kraft-Empfehlung damit rechnet. Ältere Einträge ohne `scales` bleiben gültig.
+- Anpassung an die Erholung (seit 1.8), alle Grenzen sind Annahmen: vier Anzeichen (`badSigns` in `model.js`). Eines ändert nichts, zwei ergeben eine leichtere Einheit, drei eine Pause. „Angeschlagen“ reicht für leichter, krank oder Schmerz ab 4 für Pause. Nie eine Absage wegen eines einzelnen HRV-Werts: Nachtwerte zählen als Median von 7 Tagen und nur als ein Anzeichen.
+  - Geändert wird erst nach einem Tipp (`POST /v1/adapt`). Das Original steht in `orig`, Grund und Datum in `adapt`, `off` heißt ausgesetzt (sichtbar, zählt aber nicht). Mehr Training schlägt der Server nie vor.
+  - Nach PubMed: Training nach mehreren Erholungswerten besser als fester Plan bei 30 Freizeitläufern (10.1249/MSS.0000000000002968); nach HRV allein kleiner, nicht gesicherter Vorteil (10.1016/j.jsams.2021.04.012); eigenes Empfinden zeigt Belastung empfindlicher an als viele Messwerte (10.1136/bjsports-2015-094758); Einzelfragen: Zusammenhang uneinheitlich (10.4085/1062-6050-0528.19).
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

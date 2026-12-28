@@ -1,4 +1,5 @@
 // Start: node test/model.test.js  –  alle Daten sind erfunden.
+import * as A from '../src/adapt.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
 import * as P from '../src/profile.js';
@@ -211,5 +212,66 @@ test('Formkurve', () => {
   const d = M.formCurve(x => (x === first ? 420 : 0), M.addDays(first, 1), first);
   assert.deepEqual(d.map(x => [x.fitness, x.fatigue, x.form, x.early]), [[10, 60, 0, true], [10, 51, -50, true]]);
   assert.deepEqual(M.formCurve(() => 1, T, undefined), []);
+});
+
+// ---------- Anpassung an die Erholung ----------
+const scales = (energy, sleep = 4, muscles = 4, calm = 4, drive = 4) => ({ energy, sleep, muscles, calm, drive });
+const signs = o => M.badSigns({ days: {}, checks: {}, today: T, share: () => 1, ratioHigh: false, ...o }).map(s => s.key);
+test('Anzeichen: Nachtwerte nur im Wochenschnitt', () => {
+  const d = {}; for (let i = 0; i < 40; i++) d[M.addDays(T, -i)] = night(60 + (i % 3) * 2, 50 + (i % 2), 8);
+  assert.deepEqual(signs({ days: d }), []);
+  d[T] = night(25, 51, 8); assert.deepEqual(signs({ days: d }), []); // eine einzelne schlechte HRV reicht nicht einmal für ein Anzeichen
+  for (let i = 0; i < 7; i++) d[M.addDays(T, -i)] = night(50, 55, 8);
+  assert.deepEqual(signs({ days: d }), ['night']); // HRV und Ruhepuls zusammen nur eines
+  eq(M.nightTrend({ [T]: night(50, 55, 8) }, T), null);
+});
+test('Anzeichen: Schlaf, Gefühl, Belastung', () => {
+  const Y = M.addDays(T, -1);
+  assert.deepEqual(signs({ share: d => (d === T ? 0.5 : 1) }), []); assert.deepEqual(signs({ share: () => 0.7 }), ['sleep']);
+  assert.deepEqual(signs({ checks: { [T]: { scales: scales(4, 2) }, [Y]: { scales: scales(4, 1) } } }), ['sleep']);
+  assert.deepEqual(signs({ checks: { [T]: { scales: scales(2) } } }), ['feel']); assert.deepEqual(signs({ checks: { [T]: { feel: 1 } } }), ['feel']);
+  const c = { [T]: { scales: scales(3, 3, 3, 3, 3) } };
+  for (let i = 1; i <= 13; i++) c[M.addDays(T, -i)] = { scales: scales(4) };
+  assert.deepEqual(signs({ checks: c }), []); c[M.addDays(T, -14)] = { scales: scales(4) }; assert.deepEqual(signs({ checks: c }), ['feel']);
+  c[T] = { scales: scales(4, 4, 3, 4, 3) }; assert.deepEqual(signs({ checks: c }), []);
+  assert.deepEqual(signs({ ratioHigh: true }), ['load']);
+});
+test('Stufen', () => {
+  const l = (n, c) => A.levelOf(Array(n).fill({}), c);
+  assert.deepEqual([l(0), l(1), l(2), l(3), l(4)], [0, 1, 2, 3, 3]);
+  eq(l(0, { health: 'weak' }), 2); eq(l(3, { health: 'weak' }), 3); eq(l(0, { sick: true }), 4); eq(l(0, { pain: { knie: 4 } }), 4); eq(l(0, { pain: { knie: 3 } }), 0);
+});
+const S1 = o => ({ part: 'main', sport: 'run', repeat: 1, seconds: 0, meters: 0, zone: 2, rest: 0, text: '', ...o });
+const hard = { id: 'h', sport: 'run', name: 'Intervalle', dur: 3600, dist: 0, steps: [S1({ seconds: 1200, zone: 1 }), S1({ repeat: 5, seconds: 240, zone: 5, rest: 180 })] };
+test('Leichtere Fassung', () => {
+  const e = A.easier(hard); eq(e.dur, 3000); eq(e.steps.reduce((n, s) => n + s.seconds, 0), e.dur); assert.ok(e.steps.every(s => s.zone <= 2 && s.zone >= 1)); eq(e.sport, 'run');
+  const long = { sport: 'ride', name: 'Lange Ausfahrt', dur: 10800, dist: 80000, steps: [S1({ sport: 'ride', seconds: 10800 })] };
+  eq(A.easier(long).dur, 7200); eq(A.easier(long).dist, 0);
+  eq(A.easier({ sport: 'run', dur: 2400, steps: [S1({ seconds: 2400 })] }), null); // kurz und locker passt schon
+  const gym = A.easier({ sport: 'strength', name: 'Beine', dur: 3600, exercises: [{ name: 'Kniebeuge', sets: 3, reps: '8', reserve: 1, rest: 120 }, { name: 'Wade', sets: 1, reps: '8', reserve: null, rest: 0 }] });
+  assert.deepEqual(gym.exercises.map(x => [x.sets, x.reserve]), [[2, 3], [1, 3]]); eq(gym.dur, 2400);
+  const brick = A.easier({ sport: 'multi', dur: 5400, steps: [S1({ sport: 'ride', seconds: 3600, zone: 3 }), S1({ seconds: 1800, zone: 3 })] });
+  assert.deepEqual(brick.steps.map(s => [s.sport, s.seconds]), [['ride', 2700], ['run', 1500]]); eq(brick.dur, 4200);
+  eq(A.easier({ sport: 'run', dur: 0, dist: 10000 }).dist, 7000); eq(A.easier({ sport: 'run', dur: 0, dist: 0 }), null);
+  eq(A.veryShort(hard).dur, 1800); eq(A.veryShort({ sport: 'strength' }), null);
+  for (const sport of ['swim', 'ride', 'run', 'multi', 'other']) for (const min of [10, 25, 31, 47, 90, 200]) { const x = A.easier({ sport, dur: min * 60 }); assert.ok(x.dur > 0 && x.dur <= Math.max(min * 60, 600), `${sport} ${min}: ${x.dur}`); }
+});
+test('Verschieben nur auf passende Tage', () => {
+  const days = Array.from({ length: 7 }, (_, i) => ({ date: M.addDays('2026-03-09', i), units: [], planned: [] })), today = '2026-03-10', to = (u, o = {}) => A.moveTo(u, { days, today, time: null, races: [], ...o });
+  days[1].planned = [hard]; eq(to(hard), '2026-03-11');
+  days[3].planned = [{ ...hard, id: 'x' }]; eq(to(hard), '2026-03-14'); // Mi und Fr liegen neben einer harten Einheit
+  eq(to(hard, { races: [{ date: '2026-03-15' }] }), null);
+  days[3].planned = [];
+  const time = { days: Array.from({ length: 7 }, (_, i) => ({ min: i === 3 ? 30 : 0, rest: i === 2, swim: i === 4, double: false })) };
+  eq(to(hard, { time }), '2026-03-13'); eq(to({ ...hard, sport: 'swim' }, { time }), '2026-03-13');
+  days[4].planned = [{ id: 'e', sport: 'run', dur: 1800 }]; eq(to({ ...hard, sport: 'swim' }, { time }), null);
+  eq(A.moveTo(hard, { days, today: '2026-03-15', time: null, races: [] }), null);
+});
+test('Original bleibt über mehrere Änderungen erhalten', () => {
+  const p = { ...hard, date: T, note: 'n', id: 'h', ai: true, created: 5 }, how = { today: T, level: 2, reasons: ['Grund'], at: 1 };
+  const a = A.applyOption(p, { action: 'light', unit: A.easier(p) }, how), b = A.applyOption(a, { action: 'rest' }, { ...how, level: 3 });
+  eq(a.orig.name, 'Intervalle'); eq(a.id, 'h'); eq(a.ai, true); eq(a.date, T); eq(b.off, true); assert.deepEqual(b.orig, a.orig);
+  assert.deepEqual(A.restore(b, T), p); assert.deepEqual(A.restore(A.applyOption(p, { action: 'keep' }, how), T), p);
+  const m = A.applyOption(p, { action: 'move', date: M.addDays(T, 2) }, how); eq(m.date, M.addDays(T, 2)); eq(A.restore(m, M.addDays(T, 1)).date, M.addDays(T, 2)); eq(A.restore(m, T).date, T);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

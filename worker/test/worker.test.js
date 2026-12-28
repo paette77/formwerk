@@ -186,6 +186,61 @@ await test('Morgen-Check ändert Muskeln und Empfehlung', async () => {
   eq((await s.post('/v1/checkin', { date: addDays(T, 1) })).status, 400); eq((await s.post('/v1/checkin', { date: '2026-02-31' })).status, 400);
   eq((await s.get('/v1/checkin')).data.checkin.sick, true);
 });
+const FIVE = { energy: 4, sleep: 4, muscles: 4, calm: 4, drive: 4 };
+await test('Morgen-Check mit fünf Fragen', async () => {
+  const s = setup(); await s.get('/v1/summary');
+  const { checkin: c, summary } = (await s.post('/v1/checkin', { scales: { ...FIVE, energy: 5, calm: 2, fremd: 9 }, health: 'weak', note: ' x '.repeat(200), pain: { nacken: 2, fuss: 5, unsinn: 3 } })).data;
+  assert.deepEqual(c.scales, { ...FIVE, energy: 5, calm: 2 }); assert.deepEqual([c.feel, c.stress, c.sick, c.health], [3, true, false, 'weak']); assert.ok(c.note.length <= 300); assert.deepEqual(c.pain, { nacken: 2, fuss: 5 });
+  eq(summary.history.at(-1).check, 19); eq(summary.history.at(-2).check, null);
+  for (const scales of [{ energy: 3 }, { ...FIVE, sleep: 0 }, { ...FIVE, sleep: 2.5 }, { ...FIVE, drive: '' }]) eq((await s.post('/v1/checkin', { scales })).status, 400);
+  // Alte Einträge und alte App bleiben gültig
+  await s.storage.put('c:' + addDays(T, -1), { date: addDays(T, -1), sore: {}, pain: {}, feel: 1, alc: false, stress: false, sick: false, sleepEst: null });
+  eq((await s.get('/v1/summary')).status, 200); eq((await s.post('/v1/checkin', { feel: 3 })).data.checkin.feel, 3);
+  eq((await s.post('/v1/checkin', { scales: FIVE, health: 'sick' })).data.summary.recommendation.title, 'Krank – Pause');
+});
+await test('Plan an die Erholung anpassen', async () => {
+  const s = setup(); await s.get('/v1/summary');
+  const run = (zone, seconds) => [{ part: 'main', sport: 'run', repeat: 1, seconds, meters: 0, zone, rest: 0, text: '' }];
+  const put = p => s.storage.put('p:' + p.id, { name: 'Tempolauf', note: 'geheim', dur: 3600, dist: 0, sport: 'run', date: T, created: 1, steps: run(4, 3600), ...p });
+  await put({ id: 'a', ai: true });
+  const act = (action, id = 'a') => s.post('/v1/adapt', { id, action }), A = async () => (await s.get('/v1/summary')).data.adapt;
+  let a = await A(); eq(a.level, 0); assert.deepEqual(a.units[0].options, []); eq((await act('light')).status, 400); eq((await act('keep')).status, 400);
+  // Ein Anzeichen ändert nichts
+  a = (await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1 } })).data.summary.adapt; assert.deepEqual([a.level, a.units[0].options.length, a.signs.join()], [1, 0, 'feel']);
+  // Zwei Anzeichen: leichter oder verschieben
+  await s.post('/v1/checkin', { date: addDays(T, -1), scales: { ...FIVE, sleep: 2 } });
+  a = (await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } })).data.summary.adapt;
+  assert.deepEqual([a.level, a.units[0].options.map(o => o.action).join()], [2, 'light,move']); assert.ok(a.units[0].options[1].date > T);
+  // Behalten, wieder zeigen, übernehmen
+  a = (await act('keep')).data.summary.adapt; assert.deepEqual([a.units[0].kept, a.units[0].options.length], [true, 0]);
+  a = (await act('undo')).data.summary.adapt; eq(a.units[0].options.length, 2);
+  const res = (await act('light')).data.summary, day = res.calendar.flatMap(w => w.days).find(d => d.date === T);
+  assert.deepEqual([day.planned[0].dur, day.planned[0].orig.name, day.planned[0].orig.dur], [3000, 'Tempolauf', 3600]); assert.ok(day.planned[0].adapt.reasons.length === 2); eq(res.adapt.units[0].options.length, 0);
+  assert.ok(!JSON.stringify(s.storage.map.get('p:a')).includes('targets'));
+  // Krank geht auch nach dem Anpassen vor, Ruhetag zählt nicht zur Woche, Original kommt genau zurück
+  a = (await s.post('/v1/checkin', { scales: FIVE, health: 'sick' })).data.summary.adapt; assert.deepEqual(a.units[0].options, [{ action: 'rest' }]);
+  const off = (await act('rest')).data.summary, w = off.calendar.find(x => x.days.some(d => d.date === T)); eq(w.planTotal, 0); eq(w.days.find(d => d.date === T).planned[0].off, true); eq(off.adapt.units.length, 0);
+  assert.ok(JSON.stringify((await s.get('/v1/export')).data.plans).includes('orig'));
+  await act('undo'); assert.deepEqual(s.storage.map.get('p:a'), { name: 'Tempolauf', note: 'geheim', dur: 3600, dist: 0, sport: 'run', date: T, created: 1, steps: run(4, 3600), id: 'a', ai: true });
+  // Verschieben und danach von Hand ändern: Original bleibt
+  await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } }); await act('move');
+  const moved = s.storage.map.get('p:a'); assert.ok(moved.date > T); await s.post('/v1/plan', { ...moved, dur: 1800 }); eq(s.storage.map.get('p:a').orig.date, T);
+  // Schmerz unter 4: nur ein Hinweis. Ab 4: Pause
+  await put({ id: 'b' }); a = (await s.post('/v1/checkin', { scales: FIVE, pain: { knie: 2 } })).data.summary.adapt; eq(a.units.find(u => u.id === 'b').options.length, 0); assert.match(a.notes[0], /Knie.*Laufen/);
+  a = (await s.post('/v1/checkin', { scales: FIVE, pain: { knie: 4 } })).data.summary.adapt; eq(a.level, 4);
+  // Am Wettkampftag kein Vorschlag aus den Anzeichen
+  await s.post('/v1/checkin', { scales: { ...FIVE, energy: 1, sleep: 1 } }); await s.post('/v1/race', { date: T, type: 'sprint', name: 'Rennen' }); eq((await A()).units.find(u => u.id === 'b').options.length, 0);
+  for (const b of [{}, { id: 'gibtsnicht', action: 'rest' }, { id: 'b', action: 'quatsch' }]) eq((await s.post('/v1/adapt', b)).status, 400);
+});
+await test('KI erfährt nichts von Morgen-Check und Anpassung', async () => {
+  const s = setup(), ai = fakeAI(s); await s.get('/v1/summary');
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } });
+  await s.post('/v1/checkin', { scales: FIVE, health: 'sick', note: 'NOTIZ' }); await s.post('/v1/plan', { date: T, sport: 'run', dur: 3600, name: 'EIGEN' });
+  const id = [...s.storage.map.keys()].find(k => k.startsWith('p:')).slice(2); eq((await s.post('/v1/adapt', { id, action: 'rest' })).status, 200);
+  eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
+  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['krank', 'NOTIZ', 'EIGEN', 'reasons', 'orig', 'scales', 'ausgesetzt']) assert.ok(!sent.includes(t), t);
+  assert.ok(/bereits_geplant[^[]*\[\]/.test(sent));
+});
 await test('Gewicht und Ziele', async () => {
   const s = setup(); await s.get('/v1/summary');
   eq((await s.post('/v1/weight', { kg: 24 })).status, 400); eq((await s.post('/v1/weight', { kg: 'abc' })).status, 400);

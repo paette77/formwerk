@@ -100,6 +100,7 @@ fieldset { border: 0; padding: 0; margin: 0; min-width: 0; display: grid; gap: 8
 .phases { display: flex; gap: 2px; height: 22px; border-radius: 7px; overflow: hidden; } .phases i { min-width: 2px; }
 .key { width: 11px; height: 11px; border-radius: 4px; display: inline-block; margin-right: 9px; }
 .scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-size: 14px; white-space: nowrap; } th, td { text-align: right; padding: 8px 8px; border-bottom: 1px solid var(--line); } th:first-child, td:first-child { text-align: left; padding-left: 0; }
+.ends { margin-top: 6px; } .why { margin: 4px 0 0; padding-left: 20px; } .adapt, .orig { gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; } [data-sore] .item, [data-painrow] { margin-top: 12px; }
 summary { min-height: 44px; display: flex; align-items: center; justify-content: space-between; font-weight: 650; cursor: pointer; list-style: none; } summary::-webkit-details-marker { display: none; } summary::after { content: ''; width: 8px; height: 8px; border: solid var(--soft); border-width: 0 2px 2px 0; transform: rotate(45deg); flex: none; margin: 0 4px; } details[open] > summary::after { transform: rotate(-135deg); }
 .text { display: grid; gap: 10px; font-size: 15px; overflow-wrap: anywhere; } .text h3 { margin-top: 8px; } .text ul { margin: 0; padding-left: 20px; }
 

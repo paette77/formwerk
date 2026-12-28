@@ -362,6 +362,34 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await page.context().close();
 }
 
+// ---------- Morgen-Check ausfüllen und Plan anpassen ----------
+async function answer(page, o = {}) { for (const [k, v] of Object.entries({ energy: 4, sleep: 4, muscles: 4, calm: 4, drive: 4, ...o })) await page.check(`[name=q_${k}][value="${v}"]`); }
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark']]) {
+  if (!mine()) continue;
+  const s = setup({ iso: ISO, garmin: { acts: [] } }), page = await open(s, { width, theme }), tag = `anpassen-${width}`, plan = async () => Object.values((await s.get('/v1/export')).data.plans).find(p => p.id === 'hart');
+  const st = (part, repeat, seconds, zone, rest = 0) => ({ part, sport: 'run', repeat, seconds, meters: 0, zone, rest, text: '' });
+  for (const k of [...s.storage.map.keys()].filter(k => k.startsWith('p:'))) s.storage.map.delete(k);
+  await s.storage.put('p:hart', { id: 'hart', ai: true, created: 1, date: T, sport: 'run', name: 'Intervalle <b>', note: '', dist: 0, dur: 3720, steps: [st('warmup', 1, 900, 1), st('main', 5, 240, 5, 180), st('cooldown', 1, 900, 1)] });
+  await s.post('/v1/checkin', { date: addDays(T, -1), scales: { energy: 4, sleep: 2, muscles: 4, calm: 4, drive: 4 } });
+  await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=home]'); await step(`${tag}: ohne Anzeichen kein Vorschlag`, async () => assert.equal(await page.locator('[data-adapt]').count(), 0));
+  await page.click('#main [data-act=check]'); await answer(page, { energy: 1, sleep: 4 }); await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step(`${tag}: ein Anzeichen ist nur ein Hinweis`, async () => { await has(page, /Training wie geplant[^]*wenig Energie[^]*ändert deinen Plan nicht/); assert.equal(await page.locator('[data-adapt]').count(), 0); }); await inspect(page, `${tag}-hinweis`);
+  await page.click('#main [data-act=check]'); await page.check('[name=q_sleep][value="1"]'); await page.waitForTimeout(320); await inspect(page, `${tag}-check`); await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step(`${tag}: Vorschlag`, () => has(page, /Heute lieber locker[^]*Zwei Nächte[^]*Leichter:[^]*verschieben[^]*Wie geplant/)); await page.click('.adapt summary'); await inspect(page, `${tag}-vorschlag`);
+  page.net.fail = 'POST'; await page.click('[data-adapt=light]'); await step(`${tag}: Fehler sichtbar`, async () => { await page.waitForFunction(() => document.querySelector('#adapterr')?.textContent); assert.equal((await plan()).orig, undefined); }); page.net.fail = null;
+  await page.click('[data-adapt=keep]'); await step(`${tag}: Wie geplant`, () => page.waitForFunction(() => /Du trainierst wie geplant/.test(document.querySelector('#main').innerText))); await inspect(page, `${tag}-behalten`);
+  await page.click('[data-adapt=undo]'); await page.waitForSelector('[data-adapt=light]'); await page.click('[data-adapt=light]'); await page.waitForSelector('#main [data-adapt]', { state: 'detached' });
+  await step(`${tag}: angepasst`, async () => { await has(page, /Lockeres Laufen[^]*Geplant, angepasst/); assert.equal((await plan()).orig.name, 'Intervalle <b>'); }); await inspect(page, `${tag}-angepasst`);
+  await page.click('#main [data-plan=hart]'); await page.waitForTimeout(320); await step(`${tag}: Original sichtbar`, async () => assert.match(await page.innerText('#sheet'), /Ursprünglicher Plan[^]*Intervalle <b>[^]*Grund:/)); await inspect(page, `${tag}-original`);
+  await page.click('#sheet [data-adapt=undo]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: zurück`, async () => { const p = await plan(); assert.deepEqual([p.name, p.orig, p.adapt], ['Intervalle <b>', undefined, undefined]); });
+  await page.click('#main [data-act=check]'); await page.check('[name=health][value=sick]'); await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step(`${tag}: krank`, async () => { await has(page, /Heute lieber Pause[^]*krank gemeldet/); assert.equal(await page.locator('[data-adapt=light]').count(), 0); }); await inspect(page, `${tag}-krank`);
+  await page.click('[data-adapt=rest]'); await page.waitForFunction(() => /Ausgesetzt/.test(document.querySelector('#main').innerText)); await page.click('#tabs [data-tab=cal]'); await inspect(page, `${tag}-kalender`);
+  await page.click('#main [data-plan=hart]'); await page.waitForTimeout(320); await inspect(page, `${tag}-ausgesetzt`); await page.click('#sheet [data-act=close]');
+  await page.click('#tabs [data-tab=stats]'); await step(`${tag}: Kurve`, async () => { assert.equal(await page.locator('[data-chart=check]').count(), 1); }); await inspect(page, `${tag}-kurve`);
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Abläufe ----------
 if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });
@@ -373,14 +401,17 @@ if (mine()) {
   await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
   await step('Verbunden', () => has(page, /Gut erholt|Teilweise erholt|Wenig erholt/));
 
-  page.net.fail = 'POST'; await page.click('[data-act=allgood]');
-  await step('Alles gut: Fehler sichtbar', async () => { await page.waitForFunction(() => document.querySelector('#checkerr')?.textContent); assert.equal((await s.get('/v1/checkin')).data.checkin, null); });
-  await page.click('#main [data-act=check]'); await page.check('[name=pain_knie]'); await page.check('[name=sore_vorn][value="4"]'); await page.check('[name=feel][value="1"]');
+  await step('Kein Alles-gut-Knopf', async () => assert.equal(await page.locator('[data-act=allgood]').count(), 0));
+  await page.click('#main [data-act=check]'); await page.waitForTimeout(320); await inspect(page, 'check-leer'); await page.click('#check .btn.main');
+  await step('Morgen-Check: fehlende Antworten', async () => assert.match(await page.innerText('#sheet .error'), /Energie, Schlaf, Muskeln, Stress, Lust/));
+  await answer(page, { energy: 2, muscles: 3 }); await page.check('[name=pain_knie]'); await page.click('#check .btn.main');
+  await step('Morgen-Check: Schmerzstärke nötig', async () => assert.match(await page.innerText('#sheet .error'), /wie stark.*Knie/)); await inspect(page, 'check-schmerz');
+  page.net.fail = 'POST'; await page.check('[name=level_knie][value="3"]'); await page.check('[name=sore_vorn][value="4"]'); await page.fill('[name=note]', 'Test <b>');
   await page.click('#check .btn.main');
   await step('Morgen-Check: Eingabe bleibt bei Fehler', async () => { await page.waitForFunction(() => document.querySelector('#sheet .error')?.textContent); assert.ok(await page.isChecked('[name=pain_knie]')); });
   await inspect(page, 'check-fehler');
   page.net.fail = null; await page.click('#check .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
-  await step('Morgen-Check gespeichert', async () => { await has(page, /Morgen-Check: Muskelkater, Schmerz, schlapp/); const c = (await s.get('/v1/checkin')).data.checkin; assert.deepEqual([c.pain, c.sore, c.feel], [{ knie: 3 }, { vorn: 4 }, 1]); await has(page, /Schonen:.*Beine vorn/); });
+  await step('Morgen-Check gespeichert', async () => { await has(page, /Morgen-Check: 17 von 25 Punkten, Muskelkater, Schmerz/); const c = (await s.get('/v1/checkin')).data.checkin; assert.deepEqual([c.pain, c.sore, c.feel, c.scales, c.note], [{ knie: 3 }, { vorn: 4 }, 1, { energy: 2, sleep: 4, muscles: 3, calm: 4, drive: 4 }, 'Test <b>']); await has(page, /Schonen:.*Beine vorn/); });
   await inspect(page, 'nach-check');
 
   await page.click('#main [data-act=weight]'); await page.fill('[name=kg]', '12'); await page.click('#weight .btn.main'); await step('Gewicht zu klein', async () => assert.match(await page.innerText('#sheet .error'), /25 und 300/));
@@ -409,7 +440,7 @@ if (mine()) { // Offline mit alten Werten, falsches Passwort, ganz ohne Werte
   const s = await normal(), last = (await s.get('/v1/summary')).data;
   s.clock.now += 26 * 3600000;
   let page = await open(s, { width: 375, last }); page.net.down = true; await page.goto(HOME); await settle(page);
-  await step('Offline', async () => { await has(page, /Offline\. Du siehst die Werte von 10\. März/); await has(page, /Alles gut/); }); await inspect(page, 'zustand-offline'); await page.context().close();
+  await step('Offline', async () => { await has(page, /Offline\. Du siehst die Werte von 10\. März/); await has(page, /Morgen-Check/); }); await inspect(page, 'zustand-offline'); await page.context().close();
   page = await open(s, { width: 375 }); page.net.down = true; await page.goto(HOME); await settle(page); await step('Offline leer', () => has(page, /Offline/)); await inspect(page, 'zustand-offline-leer'); await page.context().close();
   s.env.APP_PASSWORD = 'geaendert'; page = await open(s, { width: 375, last }); await page.goto(HOME); await settle(page);
   await step('Passwort falsch', () => has(page, /Passwort stimmt nicht mehr/)); await inspect(page, 'zustand-passwort');
@@ -460,7 +491,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
     const c = (await page.context().cookies()).find(x => x.name === '__Host-formwerk'); assert.ok(c.httpOnly && c.secure && c.sameSite === 'Strict'); assert.ok(!seen.includes(c.value));
   });
   await page.reload(); await settle(page); await step('Eigene Adresse: bleibt angemeldet', () => has(page, /Erholung/)); await inspect(page, 'eigene-uebersicht');
-  await page.click('#main [data-act=allgood]'); await step('Eigene Adresse: Speichern geht', async () => { await page.waitForFunction(() => /Gespeichert/.test(document.querySelector('#toast').textContent)); assert.equal((await s.get('/v1/checkin')).data.checkin.feel, 2); });
+  await page.click('#main [data-act=check]'); await answer(page); await page.click('#check .btn.main'); await step('Eigene Adresse: Speichern geht', async () => { await page.waitForFunction(() => /Gespeichert/.test(document.querySelector('#toast').textContent)); assert.equal((await s.get('/v1/checkin')).data.checkin.feel, 2); });
   await page.click('#tabs [data-tab=more]'); await step('Eigene Adresse: Verbindung', async () => { await has(page, /Angemeldete Geräte: 1/); assert.ok(!/neue Adresse/.test(await page.innerText('#main'))); }); await inspect(page, 'eigene-mehr');
   await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, 'eigene-datenschutz'); await page.click('#sheet [data-act=close]');
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {

@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.7.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.8.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -27,7 +27,9 @@ const stamp = ms => {
   return d === isoToday() ? `${clock(ms)} Uhr` : `${dayText(d)}, ${clock(ms)} Uhr`;
 };
 
-const SPOTS = { schulter: 'Schulter', ellbogen: 'Ellbogen', knie: 'Knie', ruecken: 'Rücken', sonstiges: 'Sonstiges' };
+const SPOTS = { nacken: 'Nacken', schulter: 'Schulter', ellbogen: 'Ellbogen', ruecken: 'Rücken', huefte: 'Hüfte', knie: 'Knie', wade: 'Wade/Achillessehne', fuss: 'Fuß', sonstiges: 'Sonstiges' };
+// Fünf Fragen im Morgen-Check, 5 ist immer gut.
+const ASK = [['energy', 'Energie', 'Wie frisch bist du?', 'völlig erschöpft', 'voller Energie'], ['sleep', 'Schlaf', 'Wie gut hast du geschlafen?', 'sehr schlecht', 'sehr gut'], ['muscles', 'Muskeln', 'Wie fühlen sich deine Muskeln an?', 'sehr schwer', 'ganz locker'], ['calm', 'Stress', 'Wie angespannt bist du?', 'sehr gestresst', 'ganz entspannt'], ['drive', 'Lust', 'Wie gern willst du trainieren?', 'gar nicht', 'sehr gern']];
 const GROUPS = { brust: 'Brust', lat: 'Latissimus', trapez: 'Trapez', schultern: 'Schultern', bizeps: 'Bizeps', trizeps: 'Trizeps', griff: 'Unterarme', rumpf: 'Rumpf', vorn: 'Beine vorn', hinten: 'Po & Beinbeuger', waden: 'Waden' };
 const ICON = {
   cal: '<path d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 11h16M8 3v5M16 3v5"/>',
@@ -108,6 +110,7 @@ function spark(key) {
 const CHARTS = [
   { key: 'recovery', label: 'Erholung', unit: '', d: 0, fix: [0, 100] }, { key: 'hrv', label: 'HRV', unit: 'ms', d: 0 }, { key: 'rhr', label: 'Ruhepuls', unit: 'Schläge', d: 0 },
   { key: 'sleep', label: 'Schlaf', unit: 'h', d: 1 }, { key: 'load', label: 'Belastung', unit: '', d: 0, fix: [0, 100] }, { key: 'weight', label: 'Gewicht', unit: 'kg', d: 1 },
+  { key: 'check', label: 'Morgen-Check', unit: 'Punkte', d: 0, fix: [5, 25] },
 ];
 const CH = { w: 340, l: 34, r: 8, t: 8, b: 118, h: 138 };
 const chartX = n => i => CH.l + 4 + (n < 2 ? 0 : i * (CH.w - CH.l - CH.r - 8) / (n - 1));
@@ -119,7 +122,7 @@ function scale(c, real) {
   return c.d ? [lo, hi] : [Math.floor(lo), Math.ceil(hi)];
 }
 function chart(c) {
-  const rows = S.data.history.slice(-S.range), v = rows.map(h => h[c.key]), real = v.filter(n => n !== null);
+  const rows = S.data.history.slice(-S.range), v = rows.map(h => h[c.key] ?? null), real = v.filter(n => n !== null);
   const avg = real.length ? real.reduce((a, b) => a + b, 0) / real.length : null;
   const info = avg === null ? 'Noch keine Werte' : `Schnitt ${num(avg, c.d)}${c.unit ? ' ' + c.unit : ''}`;
   let svg = '';
@@ -142,7 +145,7 @@ function probe(e) {
   const c = CHARTS.find(k => k.key === svg.dataset.chart), rows = S.data.history.slice(-S.range), box = svg.getBoundingClientRect();
   const x = chartX(rows.length), want = (e.clientX - box.left) / box.width * CH.w;
   let best = -1;
-  rows.forEach((r, i) => { if (r[c.key] !== null && (best < 0 || Math.abs(x(i) - want) < Math.abs(x(best) - want))) best = i; });
+  rows.forEach((r, i) => { if ((r[c.key] ?? null) !== null && (best < 0 || Math.abs(x(i) - want) < Math.abs(x(best) - want))) best = i; });
   if (best < 0) return;
   const v = rows[best][c.key], [lo, hi] = scale(c, rows.map(r => r[c.key]).filter(n => n !== null)), y = CH.b - (v - lo) / (hi - lo) * (CH.b - CH.t);
   svg.querySelector('.mark').innerHTML = `<line class="cross" x1="${x(best)}" x2="${x(best)}" y1="${CH.t}" y2="${CH.b}"/><circle class="hit" cx="${x(best)}" cy="${y}" r="5"/>`;
@@ -201,16 +204,17 @@ function banner() {
 const checkOpen = () => S.data.today !== isoToday() || !S.data.checkin;
 function checkText(c) {
   const list = [];
-  if (c.sick) list.push('krank');
+  if (c.scales) list.push(`${ASK.reduce((n, [k]) => n + c.scales[k], 0)} von 25 Punkten`);
+  if (c.sick) list.push('krank'); else if (c.health === 'weak') list.push('leicht angeschlagen');
   if (Object.keys(c.sore).length) list.push('Muskelkater');
   if (Object.keys(c.pain).length) list.push('Schmerz');
-  if (c.feel !== 2) list.push(c.feel === 3 ? 'fit' : 'schlapp');
-  if (c.alc) list.push('Alkohol'); if (c.stress) list.push('Stress');
+  if (!c.scales && c.feel !== 2) list.push(c.feel === 3 ? 'fit' : 'schlapp');
+  if (c.alc) list.push('Alkohol'); if (c.stress && !c.scales) list.push('Stress');
   if (c.sleepEst) list.push(`Schlaf ${num(c.sleepEst.h, 1)} h`);
   return list.join(', ') || 'Alles gut';
 }
 const checkCard = () => (checkOpen()
-  ? card(`<div class="stack"><div><h2>Morgen-Check</h2><p class="soft small">Wie fühlst du dich heute?</p></div><button class="btn main" data-act="allgood">Alles gut</button><button class="btn" data-act="check">Etwas angeben</button><p class="error" id="checkerr" role="alert"></p></div>`)
+  ? card('<div class="stack"><div><h2>Morgen-Check</h2><p class="soft small">Fünf kurze Fragen, etwa eine halbe Minute.</p></div><button class="btn main" data-act="check">Ausfüllen</button></div>')
   : '');
 const checkLine = () => (checkOpen() ? '' : card(`<div class="row"><p class="names"><span class="soft">Morgen-Check:</span> ${esc(checkText(S.data.checkin))}</p><button class="link" data-act="check">Ändern</button></div>`));
 
@@ -233,8 +237,34 @@ function ring() {
 function advice() {
   const r = S.data.recommendation;
   const li = (label, list) => (list.length ? `<p class="small names"><span class="soft">${label}:</span> ${esc(list.join(', '))}</p>` : '');
-  return card(`<div class="stack"><div><p class="soft small">Heute</p><p class="big">${esc(r.title)}</p></div><p>${esc(r.text)}</p>${li('Gut', r.good)}${li('Schonen', r.tired)}${r.notes.slice(0, 2).map(n => `<p class="banner info">${esc(n)}</p>`).join('')}</div>`);
+  return card(`<div class="stack"><div><p class="soft small">Krafttraining heute</p><p class="big">${esc(r.title)}</p></div><p>${esc(r.text)}</p>${li('Gut', r.good)}${li('Schonen', r.tired)}${r.notes.slice(0, 2).map(n => `<p class="banner info">${esc(n)}</p>`).join('')}</div>`);
 }
+// Vorschlag für heute. Der Server rechnet, übernommen wird erst nach einem Tipp.
+const ADAPT = { light: 'Leichter', rest: 'Ruhetag', short: 'Kurz und sehr locker', move: 'Verschieben' };
+function adaptCard() {
+  const a = S.data.adapt;
+  if (!a || S.data.today !== isoToday()) return '';
+  const notes = a.notes.map(n => `<p class="banner info">${esc(n)}</p>`).join('');
+  const open = a.units.filter(u => u.options.length), kept = a.units.filter(u => u.kept);
+  if (!open.length) {
+    const keptLine = kept.map(u => `<div class="row"><p class="small">${esc(planName(findPlan(u.id)))}: Du trainierst wie geplant.</p><button class="link" data-adapt="undo" data-id="${esc(u.id)}">Vorschlag zeigen</button></div>`).join('');
+    const hint = a.level === 1 && a.units.length ? `<div><h2>Training wie geplant</h2><p class="soft small">Ein Anzeichen: ${esc(a.reasons[0])}. Das allein ändert deinen Plan nicht.</p></div>` : '';
+    return hint || keptLine || notes ? card(`<div class="stack">${hint}${keptLine}${notes}<p class="error" id="adapterr" role="alert"></p></div>`) : '';
+  }
+  const top = Math.max(...open.map(u => u.level));
+  const reasons = [...new Set(open.flatMap(u => u.reasons))];
+  const rows = open.map(u => {
+    const p = findPlan(u.id), id = esc(u.id);
+    const say = o => (o.action === 'move' ? `Auf ${dayText(o.date, { weekday: 'long' })} verschieben` : o.unit ? `${ADAPT[o.action]}: ${info(sportKey(o.unit.sport), o.unit) || esc(o.unit.name)}` : ADAPT[o.action]);
+    const more = u.options.filter(o => o.unit).map(o => `<details><summary class="small">Was heißt „${ADAPT[o.action]}“?</summary><p class="small">${esc(o.unit.note)}</p>${hasDetail(o.unit) ? detail(o.unit) : ''}</details>`).join('');
+    return `<div class="stack adapt"><p><span class="soft small">Geplant:</span> <b class="names">${esc(planName(p))}</b>${p && info(sportKey(p.sport), p) ? ` <span class="soft small">${info(sportKey(p.sport), p)}</span>` : ''}</p>
+      ${u.options.map((o, i) => `<button class="btn ${i ? '' : 'main'}" data-adapt="${o.action}" data-id="${id}">${say(o)}</button>`).join('')}<button class="btn" data-adapt="keep" data-id="${id}">Wie geplant</button>${more}</div>`;
+  }).join('');
+  return card(`<div class="stack"><div><h2>${top >= 3 ? 'Heute lieber Pause' : 'Heute lieber locker'}</h2><p class="soft small">Mein Vorschlag, du entscheidest.${checkOpen() ? ' Noch ohne deinen Morgen-Check.' : ''}</p></div><div><p class="small"><b>Grund</b></p><ul class="why">${reasons.map(t => `<li class="small">${esc(t)}</li>`).join('')}</ul></div>${rows}${notes}<p class="error" id="adapterr" role="alert"></p></div>`);
+}
+const planName = p => (p ? p.name || sportName(p) : 'Einheit');
+const adaptPlan = (b, action, id) => submit(b, $('#sheet:not([hidden]) .error') || $('#adapterr'), () => post('/v1/adapt', { id, action }, { keep: 'Bleibt wie geplant', undo: 'Zurück zum Original' }[action] || 'Übernommen'));
+
 function tiles() {
   const { sleep, vitals, load: l } = S.data;
   const t = (tab, label, value, unit, sub, key) => `<button class="card tile" data-tab="${tab}"><span class="soft small">${label}</span><strong>${value}${value === '–' ? '' : `<small>${unit}</small>`}</strong><span class="soft small">${sub}</span>${spark(key)}</button>`;
@@ -271,7 +301,8 @@ function unit(u) {
 // Geplant, aber (noch) nicht trainiert.
 function planned(p) {
   const sport = sportKey(p.sport);
-  return `<li><button class="unit plan ${p.missed ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" draggable="true">${lines(sport, p.name, info(sport, p), p.missed ? 'Nicht gemacht' : 'Geplant')}</button></li>`;
+  const state = p.off ? 'Ausgesetzt' : p.missed ? 'Nicht gemacht' : p.orig ? (p.orig.date !== p.date ? `Geplant, verschoben von ${dayText(p.orig.date, { weekday: 'long' })}` : 'Geplant, angepasst') : 'Geplant';
+  return `<li><button class="unit plan ${p.missed || p.off ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" ${p.off ? '' : 'draggable="true"'}>${lines(sport, p.name, info(sport, p), state)}</button></li>`;
 }
 const allDays = () => (S.data.calendar || []).flatMap(w => w.days);
 function findPlan(id) {
@@ -439,9 +470,16 @@ function detail(p) {
     ${ex.length ? `<h3>Übungen</h3><ul>${ex.map(e => `<li><b>${esc(e.name)}</b><span class="small">${e.sets} ${e.sets === 1 ? 'Satz' : 'Sätze'}${e.reps ? `, je ${esc(e.reps)}` : ''}</span><span class="soft small">${[e.reserve !== null ? `aufhören, wenn noch ${e.reserve} gehen würden` : '', e.rest ? `${amount(e.rest)} Pause` : ''].filter(Boolean).join(' · ')}</span></li>`).join('')}</ul>` : ''}
     ${need ? '<p class="soft small">Deine eigenen Werte zu den Zonen erscheinen, sobald du unter „Mehr“ deine Leistungswerte einträgst.</p>' : ''}</div>`;
 }
+// Was ursprünglich geplant war und warum es geändert wurde.
+function origBlock(p) {
+  if (!p.orig) return '';
+  const o = p.orig, sport = sportKey(o.sport), why = p.adapt?.reasons || [];
+  return `<div class="stack orig"><h3>Ursprünglicher Plan</h3><p>${esc(planName(o))} <span class="soft small">${[dayText(o.date, { weekday: 'long', day: 'numeric', month: 'short' }), info(sport, o)].filter(Boolean).join(' · ')}</span></p>${!p.off && hasDetail(o) ? `<details><summary class="small">Ablauf im Original</summary>${detail(o)}</details>` : ''}
+    ${why.length ? `<p class="soft small">Geändert am ${dayText(p.adapt.date)}, Grund: ${why.map(esc).join('; ')}.</p>` : ''}${p.date >= S.data.today ? `${ERR}<button class="btn" data-adapt="undo" data-id="${esc(p.id)}">Zurück zum Original</button>` : ''}</div>`;
+}
 function unitSheet(p) {
   const sport = sportKey(p.sport);
-  openSheet(esc(p.name || SPORTS[sport]), `<div class="stack"><p class="soft">${sportName(p)} · ${dayText(p.date, { weekday: 'long', day: 'numeric', month: 'long' })}${info(sport, p) ? ` · ${info(sport, p)}` : ''}</p>${p.note ? `<p>${esc(p.note)}</p>` : ''}${detail(p)}<button class="btn" data-plan-edit="${esc(p.id)}">Ändern oder verschieben</button></div>`);
+  openSheet(esc(p.name || SPORTS[sport]), `<div class="stack"><p class="soft">${sportName(p)} · ${dayText(p.date, { weekday: 'long', day: 'numeric', month: 'long' })}${info(sport, p) ? ` · ${info(sport, p)}` : ''}</p>${p.off ? '<p><b>Ausgesetzt</b></p>' : ''}${p.note ? `<p>${esc(p.note)}</p>` : ''}${detail(p)}${origBlock(p)}<button class="btn" data-plan-edit="${esc(p.id)}">${p.off ? 'Ändern und wieder einplanen' : 'Ändern oder verschieben'}</button></div>`);
 }
 
 // ---------- KI-Trainingsplan ----------
@@ -602,7 +640,7 @@ async function movePlan(id, date) {
 // ---------- Reiter ----------
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : calendarView()); },
-  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + draftCard() + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
+  home() { return head('Übersicht', stand()) + banner() + checkCard() + ring() + (S.data.recovery.status === 'nodata' ? '' : advice()) + adaptCard() + draftCard() + todayPlan() + raceCard() + tiles() + week() + muscles() + weight() + checkLine(); },
   stats() {
     const rows = S.data.history.slice(-S.range).reverse();
     return head('Analyse', stand()) + banner()
@@ -644,6 +682,8 @@ const views = {
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung von Formwerk. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p>
+        <h3>Morgen-Check</h3><p>Fünf Fragen mit je 1 bis 5 Punkten, zusammen höchstens 25. Fragen dieser Art werden bei Sportlern häufig verwendet, wie eng sie mit der Belastung zusammenhängen, ist aber uneinheitlich (Übersicht: doi.org/10.4085/1062-6050-0528.19).</p>
+        <h3>Vorschlag für heute</h3><p>Es gibt vier mögliche Anzeichen: HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich (zählen zusammen nur als eines), zwei schlechte Nächte hintereinander, dein Morgen-Check und deutlich mehr Belastung als gewohnt. Eines allein ändert nichts, bei zweien kommt eine leichtere Einheit, ab dreien eine Pause. „Angeschlagen“ reicht für eine leichtere Einheit, „krank“ oder Schmerzen ab Stärke 4 für eine Pause. Diese Grenzen sind eine Annahme.</p><p>Training nach mehreren Erholungswerten brachte Freizeitläufern in einer kleinen Studie mehr als ein fester Plan (doi.org/10.1249/MSS.0000000000002968). Nach der HRV allein war der Vorteil klein und nicht gesichert (doi.org/10.1016/j.jsams.2021.04.012).</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
         <p>Formwerk ist kein Medizinprodukt und stellt keine Diagnosen.</p></div></details>`)
@@ -714,17 +754,21 @@ const ERR = '<p class="error" role="alert"></p>';
 const sheetErr = () => $('#sheet .error');
 
 function checkSheet() {
-  const c = (!checkOpen() && S.data.checkin) || { sore: {}, pain: {}, feel: 2 };
+  const c = (!checkOpen() && S.data.checkin) || { sore: {}, pain: {} };
   const radio = (name, opts, cur) => `<div class="seg">${opts.map(([v, l, a]) => `<label ${a ? `aria-label="${a}"` : ''}><input type="radio" name="${name}" value="${v}" ${String(cur) === String(v) ? 'checked' : ''}>${l}</label>`).join('')}</div>`;
   const chip = (name, label, on) => `<label class="chip"><input type="checkbox" name="${name}" ${on ? 'checked' : ''}>${label}</label>`;
-  const { missing, partial } = S.data.recovery, est = c.sleepEst;
+  const { missing, partial } = S.data.recovery, est = c.sleepEst, health = c.sick ? 'sick' : c.health || 'ok';
   const own = S.data.today === isoToday() && (['notWorn', 'notDetected'].includes(missing) || partial || est);
+  const one = [1, 2, 3, 4, 5].map(n => [n, n]);
   openSheet('Morgen-Check', `<form id="check" class="stack" style="gap:22px">
-    ${own ? `<fieldset><legend>Wie lange hast du geschlafen?</legend><label class="field"><input name="h" type="text" inputmode="decimal" placeholder="z. B. 7,5 Stunden" aria-label="Stunden geschlafen" value="${est ? num(est.h, 1) : ''}"></label>${radio('q', [['schlecht', 'schlecht'], ['okay', 'okay'], ['gut', 'gut']], est?.q || 'okay')}</fieldset>` : ''}
-    <fieldset><legend>Wie fühlst du dich?</legend>${radio('feel', [[1, 'schlapp'], [2, 'normal'], [3, 'fit']], c.feel)}</fieldset>
-    <fieldset><legend>Trifft etwas zu?</legend><div class="chips">${chip('alc', 'Alkohol gestern', c.alc)}${chip('stress', 'Viel Stress', c.stress)}${chip('sick', 'Ich bin krank', c.sick)}</div></fieldset>
-    <fieldset><legend>Schmerzen?</legend><div class="chips">${Object.entries(SPOTS).map(([k, l]) => chip('pain_' + k, l, c.pain[k])).join('')}</div></fieldset>
-    <fieldset><legend>Muskelkater (0 = keiner, 5 = stark)</legend>${Object.entries(GROUPS).map(([k, l]) => `<div class="item" role="radiogroup" aria-label="${esc(l)}"><span class="small">${esc(l)}</span>${radio('sore_' + k, [0, 1, 2, 3, 4, 5].map(n => [n, n]), c.sore[k] || 0)}</div>`).join('')}</fieldset>
+    ${ASK.map(([k, label, q, low, high]) => `<fieldset><legend><b>${label}:</b> ${q}</legend>${radio('q_' + k, [1, 2, 3, 4, 5].map(n => [n, n, n === 1 ? `1, ${low}` : n === 5 ? `5, ${high}` : '']), c.scales?.[k])}<div class="row ends soft small" aria-hidden="true"><span>${low}</span><span>${high}</span></div></fieldset>`).join('')}
+    ${own ? `<label class="field">Wie viele Stunden hast du geschlafen?<input name="h" type="text" inputmode="decimal" autocomplete="off" placeholder="z. B. 7,5" value="${est ? num(est.h, 1) : ''}"></label>` : ''}
+    <fieldset><legend>Bist du gesund?</legend>${radio('health', [['ok', 'gesund'], ['weak', 'angeschlagen'], ['sick', 'krank']], health)}</fieldset>
+    <fieldset><legend>Gestern</legend><div class="chips">${chip('alc', 'Alkohol getrunken', c.alc)}</div></fieldset>
+    <fieldset><legend>Schmerzen?</legend><div class="chips">${Object.entries(SPOTS).map(([k, l]) => chip('pain_' + k, l, c.pain[k])).join('')}</div>
+      ${Object.entries(SPOTS).map(([k, l]) => `<div class="item" data-painrow="${k}" role="radiogroup" aria-label="Wie stark: ${l}" ${c.pain[k] ? '' : 'hidden'}><span class="small">${l}: 1 = leicht, 5 = sehr stark</span>${radio('level_' + k, one, c.pain[k])}</div>`).join('')}</fieldset>
+    <details data-sore ${Object.keys(c.sore).length || c.scales?.muscles <= 3 ? 'open' : ''}><summary>Muskelkater genauer angeben</summary><p class="soft small">0 = keiner, 5 = stark</p>${Object.entries(GROUPS).map(([k, l]) => `<div class="item" role="radiogroup" aria-label="${esc(l)}"><span class="small">${esc(l)}</span>${radio('sore_' + k, [0, 1, 2, 3, 4, 5].map(n => [n, n]), c.sore[k] || 0)}</div>`).join('')}</details>
+    <label class="field">Notiz (freiwillig)<textarea name="note" rows="2" maxlength="300">${esc(c.note || '')}</textarea></label>
     <div class="foot">${ERR}<button class="btn main">Speichern</button></div></form>`);
 }
 const decimal = v => { const t = String(v).trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
@@ -752,15 +796,23 @@ const forms = {
     }
   },
   async check(f, btn) {
-    const d = new FormData(f), sore = {}, pain = {};
-    for (const [k, v] of d) { if (k.startsWith('sore_') && +v) sore[k.slice(5)] = +v; if (k.startsWith('pain_')) pain[k.slice(5)] = 3; }
+    const d = new FormData(f), sore = {}, pain = {}, stop = t => { sheetErr().textContent = t; };
+    const miss = ASK.filter(([k]) => !d.get('q_' + k)).map(a => a[1]);
+    if (miss.length) return stop(`Es fehlt noch: ${miss.join(', ')}.`);
+    const scales = Object.fromEntries(ASK.map(([k]) => [k, +d.get('q_' + k)]));
+    for (const [k, v] of d) if (k.startsWith('sore_') && +v) sore[k.slice(5)] = +v;
+    for (const k of Object.keys(SPOTS)) {
+      if (!d.has('pain_' + k)) continue;
+      if (!d.get('level_' + k)) return stop(`Bitte gib an, wie stark der Schmerz ist: ${SPOTS[k]}.`);
+      pain[k] = +d.get('level_' + k);
+    }
     let sleepEst = null;
     if (d.get('h')?.trim()) {
       const h = decimal(d.get('h'));
-      if (!(h >= 0 && h <= 16)) { sheetErr().textContent = 'Bitte die Stunden als Zahl angeben, zum Beispiel 7,5.'; return; }
-      sleepEst = { h, q: d.get('q') };
+      if (!(h >= 0 && h <= 16)) return stop('Bitte die Stunden als Zahl angeben, zum Beispiel 7,5.');
+      sleepEst = { h, q: scales.sleep <= 2 ? 'schlecht' : scales.sleep === 3 ? 'okay' : 'gut' };
     }
-    if (await submit(btn, sheetErr(), () => sendCheck({ sore, pain, feel: +d.get('feel'), alc: d.has('alc'), stress: d.has('stress'), sick: d.has('sick'), sleepEst }))) closeSheet();
+    if (await submit(btn, sheetErr(), () => sendCheck({ scales, sore, pain, alc: d.has('alc'), health: d.get('health'), note: d.get('note'), sleepEst }))) closeSheet();
   },
   async goal(f, btn) {
     const d = new FormData(f), focus = Object.fromEntries(TRI.map(s => [s, Number(d.get('f_' + s).trim() || 0)]));
@@ -866,9 +918,9 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
-  <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Alkohol am Vortag, Notiz), Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung eine leichtere Einheit vorzuschlagen. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
+  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
@@ -878,7 +930,6 @@ const PRIVACY = `<div class="text">
 let exportFile = null;
 const actions = {
   close: closeSheet, reload: () => load(true), check: checkSheet, reconnect: () => { S.pass = null; render(); },
-  allgood: b => submit(b, $('#checkerr'), () => sendCheck({ feel: 2 })),
   why() {
     const r = S.data.recovery, b = S.data.bodyBattery;
     const parts = r.parts.map(p => `<div class="item"><div class="row"><h3>${esc(p.label)}</h3><span class="soft small">${p.points} Punkte, zählt ${p.weight} %</span></div>${bar(p.points)}<p class="small">${esc(p.text)}</p></div>`).join('');
@@ -936,8 +987,9 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.tab) { S.tab = d.tab; render(); scrollTo(0, 0); }
+  else if (d.adapt) adaptPlan(b, d.adapt, d.id).then(ok => { if (ok && !$('#sheet').hidden) closeSheet(); });
   else if (d.planNew) planSheet({ date: d.planNew });
-  else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) ? unitSheet : planSheet)(p); }
+  else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) || p.orig ? unitSheet : planSheet)(p); }
   else if (d.planEdit) { const p = findPlan(d.planEdit); if (p) planSheet(p); }
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
@@ -962,6 +1014,8 @@ document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[
 document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
 document.addEventListener('dragend', () => { dragId = null; });
 document.addEventListener('change', e => {
+  if (e.target.name === 'q_muscles' && +e.target.value <= 3) $('#sheet [data-sore]').open = true;
+  if (e.target.name?.startsWith('pain_')) $(`#sheet [data-painrow="${e.target.name.slice(5)}"]`).hidden = !e.target.checked;
   if (e.target.name === 'weak' || e.target.name === 'strong') { const f = e.target.form, v = suggestFocus(f.weak.value, f.strong.value); TRI.forEach(s => { f['f_' + s].value = v[s]; }); }
   if (e.target.name === 'type') { const f = e.target.form, v = f.peak.value.trim(); if (!v || Object.values(RACES).some(r => String(r[1]) === v)) f.peak.value = RACES[e.target.value][1]; } if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
 

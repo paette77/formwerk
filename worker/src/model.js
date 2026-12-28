@@ -1,6 +1,7 @@
 // Rechenmodell: nur reine Funktionen, kein Speicher, kein Netz.
 import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
+import { adaptPlan } from './adapt.js';
 
 // ---------- Datum und Zeit ----------
 // Tage werden immer auf dem Datumstext mit 12 Uhr UTC gerechnet, damit die Sommerzeit nichts verschiebt.
@@ -278,6 +279,41 @@ export function formCurve(trimpOf, today, firstDate, show = 90) {
   return out.slice(-show);
 }
 
+// ---------- Morgen-Check und Anzeichen für schlechte Erholung ----------
+// Fünf Fragen von 1 (schlecht) bis 5 (gut), zusammen 5 bis 25 Punkte. Ältere Einträge haben nur „feel“.
+export const SCALES = ['energy', 'sleep', 'muscles', 'calm', 'drive'];
+export const checkScore = c => (c?.scales ? SCALES.reduce((n, k) => n + c.scales[k], 0) : null);
+
+const SIGN_Z = -0.5; // Annahme: halbe übliche Schwankung
+// Mittlere Nacht (Median, damit eine einzelne Nacht nichts auslöst) der letzten 7 Tage gegen die 30 Tage davor. HRV zählt doppelt so viel wie der Ruhepuls, wie beim Erholungswert.
+export function nightTrend(days, today, checks = {}) {
+  const base = baseline(days, addDays(today, -6), checks), hrv = [], rhr = [];
+  for (let i = 0; i < 7; i++) {
+    const d = days[addDays(today, -i)];
+    if (!hasNight(d)) continue;
+    if (isNum(d.hrv)) hrv.push(Math.log(d.hrv));
+    if (isNum(d.rhr)) rhr.push(d.rhr);
+  }
+  const z = [];
+  if (hrv.length >= 4 && base.hrv?.n >= 10) z.push([2, (median(hrv) - base.hrv.mean) / base.hrv.sd]);
+  if (rhr.length >= 4 && base.rhr?.n >= 10) z.push([1, (base.rhr.mean - median(rhr)) / base.rhr.sd]);
+  return z.length ? z.reduce((s, [w, v]) => s + w * v, 0) / z.reduce((s, [w]) => s + w, 0) : null;
+}
+// Vier mögliche Anzeichen. Nachtwerte zählen zusammen nur als eines.
+export function badSigns({ days, checks = {}, today, share, ratioHigh }) {
+  const out = [], c = checks[today], add = (key, text) => out.push({ key, text });
+  const trend = nightTrend(days, today, checks);
+  if (trend !== null && trend <= SIGN_Z) add('night', 'HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich');
+  const badNight = date => { const s = share(date); return (isNum(s) && s < 0.75) || checks[date]?.scales?.sleep <= 2; };
+  if (badNight(today) && badNight(addDays(today, -1))) add('sleep', 'Zwei Nächte hintereinander zu kurz oder schlecht geschlafen');
+  const score = checkScore(c), before = [];
+  for (let i = 1; i <= 60; i++) { const old = checks[addDays(today, -i)], v = checkScore(old); if (v !== null && !old.sick) before.push(v); }
+  if (c?.scales ? c.scales.energy <= 2 : c?.feel === 1) add('feel', 'Du hast heute wenig Energie');
+  else if (score !== null && before.length >= 14 && score <= mean(before) - Math.max(3, sd(before))) add('feel', 'Dein Morgen-Check liegt deutlich unter deinem Schnitt');
+  if (ratioHigh) add('load', 'In den letzten 7 Tagen deutlich mehr Belastung als gewohnt');
+  return out;
+}
+
 // ---------- Muskeln ----------
 export const TAU = {
   quads: 40, hams: 40, lowback: 40, glutes: 36, chest: 32, lats: 30, upperback: 30, fdelt: 26,
@@ -297,10 +333,14 @@ export const GROUPS = {
   waden: { label: 'Waden', muscles: ['calves'] },
 };
 export const PAIN = {
+  nacken: { label: 'Nacken', groups: ['trapez'] },
   schulter: { label: 'Schulter', groups: ['schultern', 'brust'] },
   ellbogen: { label: 'Ellbogen', groups: ['bizeps', 'trizeps', 'griff'] },
   knie: { label: 'Knie', groups: ['vorn'] },
   ruecken: { label: 'Rücken', groups: ['lat', 'trapez', 'rumpf', 'hinten'] },
+  huefte: { label: 'Hüfte', groups: ['hinten'] },
+  wade: { label: 'Wade/Achillessehne', groups: ['waden'] },
+  fuss: { label: 'Fuß', groups: ['waden'] },
   sonstiges: { label: 'Sonstiges', groups: [] },
 };
 const SPORT_STIM = {
@@ -393,6 +433,7 @@ export function recommend(x) {
     if (check?.feel === 3 && level === 'light') level = 'full';
     if (check?.feel === 1 && level === 'full') level = 'light';
   }
+  if (check?.health === 'weak') { if (level === 'full') level = 'light'; notes.push('Du bist leicht angeschlagen: heute lieber weniger.'); }
   if (check?.alc) notes.push('Alkohol gestern: heute nicht steigern.');
   if (check?.stress) notes.push('Viel Stress: Pausen zwischen den Sätzen ruhig länger machen.');
   if (comeback) return done('return', 'Wiedereinstieg', 'Die letzte Krafteinheit ist länger her. Mach etwa zwei Drittel der Sätze.');
@@ -479,6 +520,7 @@ function matchPlans(units, plans, date, today, sums) {
   };
   const pairs = [];
   list.forEach((p, i) => {
+    if (p.off) return; // heute ausgesetzt: bleibt sichtbar, zählt aber nicht
     (sums[p.sport] || sums.other).plan += p.dur || 0;
     for (const u of units) if (u.sport === p.sport) pairs.push({ u, p, i, gap: gap(u, p) });
   });
@@ -487,11 +529,11 @@ function matchPlans(units, plans, date, today, sums) {
   for (const { u, p } of pairs) if (!u.plan && !done.has(p)) { u.plan = p; done.add(p); }
   // Koppeltraining, das die Uhr als zwei Einheiten gespeichert hat: Rad und Laufen vom selben Tag erfüllen es zusammen.
   for (const p of list) {
-    if (p.sport !== 'multi' || done.has(p) || !p.steps?.length) continue;
+    if (p.off || p.sport !== 'multi' || done.has(p) || !p.steps?.length) continue;
     const both = ['ride', 'run'].map(s => units.find(u => u.sport === s && !u.plan));
     if (both.every(Boolean)) { for (const u of both) u.plan = p; done.add(p); }
   }
-  return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today }));
+  return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today && !p.off }));
 }
 
 // ---------- Saisonplan ----------
@@ -623,11 +665,18 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
       sleep: hasSleep(d) ? Math.round(d.sleep.total / 36) / 100 : null,
       load: known ? round(loadScore(trimpOf(date))) : null,
       weight: kg === null ? null : round1(kg),
+      check: checkScore(checks[date]),
     });
   }
 
+  const z = zones(profile?.perf);
+  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), today, tz });
   return {
     today,
+    adapt: adaptPlan({
+      signs: badSigns({ days, checks, today, share, ratioHigh: high }), check, recommendation, plans, week: cal.find(w => w.monday === monday),
+      today, time: profile?.time, races, zones: z, painLabels: Object.fromEntries(Object.entries(PAIN).map(([k, p]) => [k, p.label])),
+    }),
     recovery: rec,
     recommendation,
     muscles: groups,
@@ -646,8 +695,8 @@ export function buildSummary({ days = {}, acts = {}, sessions = [], plans = [], 
     checkin: check,
     history,
     profile: profile || null,
-    zones: zones(profile?.perf),
+    zones: z,
     form: formCurve(trimpOf, today, firstDate),
-    ...(cal => ({ calendar: cal, season: season({ races, targets, cal, today, time: profile?.time }) }))(calendar({ acts, sessions, plans: plans.map(p => withTargets(p, zones(profile?.perf))), today, tz })),
+    calendar: cal, season: season({ races, targets, cal, today, time: profile?.time }),
   };
 }
