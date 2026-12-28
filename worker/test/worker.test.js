@@ -607,6 +607,20 @@ await test('KI-Coach: Krafteinheiten, Beschwerden, neue Übungen', async () => {
   ai.checkFails = false; ai.full = false; n = ai.calls.length; s.later(DAY); r = await draft({ focus, note, noteOk: true }); eq(ai.calls.length, n + 1); assert.match(r.data.hints.join(), /ging deshalb nicht/);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
+await test('KI-Plan entfernen: nur offene KI-Einheiten ab heute', async () => {
+  const s = setup(), T = '2026-03-10', at = d => new Date(Date.parse(T + 'T12:00:00Z') + d * 864e5).toISOString().slice(0, 10), names = () => [...s.storage.map].filter(([k]) => k.startsWith('p:')).map(([, p]) => p.name).sort();
+  const put = (id, date, o) => s.storage.put('p:' + id, { id, date, sport: 'run', name: id, note: '', dur: 3600, dist: 0, created: 1, ...o }), info = async () => (await s.get('/v1/summary')).data.status.aiPlan;
+  assert.deepEqual(await info(), { n: 0, from: null, to: null }); eq((await s.post('/v1/ai-clear', {})).data.removed, 0);
+  const steps = [{ part: 'main', repeat: 1, seconds: 3600, meters: 0, rest: 0, zone: 2, text: '' }];
+  await put('gestern', at(-1), { ai: true }); await put('heute', T, { ai: true }); await put('fern', at(40), { ai: true, steps }); await put('eigen', at(1), {}); await put('frueher', at(2), { steps }); await put('eigenleichter', at(3), { steps, orig: { dur: 3600 } }); await put('aus', at(4), { ai: true, off: true });
+  await put('kraft', T, { ai: true, sport: 'strength' }); await s.post('/v1/sessions', { sessions: [{ id: 'fw-1', date: T, start: Date.parse(T + 'T05:00:00Z'), duration: 3000, unit: 'kraft', exercises: [{ name: 'Kniebeuge', sets: [{ reps: 8 }], muscles: { primary: ['quads'], secondary: [] } }] }] });
+  // Von Hand verschoben: zählt für die nächste KI-Planung als eigene Einheit, gehört aber weiter zum KI-Plan.
+  await put('verschoben', at(5), { ai: true }); eq((await s.post('/v1/plan', { id: 'verschoben', date: at(6), sport: 'run', name: 'verschoben', dur: 3600 })).status, 200); await s.post('/v1/plan', { id: 'verschoben', date: at(7), sport: 'swim', name: 'verschoben', dur: 3600 }); eq(s.storage.map.get('p:verschoben').fromAi, true); eq('ai' in s.storage.map.get('p:verschoben'), false);
+  await s.post('/v1/race', { date: at(30), type: 'olympic', name: 'Rennen', main: true });
+  assert.deepEqual(await info(), { n: 5, from: T, to: at(40) });
+  const r = await s.post('/v1/ai-clear', {}); eq(r.data.removed, 5); eq(r.data.summary.status.aiPlan.n, 0);
+  assert.deepEqual(names(), ['eigen', 'eigenleichter', 'gestern', 'kraft']); eq([...s.storage.map.keys()].filter(k => k.startsWith('s:') || k.startsWith('r:')).length, 2);
+});
 await test('KI-Entwurf entsteht im Hintergrund', async () => {
   const s = setup(), ai = fakeAI(s), monday = '2026-03-09', state = async () => (await s.get('/v1/ai-draft')).data.draft; let go;
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });

@@ -567,6 +567,10 @@ function matchPlans(units, plans, date, today, sums) {
   return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today && !p.off }));
 }
 
+// Offene Einheiten der KI ab heute. fromAi steht an von Hand geänderten. Ältere geänderte erkennt der Server am genauen Ablauf, den nur die KI anlegt.
+const madeByAi = p => { const o = p.orig || p; return !!(p.ai || p.fromAi || o.steps?.length || o.exercises?.length); };
+export const openAi = (cal, today) => cal.flatMap(w => w.days).filter(d => d.date >= today).flatMap(d => d.planned.filter(madeByAi));
+
 // ---------- Saisonplan ----------
 // Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, Aufbau (8 Wochen), Tapering, Wettkampfwoche.
 // Folgt ein weiterer Hauptwettkampf, geht es nach der Erholung (recover, in Wochen) direkt darauf zu.

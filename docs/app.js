@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.16.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.17.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -1072,7 +1072,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}`, 'wide')
+    + draftCard() + card(`<div class="row"><h2>${title}</h2><span>${dur(w.total)} h${w.planTotal ? `<span class="soft small"> · geplant ${dur(w.planTotal)} h</span>` : ''}</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="stack">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan für diese Woche</button>` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -1489,6 +1489,11 @@ const actions = {
   aishow: b => submit(b, null, async () => { const { draft } = await api('GET', '/v1/ai-draft'); if (draft) showDraft(draft); else { S.data.status.draft = null; render(); toast('Es gibt keinen Entwurf mehr.'); } }),
   aidiscard: b => submit(b, sheetErr(), async () => { const r = await api('POST', '/v1/ai-discard', {}); aiDraft = null; if (r.summary) take(r.summary); render(); closeSheet(); }),
   budget: () => { const v = S.data.settings.aiBudget; openSheet('KI-Kosten begrenzen', `<form id="budget" class="stack"><p>Ist die Grenze erreicht, erstellt dein Server bis zum Monatsende keine neuen Entwürfe. Der letzte Entwurf kann die Grenze um wenige Cent überschreiten.</p>${field('usd', 'Höchstens im Monat (US-Dollar)', v === null || v === undefined ? '' : num(v, 2), { mode: 'decimal', hint: 'Leer lassen für keine Grenze' })}<p class="soft small">Die Kosten sind eine Schätzung ohne Steuern. Genau siehst du sie auf platform.claude.com. Dort kannst du auch ein festes Limit setzen.</p>${save()}</form>`); },
+  aiclearask: () => {
+    const { n, from, to } = S.data.status.aiPlan, day = d => dayText(d, { weekday: 'short', day: 'numeric', month: 'long' });
+    openSheet('KI-Plan entfernen?', `<p>${n === 1 ? `Eine offene Einheit der KI am ${day(from)} wird gelöscht.` : `${n} offene Einheiten der KI ${from === to ? `am ${day(from)}` : `von ${day(from)} bis ${day(to)}`} werden gelöscht.`} Das gilt für alle Wochen, auch für Einheiten, die du verschoben oder geändert hast.</p><p class="soft small">Es bleiben: trainierte Einheiten, vergangene Tage, selbst geplante Einheiten, Wettkämpfe, Ziele und Wochenstunden. Rückgängig machen lässt es sich nicht.</p>${ERR}<button class="btn danger" data-act="aiclear">Entfernen</button><button class="btn" data-act="close">Abbrechen</button>`);
+  },
+  aiclear: async b => { if (await submit(b, sheetErr(), () => post('/v1/ai-clear', {}, 'KI-Plan entfernt'))) closeSheet(); },
   aiapply: async b => { if (await submit(b, sheetErr(), () => post('/v1/ai-apply', { monday: aiDraft.monday, units: aiDraft.units, add: [...document.querySelectorAll('#sheet [name=addex]:checked')].map(i => i.value) }, 'Übernommen'))) closeSheet(); },
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },

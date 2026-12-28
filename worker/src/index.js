@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { BIKE_KINDS, addDays, buildSummary, calendarSpan, calendar, mondayOf, openAi, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -15,7 +15,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.16.0';
+const VERSION = '1.17.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -346,6 +346,7 @@ export class Store {
     'GET /v1/ai-draft': async () => { const d = await this.draft(); return json({ draft: d && await this.draftView(d) }); },
     'POST /v1/ai-discard': async () => { if (!this.job) await this.db.delete('entwurf'); return json({ ok: true, summary: await this.summary() }); },
     'POST /v1/ai-apply': (q, b) => this.aiApply(b),
+    'POST /v1/ai-clear': () => this.aiClear(),
     'POST /v1/exercise': (q, b) => this.dropExercise(b),
     'POST /v1/plan-swap': (q, b) => this.swapExercise(b),
     'POST /v1/week': (q, b) => this.saveWeek(b),
@@ -585,15 +586,17 @@ export class Store {
     await this.filesSoon(files);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
+    const built = buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, now, tz: this.tz });
+    const mine = openAi(built.calendar, today);
     return {
-      ...buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, now, tz: this.tz }),
+      ...built,
       settings,
       goal: goal || null, bikes: bikes || [],
       strength: { ...strengthView({ setup: kraft, sessions: Object.values(sess), ratings, today }), custom: await this.custom() },
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
         ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
-        ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }),
+        ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
         files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
         privacy: showPrivacy(privat),
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
@@ -648,6 +651,7 @@ export class Store {
       const key = old ? id : crypto.randomUUID();
       // Der genaue Ablauf bleibt beim Ändern und Verschieben stehen. steps: null oder eine andere Sportart entfernen ihn.
       const keep = old && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
+      if (old?.ai || old?.fromAi) keep.fromAi = true; // zählt als eigene Einheit, „KI-Plan entfernen“ findet sie trotzdem
       // Original und Grund einer Anpassung bleiben erhalten. Wer eine ausgesetzte Einheit ändert, plant sie damit wieder ein.
       for (const k of ['orig', 'adapt']) if (old?.[k]) keep[k] = old[k];
       await this.db.put('p:' + key, { ...plan, ...keep, id: key, created: old?.created ?? this.now() });
@@ -955,6 +959,13 @@ export class Store {
     await this.putAll(put);
     if (!this.job) await this.db.delete('entwurf');
     return json({ ok: true, summary: await this.summary() });
+  }
+
+  // Entfernt alle offenen Einheiten der KI ab heute. Trainiertes, Vergangenes und selbst Geplantes bleibt.
+  async aiClear() {
+    const units = openAi((await this.summary()).calendar, this.today());
+    await this.deleteKeys(units.map(p => 'p:' + p.id));
+    return json({ ok: true, removed: units.length, summary: await this.summary() });
   }
 
   // ---------- Datenschutz ----------
