@@ -388,11 +388,13 @@ for (const width of [375, 1280]) {
 
 // ---------- Uhr und Krafttraining zusammengefügt ----------
 if (mine()) {
-  const y = addDays(T, -1), at = t => localToUtc(y, t, 'Europe/Berlin'), s = await normal({ garmin: { acts: [activity(77, y, '18:00', 'indoor_cardio', 55, { name: 'Cardio' })] } });
+  const y = addDays(T, -1), at = t => localToUtc(y, t, 'Europe/Berlin'), s = await normal({ garmin: { acts: [activity(77, y, '18:00', 'strength_training', 55, { name: 'Oberkörper' })] } });
   await s.post('/v1/sessions', { sessions: [{ id: 'fw-uhr', date: y, start: at('18:04'), end: at('18:52'), name: 'Kraft A', sig: '1', exercises: [{ id: 'goblet_squat', name: 'Goblet Squat', muscles: { primary: ['quads'] }, sets: [{ reps: 10, kg: 20, rir: 2 }] }] }] });
   const page = await open(s, { width: 375 }); await page.goto(HOME); await settle(page); await go(page, 'cal'); const row = page.locator(`[data-date="${y}"] .unit.s-strength`);
-  await step('Eine Einheit statt zwei', async () => { assert.equal(await row.count(), 1); assert.match(await row.innerText(), /Kraft A[^]*0:55 h/); assert.doesNotMatch(await page.locator(`[data-date="${y}"]`).innerText(), /Cardio/); });
-  await row.click(); await page.waitForTimeout(500); await step('Uhr und Übungen in einem Fenster', async () => assert.match(await page.innerText('#sheet'), /18:00 Uhr[^]*Zusammengefügt[^]*Goblet Squat/)); await inspect(page, 'kraft-uhr'); await page.context().close();
+  await step('Eine Einheit statt zwei', async () => { assert.equal(await row.count(), 1); assert.match(await row.innerText(), /Kraft A[^]*0:55 h/); assert.doesNotMatch(await page.locator(`[data-date="${y}"]`).innerText(), /Oberkörper/); });
+  await row.click(); await page.waitForTimeout(500); await step('Uhr und Übungen in einem Fenster', async () => assert.match(await page.innerText('#sheet'), /18:00 Uhr[^]*Zusammengefügt[^]*Goblet Squat/)); await inspect(page, 'kraft-uhr');
+  await page.click('[data-act=pair]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Getrennt', async () => { assert.equal(await row.count(), 2); assert.match(await page.locator(`[data-date="${y}"]`).innerText(), /Oberkörper/); });
+  await row.filter({ hasText: 'Kraft A' }).click(); await page.waitForTimeout(500); await inspect(page, 'kraft-getrennt'); await page.click('[data-act=pair]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Wieder zusammengefügt', async () => assert.equal(await row.count(), 1)); await page.context().close();
 }
 
 // ---------- Baukasten und Bibliothek ----------

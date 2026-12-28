@@ -246,33 +246,24 @@ const actSpan = (a, tz) => {
 // Eine kurze Quick Session (Dehnen, Rumpf …) ermüdet Muskeln, zählt aber nicht als Krafteinheit der Woche und erfüllt keinen Plan. Grenze ist eine Annahme.
 export const isShort = s => !!s?.quick && s.end - s.start < 25 * 60000;
 // Welche Aufzeichnung der Uhr und welche Krafteinheit aus der App sind dasselbe Training? list und sessions: alles von einem Tag.
-// Kraft auf der Uhr: höchstens 3 h Abstand, oder es gibt an dem Tag genau eine von beiden. Zeichnet die Uhr es anders auf
-// (Cardio, Sonstiges), müssen sich beide mindestens zur Hälfte überschneiden. Die Grenzen sind Annahmen.
+// Nur was die Uhr als Kraft aufzeichnet: höchstens 3 h Abstand, oder es gibt an dem Tag genau eine von beiden (Annahme).
+// Was der Nutzer getrennt hat (apart), bleibt getrennt.
 // of: Kennung der Uhr-Einheit → Krafteinheit, done: Kennungen der Krafteinheiten, die in einer Uhr-Einheit stecken.
-export function strengthPairs(list, sessions, tz) {
-  const of = new Map(), done = new Set(); if (!list.length || !sessions.length) return { of, done };
-  const watch = list.filter(a => sportOf(a.type) === 'strength'), long = sessions.filter(s => !isShort(s)), single = watch.length === 1 && long.length === 1;
-  const pairs = list.filter(a => ['strength', 'other'].includes(sportOf(a.type))).flatMap(a => {
-    const { start, end } = actSpan(a, tz), strong = sportOf(a.type) === 'strength';
+export function strengthPairs(list, all, tz) {
+  const of = new Map(), done = new Set(), sessions = all.filter(s => !s.apart), watch = sessions.length ? list.filter(a => sportOf(a.type) === 'strength') : [];
+  if (!watch.length) return { of, done };
+  const long = sessions.filter(s => !isShort(s)), single = watch.length === 1 && long.length === 1;
+  const pairs = watch.flatMap(a => {
+    const { start, end } = actSpan(a, tz);
     return sessions.map(s => {
       const both = Math.min(end, s.end) - Math.max(start, s.start), half = both > 0 && both >= Math.min(end - start, s.end - s.start) / 2;
-      return { a, s, both, half, ok: half || (strong && (both >= -3 * 3600000 || (single && s === long[0]))) };
+      return { a, s, both, half, ok: half || both >= -3 * 3600000 || (single && s === long[0]) };
     });
   }).filter(p => p.ok).sort((x, y) => y.both - x.both);
   for (const { a, s } of pairs) if (!of.has(a.id) && !done.has(s.id)) { of.set(a.id, s); done.add(s.id); }
   // Zwei Aufzeichnungen in einem Training oder umgekehrt: gehören dazu, statt doppelt zu zählen.
   for (const { a, s, half } of pairs) if (half) { if (!of.has(a.id)) of.set(a.id, s); done.add(s.id); }
   return { of, done };
-}
-// Was zu einer Krafteinheit gehört, zählt überall als Kraft, auch wenn die Uhr eine andere Sportart gewählt hat.
-export function joinStrength(acts, sessions, tz) {
-  const out = { ...acts };
-  for (const date of new Set(sessions.map(s => s.date))) {
-    if (!acts[date]) continue;
-    const { of } = strengthPairs(acts[date], sessions.filter(s => s.date === date), tz);
-    if (of.size) out[date] = acts[date].map(a => (of.has(a.id) && sportOf(a.type) !== 'strength' ? { ...a, type: 'strength_training' } : a));
-  }
-  return out;
 }
 
 export function dayTrimp(date, { days, acts, sessions, hr, tz }) {
@@ -545,7 +536,7 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
       // Kennung einer trainierten Einheit: „g“ und die Nummer von Garmin oder „s“ und die Nummer aus der Trainings-App.
       const mine = date > today ? [] : sessions.filter(s => s.date === date), { of, done } = strengthPairs(list, mine, tz);
       const units = list.map(a => {
-        const twin = of.get(a.id), sport = twin ? 'strength' : sportOf(a.type);
+        const twin = of.get(a.id), sport = sportOf(a.type);
         // Die eigene Angabe gilt vor der vom Garmin-Gerät.
         const own = ratings['g' + a.id] || (twin && ratings['s' + twin.id]) || null, told = pulse[`${date}:${a.id}`];
         return { id: 'g' + a.id, ...(twin ? { log: twin.id } : {}), ...(isShort(twin) ? { short: true } : {}), rpe: own?.rpe ?? told?.rpe ?? null, feel: own?.feel ?? told?.feel ?? null, own: !!own, device: { rpe: !own?.rpe && !!told?.rpe, feel: !own?.feel && !!told?.feel }, split: split(a), sport, ...(sport === 'ride' ? { bike: bikeOf(a, bikes, rides) } : {}), name: twin?.name || a.name || '', time: a.time || '', dur: a.dur || 0, dist: a.dist || 0, avgHr: a.avgHr ?? null, watts: a.watts ?? null };
@@ -553,7 +544,7 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
       // Krafteinheiten aus der Trainings-App nur, wenn die Uhr sie nicht schon hat.
       for (const s of mine) {
         if (done.has(s.id)) continue;
-        units.push({ id: 's' + s.id, log: s.id, ...(isShort(s) ? { short: true } : {}), rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
+        units.push({ id: 's' + s.id, log: s.id, ...(s.apart && list.some(a => sportOf(a.type) === 'strength') ? { apart: true } : {}), ...(isShort(s) ? { short: true } : {}), rpe: ratings['s' + s.id]?.rpe ?? null, feel: ratings['s' + s.id]?.feel ?? null, own: !!ratings['s' + s.id], device: { rpe: false, feel: false }, split: null, sport: 'strength', name: s.name || 'Kraft', time: '', dur: Math.round((s.end - s.start) / 1000), dist: 0, avgHr: null, watts: null });
       }
       units.sort((a, b) => a.time.localeCompare(b.time));
       for (const u of units) { const s = sums[u.sport] || sums.other; s.n++; s.dur += u.dur; s.dist += u.dist; }
@@ -683,7 +674,7 @@ export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, 
 export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, bikes = [], rides: chosenBikes = {}, style = '', now, tz }) {
   const today = localDate(now, tz);
   // Belastung und Analyse zählen nach den Pulszonen im Profil, sobald die Originaldatei gelesen ist.
-  const z = zones(profile?.perf), acts = ownZones(joinStrength(watchActs, sessions, tz), pulse, z);
+  const z = zones(profile?.perf), acts = ownZones(watchActs, pulse, z);
   const goals = { ...DEFAULT_SETTINGS, ...settings };
   const check = checks[today] || null;
   const rec = recovery(days, today, { checks, tz });

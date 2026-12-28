@@ -316,6 +316,12 @@ await test('Krafttraining in der App', async () => {
   r = await s.post('/v1/sessions', { sessions: [own, session('morgen', addDays(T, 1))], summary: true }); eq(r.data.saved, 1); assert.deepEqual(r.data.rejected, ['morgen']);
   let d = r.data.summary; const day = d.calendar.flatMap(w => w.days).find(x => x.date === y);
   eq(day.units.length, 1); eq(day.units[0].log, 'fw-1'); eq(day.units[0].rpe, 7); eq(d.strength.last.goblet.rpe, 7); assert.deepEqual(d.strength.last.goblet.sets[0], { reps: 6, kg: 22, sec: null }); assert.deepEqual(d.strength.logs[0].plan, { phase: 'kraft', key: 'A' }); eq(d.strength.logs[0].note, 'ging gut');
+  // Trennen: zwei Einheiten, auch nach erneutem Senden. Wieder zusammenfügen: eine.
+  const units = x => x.calendar.flatMap(w => w.days).find(z => z.date === y).units, pair = b => s.post('/v1/pair', b);
+  r = await pair({ log: 'fw-1', apart: true }); eq(r.status, 200); assert.deepEqual(units(r.data.summary).map(u => [u.id[0], u.log, u.apart]).sort(), [['g', undefined, undefined], ['s', 'fw-1', true]]);
+  await s.post('/v1/sessions', { sessions: [own] }); eq(units(await get()).length, 2); eq((await s.get('/v1/export')).data.sessions[0].apart, true);
+  r = await pair({ log: 'fw-1', apart: false }); assert.deepEqual(units(r.data.summary).map(u => [u.id[0], u.log]), [['g', 'fw-1']]); eq('apart' in s.storage.map.get('s:fw-1'), false);
+  eq((await pair({ log: 'fehlt', apart: true })).status, 400); eq((await pair({ log: 'fw-1' })).status, 400);
   // Später geänderte Anstrengung gilt, auch wenn die Einheit noch einmal ankommt
   await s.storage.put('e:sfw-1', { id: 'sfw-1', date: y, rpe: 9 }); await s.post('/v1/sessions', { sessions: [own] }); eq((await get()).strength.last.goblet.rpe, 9);
   await s.post('/v1/sessions', { sessions: Array.from({ length: 12 }, (_, i) => session('alt' + i, addDays(T, -20 - i))) }); eq((await get()).strength.logs.length, 8); eq((await s.get('/v1/strength')).data.logs.length, 13);

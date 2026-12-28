@@ -336,6 +336,7 @@ export class Store {
     'POST /v1/bikes': (q, b) => this.saveBikes(b),
     'POST /v1/unit-bike': (q, b) => this.saveUnitBike(b),
     'POST /v1/rating': (q, b) => this.saveRating(b),
+    'POST /v1/pair': (q, b) => this.savePair(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
       await this.db.put('goal', cleanGoal(b, await this.db.get('goal')));
@@ -616,6 +617,7 @@ export class Store {
     const put = {}, rejected = [];
     for (const s of sent) {
       const c = cleanSession(s, now, today, this.tz);
+      if (c && (await this.db.get('s:' + c.id))?.apart) c.apart = true; // eine Trennung bleibt, auch wenn die Einheit noch einmal kommt
       if (c) put['s:' + c.id] = c; else rejected.push(text(s?.id, 64) || null);
     }
     // Gehört die Einheit zu einer geplanten an einem anderen Tag, zieht der Plan einmalig mit um.
@@ -688,6 +690,15 @@ export class Store {
   }
 
   // Wie anstrengend eine trainierte Einheit war, 1 bis 10, und wie es dir ging, 1 bis 5. rpe: null allein löscht beides.
+  // Krafteinheit von der Aufzeichnung der Uhr trennen (apart: true) oder wieder zusammenfügen lassen (false).
+  async savePair(b) {
+    const key = 's:' + text(b.log, 64), old = await this.db.get(key);
+    if (!old) throw new BadRequest('Diese Krafteinheit gibt es nicht mehr.');
+    if (typeof b.apart !== 'boolean') throw new BadRequest('Bitte wähle, ob getrennt oder zusammengefügt.');
+    const { apart, ...rest } = old; await this.db.put(key, b.apart ? { ...rest, apart: true } : rest);
+    return json({ ok: true, summary: await this.summary() });
+  }
+
   async saveRating(b) {
     const id = text(b.id, 80), today = this.today();
     const day = (await this.summary()).calendar.flatMap(w => w.days).find(d => d.units.some(u => u.id === id));

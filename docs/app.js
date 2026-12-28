@@ -587,13 +587,18 @@ const EFFORTS = ['', 'sehr leicht', 'leicht', 'leicht', 'mittel', 'mittel', 'ans
 const FEELS = ['', 'Sehr schwach', 'Schwach', 'Normal', 'Stark', 'Sehr stark']; // Stufen wie bei Garmin
 const TABS4 = [['over', 'Übersicht'], ['flow', 'Verlauf'], ['laps', 'Runden'], ['zones', 'Zonen']];
 const box = html => `<section class="box stack">${html}</section>`;
+// Aufzeichnung der Uhr und Krafteinheit aus der App: trennen oder wieder zusammenfügen.
+function pairBox(u) {
+  const joined = u.log && u.id[0] === 'g'; if (!joined && !u.apart) return '';
+  return box(`<h3>Uhr und Übungen</h3><p class="soft small">${joined ? 'Zusammengefügt: Zeit, Dauer und Puls von der Uhr, Übungen und Sätze aus dem Krafttraining.' : 'Getrennt: Die Aufzeichnung deiner Uhr steht als eigene Einheit im Kalender, beide zählen zur Belastung.'}</p>${ERR}<button type="button" class="btn" data-act="pair" data-id="${esc(u.log)}" ${joined ? 'data-apart="1"' : ''}>${joined ? 'Trennen' : 'Wieder zusammenfügen'}</button>`);
+}
 function doneSheet({ u, date }) {
   const sport = sportKey(u.sport), p = u.plan, tabs = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
   track = { u, date, sport, d: null };
   const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
   openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
     ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
-    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${u.log && u.id[0] === 'g' ? '<p class="soft small">Zusammengefügt: Zeit, Dauer und Puls von der Uhr, Übungen und Sätze aus dem Krafttraining.</p>' : ''}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${pairBox(u)}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
       <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
       <fieldset><legend>Wie ging es dir?</legend><div class="chips">${FEELS.slice(1).map((l, i) => `<label class="chip"><input type="radio" name="feel" value="${i + 1}" ${u.feel === i + 1 ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${u.device?.rpe || u.device?.feel ? `<p class="soft small">${u.device?.rpe && u.device?.feel ? 'Beide Angaben kommen' : u.device?.rpe ? 'Die Anstrengung kommt' : 'Das Befinden kommt'} von deinem Garmin-Gerät. Speicherst du hier etwas anderes, gilt deine Angabe.</p>` : ''}
@@ -1498,6 +1503,7 @@ const actions = {
     navigator.geolocation.getCurrentPosition(p => { const f = $('#place'); if (f) f.spot.value = `${p.coords.latitude.toFixed(5)}, ${p.coords.longitude.toFixed(5)}`; ok(); },
       e => no(new Error(e.code === 1 ? 'Der Standort ist nicht erlaubt. Du kannst ihn in den Einstellungen des Browsers erlauben oder die Koordinaten eintragen.' : 'Der Standort war nicht zu finden. Bitte noch einmal versuchen.')), { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 });
   })),
+  pair: async b => { const apart = !!b.dataset.apart; if (await submit(b, b.closest('.box').querySelector('.error'), () => post('/v1/pair', { log: b.dataset.id, apart }, apart ? 'Getrennt' : 'Zusammengefügt'))) closeSheet(); },
   ratingdel: async b => { if (await submit(b, sheetErr(), () => post('/v1/rating', { id: b.form.dataset.id, rpe: null, feel: null }, 'Gelöscht'))) closeSheet(); },
   race: () => raceSheet(),
   goal: goalSheet,
