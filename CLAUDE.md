@@ -49,6 +49,9 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Anmeldung: endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr, höchstens 20 Geräte. Ändern von `APP_PASSWORD` beendet alle.
 - KI-Entwurf: entsteht im Hintergrund (`async: true`), gespeichert unter `entwurf`, bis er übernommen, verworfen oder die Woche vorbei ist. Kosten sind geschätzt (Preise in `src/ai.js`), die Grenze `settings.aiBudget` ist freiwillig.
 - Zeiten je Tag sind Vorgaben für die KI. Weicht sie ab, zeigt der Entwurf Hinweise, er wird nicht abgelehnt.
+- Trainingsprinzip 80:20 (`goal.style`, freiwillig): Zeit in Zone 1 und 2 plus Pausen = locker, Zone 3 bis 5 = intensiv, über alle Ausdauersportarten, ohne Kraft. Hinweise unter 75 % und über 90 % locker, keine unter 4 Stunden und in Tapering und Wettkampfwoche. Diese Grenzen sind eine Annahme, keine Studie nennt sie.
+  - Nach PubMed: kein gesicherter Vorteil im Zeitfahren (doi 10.1007/s40279-024-02034-z, 10.1007/s40279-024-02149-3); mindestens 70 % locker bei Läufern (10.1055/a-1559-3623); bei wenig Umfang gleichwertig zu mehr Intensität (10.3389/fspor.2019.00070); nach Einheiten gezählt fällt der lockere Anteil kleiner aus als nach Zeit (10.1123/IJSPP.2013-0298); Tapering: Umfang runter, Intensität halten (10.1371/journal.pone.0282838); Grundlage pyramidal, zum Wettkampf hin polarisierter, bei Läufern (10.1123/ijspp.2021-0435).
+  - Nie behaupten: 80:20 sei bewiesen das Beste, schütze vor Verletzungen oder die Zonengrenze sei gemessen.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

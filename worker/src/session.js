@@ -78,3 +78,34 @@ export function draftHints({ units, own, time, dates }) {
   }
   return out;
 }
+
+// ---------- Intensitätsverteilung (80:20) ----------
+// Locker = Zone 1 und 2 (näherungsweise unter der ersten Schwelle), intensiv = Zone 3 bis 5. Gezählt wird Zeit, nicht Einheiten.
+// Satzpausen zählen als locker, Kraft und Schritte ohne Zone zählen nicht mit. Grenzen und Quellen: CLAUDE.md, „Trainingsprinzip 80:20“.
+export const STYLES = ['', '8020'];
+const ENDURANCE = ['swim', 'ride', 'run'], MIN_SECONDS = 4 * 3600;
+export function intensity(units) {
+  const by = Object.fromEntries(ENDURANCE.map(s => [s, { easy: 0, hard: 0 }]));
+  for (const u of units) {
+    const steps = (u.steps || []).filter(s => ENDURANCE.includes(s.sport)), pause = s => (s.repeat - 1) * s.rest;
+    // Schritte in Metern haben keine eigene Zeit: Sie teilen sich den Rest der Einheit nach Strecke.
+    const meters = steps.reduce((n, s) => n + (s.seconds ? 0 : s.repeat * s.meters), 0);
+    const rest = Math.max(0, u.dur - steps.reduce((n, s) => n + s.repeat * s.seconds + pause(s), 0));
+    for (const s of steps) {
+      if (!s.zone) continue;
+      by[s.sport][s.zone <= 2 ? 'easy' : 'hard'] += s.seconds ? s.repeat * s.seconds : meters ? rest * s.repeat * s.meters / meters : 0;
+      by[s.sport].easy += pause(s);
+    }
+  }
+  const share = l => { const easy = l.reduce((n, x) => n + x.easy, 0), all = easy + l.reduce((n, x) => n + x.hard, 0); return { sec: Math.round(all), easy: all ? Math.round(easy / all * 100) : null }; };
+  const total = share(Object.values(by));
+  return total.sec ? { ...total, sports: Object.fromEntries(ENDURANCE.map(s => [s, share([by[s]]).easy]).filter(([, v]) => v !== null)) } : null;
+}
+// Hinweise zu 80:20. Unter vier Stunden und vor dem Wettkampf gibt es keine: Dort passt der Richtwert nicht.
+export function styleHints(style, share, phase) {
+  if (style !== '8020' || !share || share.sec < MIN_SECONDS || ['taper', 'race'].includes(phase)) return [];
+  if (share.easy < 70) return [`Nur ${share.easy} % der Ausdauerzeit sind locker. Das ist deutlich intensiver als 80:20.`];
+  if (share.easy < 75) return [`${share.easy} % der Ausdauerzeit sind locker, etwas weniger als bei 80:20.`];
+  if (share.easy > 90 && ['base', 'build'].includes(phase)) return [`${share.easy} % der Ausdauerzeit sind locker, es ist weniger Intensives geplant als bei 80:20.`];
+  return [];
+}

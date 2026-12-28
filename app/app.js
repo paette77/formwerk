@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.7.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.7.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -445,6 +445,7 @@ function unitSheet(p) {
 }
 
 // ---------- KI-Trainingsplan ----------
+const STYLES = { '': 'Keine Vorgabe', 8020: '80:20' };
 const AIMS = { finish: 'Gut ankommen', time: 'Zielzeit erreichen', improve: 'In einer Disziplin besser werden' };
 const TRI = ['swim', 'ride', 'run', 'strength'];
 // Vorschlag für die Schwerpunkte: die schwächste Sportart bekommt mehr, die stärkste weniger.
@@ -468,6 +469,7 @@ function goalSheet() {
     <label class="field">Zielzeit oder Zusatz (freiwillig)<input name="time" type="text" maxlength="40" autocomplete="off" placeholder="z. B. unter 3 Stunden" value="${esc(g.time || '')}"></label>
     <fieldset><legend>Wo bist du am schwächsten?</legend>${chips('weak', sports, g.weak || '')}</fieldset>
     <fieldset><legend>Wo bist du am stärksten?</legend>${chips('strong', sports, g.strong || '')}</fieldset>
+    <fieldset><legend>Trainingsprinzip</legend>${chips('style', Object.entries(STYLES), g.style || '')}<p class="soft small">80:20 heißt: rund 80 % der Ausdauerzeit locker (Zone 1 und 2), rund 20 % intensiv (Zone 3 bis 5). Kraft zählt nicht mit.</p></fieldset>
     <fieldset><legend>Schwerpunkte in Prozent (zusammen 100)</legend><div class="pair">${TRI.map(s => `<label class="field">${SPORTS[s]}<input name="f_${s}" type="text" inputmode="numeric" autocomplete="off" value="${g.focus[s]}"></label>`).join('')}</div></fieldset>
     <label class="field">Wünsche (freiwillig)<textarea name="wishes" rows="3" maxlength="500" placeholder="z. B. dienstags nur 45 Minuten, kein Schwimmen am Montag">${esc(g.wishes || '')}</textarea></label>
     <p class="soft small">Die Wünsche gehen an die KI. Schreib dort nichts über deine Gesundheit hinein.</p>
@@ -478,9 +480,9 @@ function aiSheet(monday) {
   if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`);
   if (!S.data.goal) return goalSheet();
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
-  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}</p>
+  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}${S.data.goal.style ? ` · Prinzip ${STYLES[S.data.goal.style]}` : ''}</p>
     <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
-    <p class="soft small">An Anthropic (USA) gehen: Ziel, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
 }
 const usd = v => `${num(v, 2)} US-Dollar`;
 function costLine() {
@@ -529,10 +531,16 @@ function draftCard() {
   const text = { running: ['Die KI plant gerade', 'Ansehen'], ready: ['Dein KI-Entwurf ist fertig', 'Entwurf ansehen'], error: ['Der KI-Entwurf hat nicht geklappt', 'Ansehen'] }[d.state];
   return text ? card(`<div class="stack"><div><h2>${text[0]}</h2><p class="soft small">Woche ab ${dayText(d.monday)}</p></div><button class="btn main" data-act="aishow">${text[1]}</button></div>`, 'wide') : '';
 }
+// Wie viel vom Entwurf locker ist. Gerechnet hat der Server.
+function shareBlock({ intensity: i, style }) {
+  if (!i) return '';
+  const sports = Object.entries(i.sports);
+  return `<div class="share"><p><b>${i.easy} % locker, ${100 - i.easy} % intensiv</b></p>${bar(i.easy)}<p class="soft small">Nach Ausdauerzeit in diesem Entwurf${style === '8020' ? ', Richtwert 80:20' : ''}.${sports.length > 1 ? ` Locker je Sportart: ${sports.map(([s, v]) => `${SPORTS[s]} ${v} %`).join(', ')}.` : ''}</p></div>`;
+}
 function draftSheet() {
   const rows = aiDraft.units.map(u => `<li class="unit s-${sportKey(u.sport)}">${lines(sportKey(u.sport), u.name, `${dayText(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${info(u.sport, u)}`, esc(u.note))}${hasDetail(u) ? `<details><summary class="small">Ablauf</summary>${detail(u)}</details>` : ''}</li>`).join('');
   const total = aiDraft.units.reduce((n, u) => n + u.dur, 0), hints = aiDraft.hints || [];
-  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p>${total ? `<p class="soft small">Zusammen ${dur(total)} h${aiDraft.hours ? `, gewünscht für die ganze Woche: ${plain(aiDraft.hours)} h` : ''}</p>` : ''}${hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}<ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="aidiscard">Verwerfen</button></div>`);
+  openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p>${total ? `<p class="soft small">Zusammen ${dur(total)} h${aiDraft.hours ? `, gewünscht für die ganze Woche: ${plain(aiDraft.hours)} h` : ''}</p>` : ''}${shareBlock(aiDraft)}${hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}<ul class="units">${rows}</ul><p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="aidiscard">Verwerfen</button></div>`);
 }
 
 const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
@@ -631,6 +639,10 @@ const views = {
         <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Dazu kommen Schritte über 3000. Das Verhältnis vergleicht die letzten 7 Tage mit den letzten 28.</p>
         <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar.</p>
         <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom Hauptwettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Nach einem Hauptwettkampf folgen ein bis drei Wochen Erholung, dann geht es auf den nächsten zu. Deine Obergrenze aus dem Profil gilt für jede Woche. Er ersetzt keinen Trainer.</p>
+        <h3>Trainingsprinzip 80:20</h3><p>Dein Server zählt die geplanten Minuten beim Schwimmen, Radfahren und Laufen. Zone 1 und 2 und die Pausen zwischen Wiederholungen gelten als locker, Zone 3 bis 5 als intensiv. Bei Strecken ohne Zeitangabe schätzt er die Minuten. Kraft, selbst geplante und schon trainierte Einheiten zählen nicht mit.</p>
+        <p>In Studien trainieren Ausdauersportler meist zu einem großen Teil locker. Dass 80:20 schneller macht als andere Aufteilungen, ist nicht gesichert. Bei wenigen Stunden pro Woche bringt mehr Intensives ähnlich viel. Die Grenze zwischen locker und intensiv ist aus deinen Leistungswerten geschätzt, nicht gemessen.</p>
+        <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung von Formwerk. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
+        <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p>
         <h3>Muskeln</h3><p>Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
@@ -753,7 +765,7 @@ const forms = {
   async goal(f, btn) {
     const d = new FormData(f), focus = Object.fromEntries(TRI.map(s => [s, Number(d.get('f_' + s).trim() || 0)]));
     if (!Object.values(focus).every(v => Number.isInteger(v) && v >= 0) || TRI.reduce((a, s) => a + focus[s], 0) !== 100) { sheetErr().textContent = 'Die Schwerpunkte müssen ganze Zahlen sein und zusammen 100 ergeben.'; return; }
-    const body = { aim: d.get('aim'), time: d.get('time'), weak: d.get('weak'), strong: d.get('strong'), wishes: d.get('wishes'), focus };
+    const body = { aim: d.get('aim'), time: d.get('time'), weak: d.get('weak'), strong: d.get('strong'), wishes: d.get('wishes'), style: d.get('style') || '', focus };
     if (await submit(btn, sheetErr(), async () => { const r = await api('PUT', '/v1/goal', body); take(r.summary); render(); toast('Gespeichert'); })) closeSheet();
   },
   async ai(f, btn) {
@@ -856,7 +868,7 @@ const PRIVACY = `<div class="text">
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
   <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Puls und Leistung), Pulszonen und Gewicht. Von dir: Morgen-Check, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst. Krafteinheiten, geplante Einheiten und Wochenziele werden nach 400 Tagen von selbst gelöscht. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>

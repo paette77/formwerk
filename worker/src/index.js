@@ -6,10 +6,10 @@ import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
-import { cleanExercises, cleanSteps, dayRules, draftHints, stepTotals, withTargets } from './session.js';
+import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.7.0';
+const VERSION = '1.7.1';
 const NORM_VERSION = 2; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -106,12 +106,12 @@ function cleanRace(b, today) {
   const peak = numIn(b.peak, 1, 40) ?? RACE_TYPES[b.type].peak;
   return { date: b.date, type: b.type, name, peak, main: b.main !== false, ...('goal' in b ? { goal: cleanTimes(b.goal) } : {}) };
 }
-function cleanGoal(b) {
+function cleanGoal(b, old) {
   if (!Object.hasOwn(AIMS, b.aim)) throw new BadRequest('Bitte ein Ziel wählen.');
   const focus = Object.fromEntries(AI_SPORTS.map(s => [s, Math.round(numIn(b.focus?.[s], 0, 100) ?? 0)]));
   if (Object.values(focus).reduce((a, x) => a + x, 0) !== 100) throw new BadRequest('Die Schwerpunkte müssen zusammen 100 % ergeben.');
   const sport = v => (AI_SPORTS.includes(v) ? v : '');
-  return { aim: b.aim, time: text(b.time, 40), weak: sport(b.weak), strong: sport(b.strong), focus, wishes: text(b.wishes, 500) };
+  return { aim: b.aim, time: text(b.time, 40), weak: sport(b.weak), strong: sport(b.strong), focus, wishes: text(b.wishes, 500), style: STYLES.includes(b.style) ? b.style : old?.style || '' };
 }
 function cleanSession(s, now, today, tz) {
   if (!isObj(s)) return null;
@@ -302,7 +302,7 @@ export class Store {
     'POST /v1/plan': (q, b) => this.savePlan(b),
     'POST /v1/race': (q, b) => this.saveRace(b),
     'PUT /v1/goal': async (q, b) => {
-      await this.db.put('goal', cleanGoal(b));
+      await this.db.put('goal', cleanGoal(b, await this.db.get('goal')));
       return json({ ok: true, summary: await this.summary() });
     },
     'PUT /v1/profile': async (q, b) => {
@@ -565,10 +565,10 @@ export class Store {
     const put = async d => { if (epoch === this.epoch) await this.db.put('entwurf', d); return d; };
     await this.db.put({ ki: used, entwurf: { state: 'running', monday, hours, at } });
     try {
-      const { input, own } = await this.aiInput({ monday, hours, dates, goal });
+      const { input, own, phase } = await this.aiInput({ monday, hours, dates, goal });
       const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null);
       const draft = await weekDraft({ apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, input, dates, onCost });
-      return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units: this.cleanUnits(draft.units, dates), own });
+      return await put({ state: 'ready', monday, hours, at, summary: text(draft.summary, 800), units: this.cleanUnits(draft.units, dates), own, style: goal.style || '', phase });
     } catch (e) {
       if (!(e instanceof AiError)) { await put({ state: 'error', monday, hours, at, message: 'Auf dem Server ist etwas schiefgegangen.' }); throw e; }
       console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
@@ -586,6 +586,7 @@ export class Store {
     const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist })));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
+      ...(goal.style === '8020' ? { trainingsprinzip: '80:20' } : {}),
       schwerpunkte_prozent: goal.focus, 'wünsche': goal.wishes,
       wettkampf: race ? { art: race.type, datum: race.date } : null,
       phase: season ? (season.easy ? 'Entlastung' : season.phase) : null,
@@ -599,7 +600,7 @@ export class Store {
       bereits_geplant: own.map(p => ({ datum: p.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist })),
       letzte_vier_wochen: past.map(perSport),
     };
-    return { input, own };
+    return { input, own, phase: input.phase };
   }
 
   // Der letzte Entwurf. Vergangene Wochen und unterbrochene Läufe räumt er selbst auf.
@@ -614,10 +615,11 @@ export class Store {
     return d;
   }
   // Für die App: mit eigenen Werten zu jeder Zone und Hinweisen, wo der Entwurf vom Profil abweicht.
-  async draftView({ own = [], units = [], ...d }) {
+  async draftView({ own = [], units = [], phase = null, ...d }) {
+    const share = intensity(units);
     const profile = await this.db.get('profile'), z = zones(profile?.perf);
     const dates = Array.from({ length: 7 }, (_, i) => addDays(d.monday, i)).filter(x => x >= localDate(d.at, this.tz));
-    return { ...d, units: units.map(u => withTargets(u, z)), hints: d.state === 'ready' ? draftHints({ units, own, time: profile?.time, dates }) : [] };
+    return { ...d, units: units.map(u => withTargets(u, z)), intensity: share, hints: d.state === 'ready' ? [...draftHints({ units, own, time: profile?.time, dates }), ...styleHints(d.style, share, phase)] : [] };
   }
 
   // Geschätzte KI-Kosten je Monat in US-Dollar, höchstens 24 Monate.

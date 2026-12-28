@@ -308,13 +308,15 @@ for (const width of [375, 1280]) {
   await inspect(page, `${tag}-kalender`);
   // Ausführlicher Plan mit Profil: im Hintergrund, Fenster zwischendurch zu
   await s.call('PUT', '/v1/profile', { perf: { ftp: 200, runPace: 300, css: 100, lthrRide: 160, lthrRun: 170 }, time: { max: 20, days: [{}, { rest: true }] } }); await page.click('[data-act=reload]'); await settle(page);
+  await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet [data-act=goal]'); await page.waitForSelector('#goal'); await page.click('.chip:has([name=style][value="8020"])'); await page.waitForTimeout(320); await page.locator('#goal [name=style]').first().scrollIntoViewIfNeeded(); await inspect(page, `${tag}-prinzip`); await page.click('#goal .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step('Prinzip gespeichert', async () => { assert.equal((await s.get('/v1/summary')).data.goal.style, '8020'); await page.click('[data-ai]'); assert.match(await page.innerText('#sheet'), /Prinzip 80:20/); await page.click('#sheet [data-act=close]'); });
   let go; ai.full = true; ai.wait = new Promise(r => { go = r; });
   await page.click('[data-ai]'); await page.waitForTimeout(320); await page.click('#sheet .btn.main'); await page.waitForSelector('#aiwait'); await page.waitForTimeout(320); await inspect(page, `${tag}-warten`);
   await page.click('#sheet [data-act=close]'); await step('Entwurf läuft', () => has(page, /Die KI plant gerade/));
   page.net.down = true; await page.waitForTimeout(1500); page.net.down = false; go(); ai.wait = null;
   await step('Entwurf wartet', async () => { await page.waitForFunction(() => /Entwurf ist fertig/.test(document.querySelector('#main').innerText)); }); await settle(page); await inspect(page, `${tag}-fertig`);
   await page.click('[data-act=aishow]'); await page.waitForSelector('#sheet [data-act=aiapply]'); await page.waitForTimeout(320);
-  await step('Hinweise und Summe', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Dienstag ist in deinem Profil ein Ruhetag/); assert.match(t, /Zusammen \d+:\d\d h, gewünscht/); });
+  await step('Hinweise und Summe', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Dienstag ist in deinem Profil ein Ruhetag/); assert.match(t, /Zusammen \d+:\d\d h, gewünscht/); assert.match(t, /\d+ % locker, \d+ % intensiv/); assert.match(t, /Richtwert 80:20/); assert.match(t, /Locker je Sportart: Schwimmen \d+ %, Rad \d+ %, Laufen \d+ %/); });
   await page.evaluate(() => document.querySelectorAll('#sheet details').forEach(d => { d.open = true; })); await inspect(page, `${tag}-entwurf-voll`);
   await page.click('#sheet [data-act=aiapply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await page.click('button.plan.s-multi'); await page.waitForTimeout(320); await step('Koppeltraining ansehen', async () => { const t = await page.innerText('#sheet'); assert.match(t, /Rad: 4 × 8 min/); assert.match(t, /182 bis 211 W/); assert.match(t, /Laufen: 20 min/); assert.match(t, /Puls \d+ bis \d+/); }); await inspect(page, `${tag}-koppeln`);

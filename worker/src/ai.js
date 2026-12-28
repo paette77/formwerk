@@ -1,5 +1,5 @@
 // Wochenplan von der KI (Claude, Anthropic). Ohne Bibliothek, ein Aufruf je Entwurf.
-// Gesendet werden nur Ziel, Schwerpunkte, Wettkampf-Art und -Datum, Phase, Trainingszeiten, selbst geplante Einheiten
+// Gesendet werden nur Ziel, Trainingsprinzip, Schwerpunkte, Wettkampf-Art und -Datum, Phase, Trainingszeiten, selbst geplante Einheiten
 // (Tag, Sportart, Dauer, Distanz) und aus dem Profil: Zeiten je Wochentag, Obergrenze, Krafterfahrung und Geräte.
 // Keine Messwerte und keine Leistungswerte: Die KI schreibt Zonen, eigene Werte setzt der Server dazu (session.js).
 import { PARTS, STEP_SPORTS } from './session.js';
@@ -37,6 +37,13 @@ Die Angaben in "zu_planende_tage" sind verbindlich, sie gehen vor der Stundenzah
 "schwimmtag" true: An diesem Tag wird geschwommen. "schwimmtag" false: kein Schwimmen. "zwei_einheiten_möglich" false: nur eine Einheit, Koppeltraining zählt als eine.
 Passen die Stunden nicht in die Tage, plane weniger und sage das in "summary".
 Ist kein Ruhetag angegeben und wird die ganze Woche geplant, lass mindestens einen Tag frei. Harte Einheiten nicht an aufeinanderfolgenden Tagen.
+
+Trainingsprinzip
+Nur wenn "trainingsprinzip" "80:20" ist: Rund 80 % der gesamten Ausdauerzeit liegen in Zone 1 und 2, rund 20 % in Zone 3 bis 5. Gerechnet wird nach Minuten, über Schwimmen, Rad und Laufen zusammen, ohne Kraft. Zone 3 zählt als intensiv.
+Bündle das Intensive auf zwei bis drei Tage. Lockere Einheiten bleiben durchgehend in Zone 1 und 2. Einfahren, Ausfahren und lange Erholung sind eigene Schritte in Zone 1 oder 2. Gib jedem Ausdauerschritt eine Zone von 1 bis 5.
+Phase "base": im intensiven Teil überwiegend Zone 3, wenig Zone 4 und 5. Phase "build": vor allem Zone 3 und 4, wenig Zone 5. "Entlastung" und "recover": eher mehr als 80 % locker. "taper" und "race": weniger Umfang, kurze intensive Abschnitte bleiben, das Verhältnis darf abweichen.
+Unter etwa vier Stunden Ausdauer in der Woche ist das Verhältnis nur ein grober Richtwert.
+Nenne in "summary" keine Prozentwerte, das Verhältnis rechnet die App nach. Behaupte nicht, dass ein Prinzip nachweislich das beste ist.
 
 Einheiten
 "sport" ist "swim", "ride", "run", "strength" oder "multi". "multi" ist Koppeltraining: Rad und Laufen direkt nacheinander in einer Einheit. Plane es in der Aufbauphase und nur, wenn es zu Phase und Umfang passt.

@@ -5,6 +5,7 @@ import { PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
+import { intensity, styleHints } from '../src/session.js';
 
 const eq = assert.equal, T = '2026-03-10', TZ = 'Europe/Berlin';
 let ok = 0;
@@ -318,6 +319,24 @@ await test('KI-Entwurf entsteht im Hintergrund', async () => {
   await start(); const job = s.store.job; s.store.job = null; assert.match((await state()).message, /unterbrochen/); go(); ai.wait = null; await job; // Server neu gestartet
   await start(); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); await done(); assert.deepEqual([...s.storage.map.keys()], ['meta']); // Löschen während der Entwurf entsteht
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.post('/v1/ai-draft', { monday, hours: 6 }); s.later(7 * DAY); eq(await state(), null); // Woche vorbei
+});
+await test('Trainingsprinzip 80:20', async () => {
+  const st = (sport, zone, o) => ({ sport, zone, repeat: 1, seconds: 0, meters: 0, rest: 0, ...o });
+  // Zeit und Pausen, Kraft und Zone 0 zählen nicht
+  assert.deepEqual(intensity([{ dur: 9999, steps: [st('ride', 2, { seconds: 2400 }), st('ride', 4, { repeat: 4, seconds: 300, rest: 100 }), st('ride', 0, { seconds: 500 })] }, { dur: 3600, steps: [st('strength', 1, { seconds: 600 })] }]), { sec: 3900, easy: 69, sports: { ride: 69 } });
+  // Meter: 1000 s abzüglich 100 s Pause, verteilt auf 400 + 500 m
+  assert.deepEqual(intensity([{ dur: 1000, steps: [st('swim', 1, { meters: 400 }), st('swim', 4, { repeat: 5, meters: 100, rest: 25 })] }]), { sec: 1000, easy: 50, sports: { swim: 50 } });
+  // Koppeln zählt je Sportart
+  assert.deepEqual(intensity([{ dur: 200, steps: [st('ride', 1, { seconds: 100 }), st('run', 3, { seconds: 100 })] }]).sports, { ride: 100, run: 0 });
+  eq(intensity([]), null); eq(intensity([{ dur: 600 }]), null); eq(intensity([{ dur: 0, steps: [st('swim', 1, { meters: 100 })] }]), null);
+  const h = (easy, phase = 'build', sec = 14400, style = '8020') => styleHints(style, { easy, sec }, phase).length;
+  assert.deepEqual([69, 70, 74, 75, 90, 91].map(x => h(x)), [1, 1, 1, 0, 0, 1]); assert.match(styleHints('8020', { easy: 69, sec: 14400 }, 'base')[0], /deutlich/);
+  assert.deepEqual([h(95, 'Entlastung'), h(95, 'recover'), h(95, null), h(50, 'taper'), h(50, 'race'), h(50, 'build', 14399), h(50, 'build', 14400, ''), h(50, null)], [0, 0, 0, 0, 0, 0, 0, 1]);
+  const s = setup(), ai = fakeAI(s), goal = { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }, monday = '2026-03-16', draft = () => s.post('/v1/ai-draft', { monday, hours: 10 }), input = () => JSON.parse(ai.calls.at(-1).body.messages[0].content); ai.full = true;
+  await s.call('PUT', '/v1/goal', goal); let r = await draft(); eq('trainingsprinzip' in input(), false); eq(r.data.style, ''); assert.deepEqual(Object.keys(r.data.intensity.sports), ['swim', 'ride', 'run']);
+  await s.call('PUT', '/v1/goal', { ...goal, style: '8020' }); r = await draft(); eq(input().trainingsprinzip, '80:20'); eq(r.data.style, '8020'); eq('phase' in r.data, false);
+  eq((await s.call('PUT', '/v1/goal', goal)).data.summary.goal.style, '8020'); // ältere App schickt das Feld nicht mit
+  eq((await s.call('PUT', '/v1/goal', { ...goal, style: 'x' })).data.summary.goal.style, '8020'); eq((await s.call('PUT', '/v1/goal', { ...goal, style: '' })).data.summary.goal.style, '');
 });
 await test('KI-Kosten und Grenze', async () => {
   const s = setup(), ai = fakeAI(s), monday = '2026-03-09', cost = async () => (await s.get('/v1/summary')).data.status.ai, draft = () => s.post('/v1/ai-draft', { monday, hours: 6 });
