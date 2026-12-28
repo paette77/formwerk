@@ -66,6 +66,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - `own` an einer geplanten Einheit: selbst gebaut oder aus der Bibliothek. „KI-Plan entfernen“ lässt sie stehen. Eine umgebaute KI-Einheit behält `fromAi`.
   - `pct` an einem Schritt: eigener Bereich `[von, bis]` in Prozent, Rad: der FTP (20 bis 250), seit 1.18.1 auch Laufen: vom Schwellentempo, Schwimmen: vom CSS-Tempo (50 bis 150, Anteil des Tempos, nicht der Pace: mehr ist schneller). Die Zone folgt aus der Mitte (`pctZone`), damit alles andere weiter mit Zonen rechnet. Watt und Tempo daraus nur im Server (`zones.base`) und zur Vorschau.
   - Bibliothek unter `u:`, höchstens 300, nur über `GET /v1/library`, nie in `GET /v1/summary` und nur im Arbeitsspeicher der App. Der Grund einer Übung (`why`) kommt nicht hinein, er kann Beschwerden nennen.
+  - „Einheit planen“ im Kalender öffnet seit 1.18.2 direkt den Baukasten (`mode: 'plan'`). Das einfache Fenster `planSheet` bleibt fürs Ändern, Verschieben und Löschen und als Ersatz, wenn der Baukasten nicht lädt.
   - Ein Block wiederholt sich für sich, verschachtelte Serien gibt es nicht.
   - Senden an Uhr oder Tacho ist offen: Garmins persönlicher Schlüssel darf nur lesen. Mögliche Wege: Datei per USB oder über Intervals.icu (fremder Dienst, erst nach ausdrücklicher Zustimmung).
 - Zeiten je Tag sind Vorgaben für die KI. Weicht sie ab, zeigt der Entwurf Hinweise, er wird nicht abgelehnt.

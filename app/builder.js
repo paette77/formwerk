@@ -129,7 +129,7 @@ function draw() {
 function sums() {
   const t = totals(), el = F.$('#bsum'); if (!el) return;
   const ask = (box, on) => { F.$(box).hidden = !on; };
-  ask('#bdur', t.dur === null || t.about); ask('#bdist', t.dist === null && t.dur === null && STEP_SPORTS.includes(B.sport));
+  ask('#bdur', t.dur === null || t.about); ask('#bdist', t.dist === null && t.dur === null && B.sport !== 'strength');
   F.$('#bdur input').placeholder = t.about && t.dur ? `etwa ${Math.round(t.dur / 60)}` : '';
   const parts = [t.dur ? `${t.about ? 'etwa ' : ''}${F.dur(t.dur)} h` : '', t.dist ? F.km(B.sport, t.dist) : ''].filter(Boolean);
   el.textContent = parts.length ? `Zusammen ${parts.join(' · ')}` : '';
@@ -137,7 +137,7 @@ function sums() {
 function sheet() {
   useCustom(F.S.data.strength?.custom || []);
   const span = F.allDays(), kinds = Object.entries(F.SPORTS).map(([k, l]) => [k, k === 'multi' ? 'Koppeltraining' : l]);
-  F.openSheet(B.mode === 'lib' ? (B.id ? 'Einheit ändern' : 'Neue Einheit') : B.sport === 'strength' ? 'Übungen zusammenstellen' : 'Ablauf zusammenstellen', `<form id="build" class="stack">
+  F.openSheet(B.mode === 'lib' ? (B.id ? 'Einheit ändern' : 'Neue Einheit') : !B.id ? 'Einheit planen' : B.sport === 'strength' ? 'Übungen zusammenstellen' : 'Ablauf zusammenstellen', `<form id="build" class="stack">
     <fieldset><legend>Sportart</legend><div class="chips">${kinds.map(([k, l]) => `<label class="chip"><input type="radio" name="bsport" value="${k}" ${k === B.sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
     ${B.mode === 'plan' ? `<label class="field">Tag<input name="date" type="date" value="${esc(B.date)}" min="${span[0]?.date}" max="${span.at(-1)?.date}" required></label>` : ''}
     <label class="field">Titel${B.mode === 'plan' ? ' (freiwillig)' : ''}<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Schwelle 5 × 4" value="${esc(B.name)}"></label>

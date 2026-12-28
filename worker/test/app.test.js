@@ -154,6 +154,7 @@ for (const width of [375, 1280]) {
   await inspect(page, `${tag}-kalender`);
   await page.click(`[data-plan-new="${T}"]`); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
   await step('Anlegen', async () => {
+    assert.match(await page.locator('#build').innerText(), /Hauptteil[^]*Block hinzufügen/i); assert.match(await page.locator('#sheet h2').first().innerText(), /Einheit planen/);
     await page.click('#sheet .chip:has-text("Schwimmen")'); assert.match(await page.locator('#sheet').innerText(), /Distanz in m/);
     await page.fill('#sheet [name=name]', 'Intervalle <b>'); await page.fill('#sheet [name=min]', '45'); await page.fill('#sheet [name=dist]', '1800');
     await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
@@ -290,7 +291,7 @@ for (const width of [375, 1280]) {
   await step('Multisport im Kalender', async () => { await has(page, /Multisport[^]*Koppeltraining/); assert.equal(await page.locator('.sum.s-multi').count(), 1); });
   await inspect(page, `${width}-multisport`);
   await page.click('[data-plan-new]'); await page.waitForTimeout(320);
-  await step('Multisport planbar', async () => assert.equal(await page.locator('#sheet [name=sport][value=multi]').count(), 1));
+  await step('Multisport planbar', async () => assert.equal(await page.locator('#build [name=bsport][value=multi]').count(), 1));
   await inspect(page, `${width}-multisport-planen`);
   await page.context().close();
 }
@@ -422,6 +423,11 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await page.click('#sheet [data-b=keep]'); await step('Doppelt speichern geht nicht', () => page.waitForFunction(() => /liegt schon/.test(document.querySelector('#toast').textContent)));
   await page.click('#sheet [data-plan-edit]'); await page.waitForSelector('#plan'); await page.click('[data-b=fromplan]'); await page.waitForSelector('#build'); await box(0).locator('summary').click(); await f(0, 'value').fill('15'); await inspect(page, `${tag}-aus-plan`); await saveIt();
   await step('Ablauf im Kalender geändert', async () => { const p = [...s.storage.map.entries()].filter(([k, p]) => k.startsWith('p:') && p.name === 'Schwelle <b>').map(([, p]) => p); assert.equal(p.length, 1); assert.equal(p[0].steps[0].seconds, 900); assert.equal(p[0].own, true); });
+  // „Einheit planen“ führt direkt in den Ablauf, auch für Kraft ohne eigene Übungen
+  await page.click('.day.today [data-plan-new]'); await sport('ride'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('40'); await f(0, 'zone').selectOption('2'); await page.fill('#build [name=name]', 'Direkt'); await inspect(page, `${tag}-planen`); await saveIt();
+  await page.click('.day.today [data-plan-new]'); await sport('strength'); await page.fill('#build [name=name]', 'Regelkraft'); await page.fill('#build [name=min]', '40'); await saveIt();
+  await step('Direkt mit Ablauf geplant', async () => { const p = [...s.storage.map.entries()].filter(([k]) => k.startsWith('p:')).map(([, p]) => p), a = p.find(x => x.name === 'Direkt'); assert.deepEqual([a.date, a.dur, a.steps.length, a.own], [T, 2400, 1, true]); assert.equal(p.find(x => x.name === 'Regelkraft').dur, 2400); });
+  await page.click('button.plan.s-strength:has-text("Regelkraft")'); await page.waitForSelector('#kplan .exrow'); await step('Ohne eigene Übungen gelten die Regeln', async () => assert.match(await page.innerText('#sheet'), /Der Kalender legt Tag und Dauer fest/)); await page.click('#sheet [data-act=close]');
   // Kraft einplanen: Übungen als selbst zusammengestellt
   await page.click('[data-cal=library]'); await page.click('[data-b=open]:has-text("Beine")'); await page.click('#libplan .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.click('[data-cal=week]'); await page.click('button.plan.s-strength:has-text("Beine")'); await page.waitForSelector('#kplan .exrow'); await step('Eigene Übungen', async () => assert.match(await page.innerText('#sheet'), /selbst zusammengestellt[^]*Goblet Squat[^]*4 × 10/)); await page.click('#sheet [data-act=close]');
   // Kopieren, ohne Netz, löschen
