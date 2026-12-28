@@ -49,7 +49,7 @@ export function compare(plan, units) {
   }
   const rpe = units.map(u => u.rpe).filter(Boolean);
   return {
-    by, time, effort, dur: total('dur'), dist: total('dist'),
+    by, time, pct: ratio === null ? null : Math.round(ratio * 100), effort, dur: total('dur'), dist: total('dist'),
     planHard: hard, doneHard: done ? pct(done.hard, done.sec) : null, easyPlan: hard !== null && hard <= 10,
     felt: hard !== null && hard <= 10 && rpe.length > 0 && Math.max(...rpe) >= 7,
   };

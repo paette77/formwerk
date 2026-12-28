@@ -27,8 +27,8 @@ export function fakeStorage() {
 }
 
 // Baut eine Originaldatei wie von Garmin: ZIP mit FIT. samples: [Sekunde, Puls oder null] mit einem festen Punkt
-// oder ganze Messpunkte { t, hr, v, w, alt, lat, lon, d }, Fehlendes bleibt leer. Alles erfunden.
-export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0 } = {}) {
+// oder ganze Messpunkte { t, hr, v, w, c, alt, lat, lon, d }, Fehlendes bleibt leer. laps: { start, sec, m, hr, w }. Alles erfunden.
+export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0, laps = [], kcal = 0 } = {}) {
   const parts = [], bytes = (...b) => parts.push(Buffer.from(b)), n = (v, len) => { const b = Buffer.alloc(len); if (big) b.writeUIntBE(v, 0, len); else b.writeUIntLE(v, 0, len); return b; };
   const T0 = 1100000000;
   bytes(0x41, 0, big ? 1 : 0); parts.push(n(0, 2)); bytes(2, 4, 4, 0x86, 0, 1, 0); bytes(1); parts.push(n(T0, 4)); bytes(4); // file_id, wird übersprungen
@@ -38,15 +38,20 @@ export function fitZip(samples, { stored = false, big = false, short = false, na
   const full = samples.length && !Array.isArray(samples[0]);
   if (full) {
     // Zeit, Breite, Länge, Puls, Strecke, Watt, erweitertes Tempo, altes Tempo, erweiterte Höhe
-    bytes(0x40, 0, big ? 1 : 0); parts.push(n(20, 2)); bytes(9, 253, 4, 0x86, 0, 4, 0x85, 1, 4, 0x85, 3, 1, 2, 5, 4, 0x86, 7, 2, 0x84, 73, 4, 0x86, 6, 2, 0x84, 78, 4, 0x86);
+    bytes(0x40, 0, big ? 1 : 0); parts.push(n(20, 2)); bytes(10, 253, 4, 0x86, 0, 4, 0x85, 1, 4, 0x85, 3, 1, 2, 5, 4, 0x86, 7, 2, 0x84, 73, 4, 0x86, 6, 2, 0x84, 78, 4, 0x86, 4, 1, 2);
     const val = (x, len, none, f) => n(x === undefined || x === null ? none : f(x), len), deg = x => (Math.round(x * 2 ** 31 / 180) + 2 ** 32) % 2 ** 32;
-    for (const s of samples) { bytes(0); parts.push(n(T0 + s.t, 4), val(s.lat, 4, 0x7fffffff, deg), val(s.lon, 4, 0x7fffffff, deg), val(s.hr, 1, 255, x => x), val(s.d, 4, 0xffffffff, x => Math.round(x * 100)), val(s.w, 2, 0xffff, x => x), val(s.v, 4, 0xffffffff, x => Math.round(x * 1000)), n(0xffff, 2), val(s.alt, 4, 0xffffffff, x => Math.round((x + 500) * 5))); }
+    for (const s of samples) { bytes(0); parts.push(n(T0 + s.t, 4), val(s.lat, 4, 0x7fffffff, deg), val(s.lon, 4, 0x7fffffff, deg), val(s.hr, 1, 255, x => x), val(s.d, 4, 0xffffffff, x => Math.round(x * 100)), val(s.w, 2, 0xffff, x => x), val(s.v, 4, 0xffffffff, x => Math.round(x * 1000)), n(0xffff, 2), val(s.alt, 4, 0xffffffff, x => Math.round((x + 500) * 5)), val(s.c, 1, 255, x => x)); }
   } else define(true);
   if (!full) samples.forEach(([t, hr], i) => {
     if (short && i === 1) define(false);
     if (short && i) bytes(0x80 | ((T0 + t) & 31)); else { bytes(0); parts.push(n(T0 + t, 4)); }
     point(hr);
   });
+  if (laps.length) { // Runden: Ende, Beginn, Zeit, Meter, Puls, Watt
+    bytes(0x41, 0, big ? 1 : 0); parts.push(n(19, 2)); bytes(6, 253, 4, 0x86, 2, 4, 0x86, 8, 4, 0x86, 9, 4, 0x86, 15, 1, 2, 19, 2, 0x84);
+    for (const l of laps) { bytes(1); parts.push(n(T0 + l.start + l.sec, 4), n(T0 + l.start, 4), n(l.sec * 1000, 4), n(l.m * 100, 4), n(l.hr ?? 255, 1), n(l.w ?? 65535, 2)); }
+  }
+  if (kcal) { bytes(0x42, 0, big ? 1 : 0); parts.push(n(18, 2)); bytes(1, 11, 2, 0x84); bytes(2); parts.push(n(kcal, 2)); }
   const body = Buffer.concat(parts), head = Buffer.alloc(14); head[0] = 14; head[1] = 32; head.writeUInt32LE(body.length, 4); head.write('.FIT', 8);
   const fit = Buffer.concat([head, body, Buffer.alloc(2)]).subarray(0, cut ? -cut : undefined), data = stored ? fit : deflateRawSync(fit), file = Buffer.from(name);
   const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(file.length, 26);
@@ -173,11 +178,11 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
 
 // Erfundene Runde, die endet, wo sie beginnt.
 // speed(t) in m/s, hr(t), watts(t). Kreis um einen erfundenen Mittelpunkt mit dem Umfang der Strecke.
-export function loop({ sec, speed, hr = () => 140, watts = null, lat = 10, lon = 20, laps = 1 }) {
+export function loop({ sec, speed, hr = () => 140, watts = null, c = () => 84, lat = 10, lon = 20, laps = 1 }) {
   const out = []; let d = 0; const total = Array.from({ length: sec }, (_, t) => speed(t)).reduce((s, v) => s + v, 0), radius = total / laps / 2 / Math.PI;
   for (let t = 0; t < sec; t++) {
     const a = d / total * laps * 2 * Math.PI, m = 180 / Math.PI / 6371000;
-    out.push({ t, hr: hr(t), v: speed(t), w: watts ? watts(t) : null, alt: Math.round(100 + 30 * Math.sin(a)), lat: lat + radius * Math.sin(a) * m, lon: lon + radius * (1 - Math.cos(a)) * m / Math.cos(lat * Math.PI / 180), d });
+    out.push({ t, hr: hr(t), v: speed(t), w: watts ? watts(t) : null, c: c(t), alt: Math.round(100 + 30 * Math.sin(a)), lat: lat + radius * Math.sin(a) * m, lon: lon + radius * (1 - Math.cos(a)) * m / Math.cos(lat * Math.PI / 180), d });
     d += speed(t);
   }
   return out;

@@ -19,10 +19,10 @@ export function pulseSeconds(samples) {
 }
 
 // ---------- Verlauf ----------
-// Mittelwerte je 5 Sekunden ab dem Start: Puls, Meter je Sekunde, Watt. Als Text gespeichert, das spart Platz.
+// Mittelwerte je 5 Sekunden ab dem Start: Puls, Meter je Sekunde, Watt, Trittfrequenz. Als Text gespeichert, das spart Platz.
 export function toStream(samples) {
   if (!samples.length) return null;
-  const t0 = samples[0].t, n = Math.floor(Math.min(SPAN_MAX, samples.at(-1).t - t0) / STEP) + 1, keys = ['hr', 'v', 'w'];
+  const t0 = samples[0].t, n = Math.floor(Math.min(SPAN_MAX, samples.at(-1).t - t0) / STEP) + 1, keys = ['hr', 'v', 'w', 'c'];
   const sum = Object.fromEntries(keys.map(k => [k, Array.from({ length: n }, () => [0, 0])]));
   samples.forEach((s, i) => {
     const gap = i + 1 < samples.length ? samples[i + 1].t - s.t : 1;
@@ -31,15 +31,15 @@ export function toStream(samples) {
     for (let t = s.t, end = s.t + (gap <= PAUSE ? gap : 1); t < end; t++) {
       const bin = Math.floor((t - t0) / STEP);
       if (bin < 0 || bin >= n) break;
-      for (const k of keys) { const v = k === 'hr' ? s.hr || null : s[k]; if (v !== null) { sum[k][bin][0] += v; sum[k][bin][1]++; } }
+      for (const k of keys) { const v = k === 'hr' ? s.hr || null : s[k] ?? null; if (v !== null) { sum[k][bin][0] += v; sum[k][bin][1]++; } }
     }
   });
   const join = (k, d) => (sum[k].some(([, c]) => c) ? sum[k].map(([x, c]) => (c ? round(x / c, d) : '')).join(',') : '');
-  return { hr: join('hr', 0), v: join('v', 2), w: join('w', 0) };
+  return { hr: join('hr', 0), v: join('v', 2), w: join('w', 0), c: join('c', 0) };
 }
 export function fromStream(s) {
   const read = v => (v ? v.split(',').map(x => (x === '' ? null : +x)) : null);
-  return s ? { hr: read(s.hr), v: read(s.v), w: read(s.w) } : null;
+  return s ? { hr: read(s.hr), v: read(s.v), w: read(s.w), c: read(s.c) } : null;
 }
 
 // ---------- Ausdauer bei langen Einheiten ----------
@@ -112,6 +112,116 @@ export function intervals(stream, plan, sport) {
       return { set: r.nr, start: a * STEP, sec: (e - a) * STEP, value: Math.round(sport === 'run' ? 1000 / v : v), from: t.from, to: t.to, hr: hr.length ? Math.max(...hr) : null, state };
     }),
   };
+}
+
+// ---------- Runden ----------
+// Als Reihe [Beginn, Sekunden, Meter, Puls, Watt]. own: Runden der Uhr. km: gleich lange Abschnitte.
+const SPLIT = { run: 1000, ride: 5000 };
+export function toLaps(samples, laps) {
+  if (!samples.length) return [];
+  const t0 = samples[0].t;
+  const l = laps.filter(x => x.sec >= 1 && x.start !== null).slice(0, 300).map(x => [Math.max(0, x.start - t0), Math.round(x.sec), Math.round(x.m || 0), x.hr, x.w]);
+  return l.length > 1 ? l : [];
+}
+export function toSplits(samples, sport) {
+  const size = SPLIT[sport], out = []; if (!size) return out;
+  let cur = null; const t0 = samples[0]?.t;
+  const close = (t, m) => { if (cur && m > size / 50) out.push([Math.round(cur.t - t0), Math.round(cur.sec), Math.round(m), cur.hs ? Math.round(cur.hr / cur.hs) : null, cur.ws ? Math.round(cur.w / cur.ws) : null]); cur = null; };
+  let last = null;
+  for (const s of samples) {
+    if (s.d === null) continue;
+    if (last) {
+      cur ||= { t: last.t, d: last.d, sec: 0, hr: 0, hs: 0, w: 0, ws: 0 };
+      const gap = s.t - last.t, sec = gap <= PAUSE ? gap : 0;
+      cur.sec += sec; if (last.hr) { cur.hr += last.hr * sec; cur.hs += sec; } if (last.w !== null) { cur.w += last.w * sec; cur.ws += sec; }
+      if (s.d - cur.d >= size) close(s.t, s.d - cur.d);
+    }
+    last = s;
+  }
+  if (cur) close(last.t, last.d - cur.d);
+  return out.slice(0, 300);
+}
+export function showLaps(saved) {
+  const l = saved?.laps?.length ? saved.laps : saved?.splits || [];
+  return { own: !!saved?.laps?.length, list: l.map(([start, sec, m, hr, w]) => ({ start, sec, m, hr, w, v: m && sec ? round(m / sec, 2) : null })) };
+}
+
+// ---------- Kurven, Werte, Zonen und Bestwerte ----------
+// Schritte je Minute: Die Uhr zählt beim Laufen nur einen Fuß.
+const cadence = (stream, sport) => stream.c && (sport === 'run' ? stream.c.map(x => (x === null ? null : x * 2)) : sport === 'ride' ? stream.c : null);
+const CURVE = 360;
+export function curves(stream, sport) {
+  if (!stream) return null;
+  const all = { hr: stream.hr, v: stream.v, w: stream.w, c: cadence(stream, sport) }, n = Math.max(...Object.values(all).map(x => x?.length || 0)), k = Math.max(1, Math.ceil(n / CURVE)), out = { step: k * STEP };
+  for (const [key, x] of Object.entries(all)) {
+    if (!x?.some(v => v)) continue;
+    out[key] = Array.from({ length: Math.ceil(n / k) }, (_, i) => { const part = x.slice(i * k, (i + 1) * k).filter(v => v !== null); return part.length ? round(mean(part), key === 'v' ? 2 : 0) : null; });
+  }
+  return Object.keys(out).length > 1 ? out : null;
+}
+// Kleinster, mittlerer und größter Wert. Beim Tempo gilt im Schnitt Strecke durch Zeit wie auf der Uhr.
+export function stats(stream, sport, act) {
+  if (!stream) return null;
+  const row = (x, zero = true, avg = null) => { const v = (x || []).filter(y => y !== null && (zero || y > 0)); return v.some(y => y) ? { min: v.reduce((a, b) => Math.min(a, b)), avg: avg ?? mean(v), max: v.reduce((a, b) => Math.max(a, b)) } : null; };
+  const whole = r => r && Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v)]));
+  const v = row(stream.v, true, act.dist && act.dur ? act.dist / act.dur : null);
+  return { hr: whole(row(stream.hr, false)), v: v && Object.fromEntries(Object.entries(v).map(([k, x]) => [k, round(x, 2)])), w: whole(row(stream.w)), c: whole(row(cadence(stream, sport), false)) };
+}
+// Gleitender Mittelwert über 30 Sekunden, Pausen fallen weg.
+function smooth(x, keep = () => true) {
+  const v = x.filter(y => y !== null && keep(y)), n = 30 / STEP; let sum = 0;
+  return v.map((y, i) => { sum += y; if (i >= n) sum -= v[i - n]; return sum / Math.min(i + 1, n); });
+}
+const share = (values, rows, level) => { const sec = rows.map(() => 0); for (const [v, s] of values) sec[level(v)] += s; return rows.map((r, i) => ({ name: r.name, from: r.from ?? null, to: r.to ?? null, sec: sec[i] })); };
+const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
+// Zeit je Zone. Puls nach dem Profil (own), sonst nach der Uhr. Tempo nur beim Laufen, Watt nur beim Rad.
+export function zoneTimes({ stream, sec, sport, zones, act }) {
+  const rows = key => zones.find(z => z.key === key)?.rows, out = {};
+  const pulse = (sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax']).map(rows).find(Boolean), hr = Object.entries(sec || {});
+  const up = r => v => Math.max(0, r.findLastIndex(z => z.from === null || v >= z.from));
+  if (pulse && hr.length) out.hr = { own: true, rows: share(hr.map(([v, s]) => [+v, s]), pulse, up(pulse)) };
+  else if (act.zones?.some(z => z > 0)) out.hr = { own: false, rows: NAMES.map((name, i) => ({ name, from: null, to: null, sec: Math.round(act.zones[i] || 0) })) };
+  const pace = sport === 'run' && rows('runPace'), power = sport === 'ride' && rows('ftp');
+  if (pace && stream?.v) out.v = { rows: share(smooth(stream.v, v => v > 0.5).map(v => [Math.round(1000 / v), STEP]), pace, v => Math.max(0, pace.findLastIndex(z => z.from === null || v <= z.from))) };
+  if (power && stream?.w) out.w = { rows: share(smooth(stream.w).map(v => [Math.round(v), STEP]), power, up(power)) };
+  return out;
+}
+// Höchster Schnitt über 1, 5, 20 und 60 Minuten am Stück. Pausen zählen als null, beim Puls muss fast alles gemessen sein.
+export function peaks(stream, sport) {
+  if (!stream || !['ride', 'run'].includes(sport)) return [];
+  const best = (x, n, need) => {
+    if (!x || x.length < n) return null;
+    let sum = 0, have = 0, top = null;
+    x.forEach((v, i) => { sum += v || 0; have += v ? 1 : 0; if (i >= n) { sum -= x[i - n] || 0; have -= x[i - n] ? 1 : 0; } if (i >= n - 1 && have >= n * need) top = Math.max(top ?? 0, sum / (need ? have : n)); });
+    return top || null;
+  };
+  return [60, 300, 1200, 3600].map(sec => { const n = sec / STEP, v = best(stream.v, n, 0), w = best(stream.w, n, 0), hr = best(stream.hr, n, 0.9); return { sec, v: v && round(v, 2), w: w && Math.round(w), hr: hr && Math.round(hr) }; }).filter(p => p.v || p.w || p.hr);
+}
+
+// ---------- Belastung und Intensität einer Einheit ----------
+// Intensität: gewichteter Schnitt (Mittel der vierten Potenz über 30 Sekunden) geteilt durch die Schwelle. Eine Stunde an der Schwelle = 100.
+// Rad nach Watt und FTP, Laufen nach Tempo und Schwellenpace ohne Ausgleich für Steigungen. Nur Anzeige: Formkurve und Belastungsverhältnis rechnen mit TRIMP.
+const points = (sec, x) => Math.round(sec / 3600 * x * x * 100);
+export function unitLoad(stream, sport, perf) {
+  if (!['ride', 'run'].includes(sport)) return null;
+  const limit = sport === 'ride' ? perf?.ftp : perf?.runPace && 1000 / perf.runPace;
+  if (!limit) return { reason: 'target' };
+  const x = sport === 'ride' ? stream?.w : stream?.v, moving = (stream?.hr || stream?.v || []).filter((h, i) => h || stream.v?.[i]).length;
+  if (!x || x.filter(v => v !== null).length < moving * 0.8) return { reason: 'signal' };
+  const v = smooth(x, y => sport === 'ride' || y > 0.5); if (v.length * STEP < 300) return { reason: 'signal' };
+  const factor = mean(v.map(y => y ** 4)) ** 0.25 / limit;
+  return { factor: round(factor, 2), points: points(v.length * STEP, factor), norm: sport === 'ride' ? Math.round(factor * limit) : null };
+}
+// Was der geplante Ablauf ungefähr ergibt: Mitte jeder Zone als Anteil der Schwelle (Annahme). Pausen und Schritte ohne Zone zählen als Zone 1.
+const MID = { ride: [0.5, 0.66, 0.83, 0.98, 1.13], run: [0.74, 0.82, 0.91, 0.98, 1.05] };
+export function planned(plan, sport, perf) {
+  if (!plan || plan.sport !== sport) return null;
+  const out = { dist: plan.dist || null, dur: plan.dur || null, about: false, factor: null, points: null }, mid = MID[sport], steps = plan.steps || [], pace = sport === 'run' && perf?.runPace ? 1000 / perf.runPace : null;
+  if (!mid || !steps.length || steps.some(s => !s.seconds && !(s.meters && pace))) return out;
+  const parts = steps.flatMap(s => { const f = mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
+  const sum = parts.reduce((n, [t, f]) => n + t * f * f, 0);
+  if (!out.dist && pace) { out.dist = Math.round(parts.reduce((n, [t, f]) => n + t * f * pace, 0)); out.about = true; if (Math.abs(sec - (out.dur || sec)) > 60) out.dur = Math.round(sec); }
+  return { ...out, factor: round(Math.sqrt(sum / sec), 2), points: points(sec, Math.sqrt(sum / sec)) };
 }
 
 // ---------- Strecke und private Orte ----------

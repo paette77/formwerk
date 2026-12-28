@@ -266,7 +266,7 @@ await test('Pulsverlauf aus den Originaldateien', async () => {
   const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 5); eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
   d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 8, open: 0, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 900, own: true }); eq(d.analysis.weeks.at(-1).easy, 75); eq(d.analysis.weeks.at(-1).watch, 0); eq(s.storage.alarm, null);
   // Alles am selben Punkt liegt im Umkreis von Start und Ziel: keine Strecke gespeichert.
-  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 2, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
+  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 3, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
   assert.ok(d.load.today !== before0.load.today, 'Belastung nach Profil');
   // Neue Schwelle im Profil: gilt sofort für alles, ohne neuen Abruf
   await s.call('PUT', '/v1/profile', { perf: { lthrRun: 140 } }); eq(unit(await get(), 'g1').split.hard, 3600); eq(files().length, 8);
@@ -291,13 +291,16 @@ await test('Pulsverlauf: Fehler von Garmin und kaputte Dateien', async () => {
 });
 await test('Strecke, private Orte und Einheit im Detail', async () => {
   const on = t => t >= 900 && t < 2700 && (t - 900) % 360 < 240, track = loop({ sec: 3600, speed: t => (on(t) ? 3.4 : 2.4), hr: t => (on(t) ? 160 : 130) });
-  const ids = [1, 2, 3], s = setup({ garmin: { acts: ids.map(i => activity(i, addDays(T, 1 - i), '06:00', 'running', 60, { distance: 10000 })), files: Object.fromEntries(ids.map(i => [i, fitZip(track)])) } });
+  const ids = [1, 2, 3], s = setup({ garmin: { acts: ids.map(i => activity(i, addDays(T, 1 - i), '06:00', 'running', 60, { distance: 10000 })), files: Object.fromEntries(ids.map(i => [i, fitZip(track, i === 1 ? { kcal: 700, laps: [{ start: 0, sec: 900, m: 2160, hr: 130 }, { start: 900, sec: 2700, m: 7000, hr: 150 }] } : {})])) } });
   await s.call('PUT', '/v1/profile', { perf: { runPace: 300, lthrRun: 160 } }); const plan = { id: 'p1', date: T, sport: 'run', name: 'Intervalle', dur: 3600, dist: 0, created: 1, steps: [{ part: 'main', sport: 'run', repeat: 5, seconds: 240, meters: 0, zone: 4, rest: 120, text: '' }] }; await s.storage.put('p:p1', plan);
   const unit = async (q = '') => (await s.get(`/v1/unit?id=g1&date=${T}${q}`)).data, keys = p => [...s.storage.map.keys()].filter(k => k.startsWith(p)), far = (q, m) => Math.hypot(q.lat - m.lat, q.lon - m.lon) * 111195;
   // Alter Eintrag aus 1.9.1 bleibt gültig, bis die Datei neu gelesen ist
   await s.storage.put(`h:${T}:1`, { id: '1', date: T, sec: { 130: 3600 }, tries: 1 }); let d = (await s.get('/v1/summary')).data; eq(d.status.files.done, 0); eq(d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === 'g1').split.own, true);
   let u = await unit(); eq(u.ready, false); eq(u.route.length, 0); eq(u.routeState, 'wait');
-  await s.alarm(); u = await unit('&plan=p1'); eq(u.ready, true); eq(u.intervals.list.length, 5); assert.ok(u.intervals.list.every(x => x.state === 'ok')); eq(u.zones.length, 5); assert.ok(u.route.flat().length > 200); assert.ok(u.route.flat().every(q => far(q, track[0]) > 390)); eq((await unit()).intervals, null); eq((await unit('&plan=fremd')).intervals, null);
+  await s.alarm(); u = await unit('&plan=p1'); eq(u.ready, true); eq(u.intervals.list.length, 5); assert.ok(u.intervals.list.every(x => x.state === 'ok')); eq(u.zones.length, 5); assert.ok(u.route.flat().length > 200); assert.ok(u.route.flat().every(q => far(q, track[0]) > 390)); eq(u.current, true); eq(u.kcal, 700); eq(u.laps.own, true); eq(u.laps.list.length, 2); eq((await s.get(`/v1/unit?id=g2&date=${addDays(T, -1)}`)).data.laps.own, false); assert.ok(u.load.points > 50 && u.load.factor < 1); eq(u.planned.about, true); assert.ok(u.curves.hr.length <= 360 && u.curves.v && !('alt' in u.curves)); eq(u.times.hr.own, true); eq(u.peaks.length, 4);
+  // Nach einem Update bleibt der alte Stand sichtbar, bis die Datei neu gelesen ist
+  const now = s.storage.map.get(`h:${T}:1`); await s.storage.put(`h:${T}:1`, { ...now, v: 2 }); const old = await unit('&plan=p1'); eq(old.ready, true); eq(old.current, false); assert.ok(old.route.length); eq((await s.get('/v1/summary')).data.status.files.open, 1); await s.alarm(); eq((await unit()).current, true);
+  eq((await unit()).intervals, null); eq((await unit('&plan=fremd')).intervals, null);
   for (const q of ['id=g9&date=' + T, 'id=g1&date=2026-03-09']) eq((await s.get('/v1/unit?' + q)).status, 404); for (const q of ['', 'id=s1&date=' + T, 'id=g1&date=x', 'id=g1']) eq((await s.get('/v1/unit?' + q)).status, 400);
   // Privater Ort: sofort alle Strecken weg, dann neu gelesen. Koordinaten nie in der Übersicht, aber im Export.
   const spot = track[1800]; let r = await s.post('/v1/privacy', { add: { name: 'ORTSNAME', lat: spot.lat, lon: spot.lon, r: 400 } }); eq(r.status, 200); eq(keys('g:').length, 0); eq((await unit()).routeState, 'wait'); assert.deepEqual(Object.keys(r.data.summary.status.privacy.places[0]), ['id', 'name', 'r']); for (const v of [spot.lat, spot.lon]) assert.ok(!JSON.stringify(r.data.summary).includes(v.toFixed(3)));

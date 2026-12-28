@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.10.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.11.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -500,30 +500,60 @@ function unitSheet(p) {
 
 // ---------- Trainierte Einheit: Vergleich und Anstrengung ----------
 const EFFORTS = ['', 'sehr leicht', 'leicht', 'leicht', 'mittel', 'mittel', 'anstrengend', 'hart', 'sehr hart', 'sehr hart', 'alles gegeben'];
+const TABS4 = [['over', 'Übersicht'], ['flow', 'Verlauf'], ['laps', 'Runden'], ['zones', 'Zonen']];
+const box = html => `<section class="box stack">${html}</section>`;
 function doneSheet({ u, date }) {
-  const sport = sportKey(u.sport), p = u.plan, c = u.check, title = verdict(u), time = v => (v ? `${dur(v)} h` : '–');
-  const easy = u.split ? 100 - Math.round(u.split.hard / u.split.sec * 100) : null, both = c && allDays().find(d => d.date === date).units.filter(x => x.plan?.id === p.id).length > 1;
-  const rows = c ? [
-    ['Dauer', time(p.dur), time(c.dur)], ...(p.dist || c.dist ? [['Strecke', km(sport, p.dist) || '–', km(sport, c.dist) || '–']] : []),
-    ...(sport === 'strength' ? [] : [['Locker', c.planHard === null ? '–' : `${100 - c.planHard} %`, c.doneHard === null ? '–' : `${100 - c.doneHard} %`]]),
-  ] : [];
+  const sport = sportKey(u.sport), p = u.plan, tabs = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
+  track = { u, date, sport, d: null };
+  const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
+  openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
+    ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+      <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
+      ${ERR}<button class="btn main">Speichern</button>${u.rpe ? '<button type="button" class="btn" data-act="ratingdel">Angabe löschen</button>' : ''}</form>
+      ${p ? box(`${p.note ? `<p>${esc(p.note)}</p>` : ''}${hasDetail(p) ? `<details><summary class="small">Geplanter Ablauf</summary>${detail(p)}</details>` : ''}${origBlock({ ...p, date: '' })}<button class="btn" data-plan-edit="${esc(p.id)}">Plan ändern</button>`) : ''}</div>
+    ${tabs ? TABS4.slice(1).map(([k]) => `<div class="view" data-panel="${k}" id="v-${k}" hidden>${wait}</div>`).join('') : ''}`);
+  if (tabs) loadDetail();
+}
+function showView(k) {
+  $('#sheet').querySelectorAll('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === k));
+  $('#sheet').querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== k; });
+  $('#sheet .panel').scrollTop = 0;
+}
+// Übersicht: erst aus der Wochenliste, mit der Aufzeichnung dann vollständig.
+function overview() {
+  const { u, date, sport, d } = track, p = u.plan, c = u.check, title = verdict(u), endurance = ['swim', 'ride', 'run', 'multi'].includes(sport);
+  const easy = u.split ? 100 - Math.round(u.split.hard / u.split.sec * 100) : null, both = c && allDays().find(x => x.date === date).units.filter(x => x.plan?.id === p.id).length > 1;
+  const time = v => (v ? longTime(v) : '–'), done = { dur: c ? c.dur : u.dur, dist: c ? c.dist : u.dist }, q = d?.planned, about = q?.about ? 'ca. ' : '', load = d?.load?.points ? d.load : null;
+  const goal = { dur: p?.dur || 0, dist: p?.dist || (both ? 0 : q?.dist) || 0 }, speed = (m, sec) => (m && sec && !both && sport !== 'multi' ? m / sec : 0), v = speed(done.dist, done.dur), v0 = speed(goal.dist, p?.dist ? goal.dur : q?.dur);
+  const diff = (x, y) => { if (!x || !y) return ''; const n = Math.round((y / x - 1) * 100); return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)} %`; };
+  const rows = [
+    ['Dauer', time(goal.dur), time(done.dur), diff(goal.dur, done.dur)],
+    ...(goal.dist || done.dist ? [['Distanz', goal.dist ? about + km(sport, goal.dist) : '–', km(sport, done.dist) || '–', diff(goal.dist, done.dist)]] : []),
+    ...(v ? [[sport === 'ride' ? 'Tempo' : sport === 'swim' ? 'Tempo je 100 m' : 'Tempo je km', v0 ? about + shortSpeed(sport, v0) : '–', shortSpeed(sport, v), diff(v0, v)]] : []),
+    ...(load ? [['Belastung', q?.points ? `ca. ${num(q.points)}` : '–', num(load.points), diff(q?.points, load.points)], ['Intensität', q?.factor ? `ca. ${num(q.factor, 2)}` : '–', num(load.factor, 2), diff(q?.factor, load.factor)]] : []),
+    ...(endurance && (easy !== null || c?.planHard != null) ? [['Locker', c?.planHard == null ? '–' : `${100 - c.planHard} %`, c ? (c.doneHard === null ? '–' : `${100 - c.doneHard} %`) : `${easy} %`, '']] : []),
+    ...(d?.up ? [['Höhenmeter', '–', `${num(d.up)} m`, '']] : []), ...(d?.kcal ? [['Kalorien', '–', `${num(d.kcal)} kcal`, '']] : []),
+  ];
   const notes = [
     both ? 'Rad und Laufen sind hier zusammengezählt.' : '',
     c?.effort === 'harder' && c.easyPlan ? 'Das sollte eine lockere Einheit sein. Hier darfst du bewusst langsamer machen.' : '',
     c?.effort === 'lag' ? 'Bei kurzen Intervallen steigt der Puls verzögert. Sie wirken deshalb lockerer, als sie waren.' : '',
     ['harder', 'easier'].includes(c?.effort) && !u.split?.own && S.data.analysis?.zoneGap.some(g => [sport, 'all'].includes(g.sport)) ? 'Diese Einheit zählt noch nach den Pulszonen deiner Uhr. Die weichen von deinem Profil ab, der Vergleich ist deshalb ungenau.' : '',
     c?.felt ? 'Für eine lockere Einheit hat sie sich hart angefühlt.' : '',
-    sport !== 'strength' && c && c.doneHard === null ? 'Für diese Einheit fehlen genug Pulswerte. Ob sie locker genug war, lässt sich nicht sagen.' : '',
+    endurance && c && c.doneHard === null ? 'Für diese Einheit fehlen genug Pulswerte. Ob sie locker genug war, lässt sich nicht sagen.' : '',
     sport === 'swim' && u.split ? 'Im Wasser misst die Uhr den Puls oft ungenau.' : '',
+    load ? `Eine Stunde an deiner Schwelle ergibt Belastung 100. Berechnet aus ${sport === 'ride' ? 'Watt und FTP' : 'Tempo und Schwellenpace, ohne Steigungen'}. Die Formkurve rechnet anders, nach dem Puls.` : '',
+    d?.ready && d.load?.reason === 'target' ? `Für Belastung und Intensität fehlt ${sport === 'ride' ? 'deine FTP' : 'deine Schwellenpace'} im Profil.` : '',
+    q?.about || q?.points ? '„ca.“ ist aus den geplanten Zonen geschätzt.' : '',
   ].filter(Boolean);
-  openSheet(esc(p?.name || u.name || SPORTS[sport]), `<div class="stack"><p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p><p>${info(sport, u)}</p>
-    ${title ? `<p class="big">${title}</p>` : ''}${rows.length ? `<table class="versus"><tr><td></td><th>Geplant</th><th>Trainiert</th></tr>${rows.map(([l, a, b]) => `<tr><th>${l}</th><td>${a}</td><td>${b}</td></tr>`).join('')}</table>` : ''}
-    ${!c && easy !== null ? `<p>${easy} % locker, ${100 - easy} % intensiv</p>` : ''}${notes.map(n => `<p class="soft small">${n}</p>`).join('')}</div>
-    ${/^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport) ? '<div id="detail" class="stack"></div>' : ''}
-    <form id="rating" class="stack orig" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
-    ${ERR}<button class="btn main">Speichern</button>${u.rpe ? '<button type="button" class="btn" data-act="ratingdel">Angabe löschen</button>' : ''}</form>
-    ${p ? `<div class="stack orig">${p.note ? `<p>${esc(p.note)}</p>` : ''}${hasDetail(p) ? `<details><summary class="small">Geplanter Ablauf</summary>${detail(p)}</details>` : ''}${origBlock({ ...p, date: '' })}<button class="btn" data-plan-edit="${esc(p.id)}">Plan ändern</button></div>` : ''}`);
-  loadDetail(u, date);
+  const tile = (l, x) => `<div><span>${l}</span><b>${x}</b></div>`, third = load ? tile('Belastung', num(load.points)) : u.avgHr ? tile('Puls', num(u.avgHr)) : '';
+  const tiles = [tile('Dauer', time(u.dur)), u.dist ? tile('Distanz', km(sport, u.dist)) : '', third].filter(Boolean);
+  // Grenzen des Balkens wie bei „kürzer“ und „länger“ im Urteil
+  const at = n => { const e = [0, 60, 80, 125, 150, 210], x = [0, 100 / 6, 200 / 6, 400 / 6, 500 / 6, 100], i = Math.min(4, Math.max(0, e.findLastIndex(z => n >= z))); return Math.min(100, x[i] + (n - e[i]) / (e[i + 1] - e[i]) * (x[i + 1] - x[i])); };
+  const keep = c?.pct != null ? `<div class="keep" role="img" aria-label="${num(c.pct)} Prozent vom Plan"><i></i><i></i><i></i><i></i><i></i><em style="left:${at(c.pct).toFixed(1)}%"></em></div><p class="center"><b class="mid">${num(c.pct)} %</b><br><span class="soft small">der geplanten ${c.by === 'dist' ? 'Distanz' : 'Dauer'}</span></p>` : '';
+  return `<div class="tiles" style="grid-template-columns:repeat(${tiles.length},minmax(0,1fr))">${tiles.join('')}</div>${box(`${c ? `<h3>Einhaltung</h3>${keep}${title ? `<p class="center"><b>${title}</b></p>` : ''}` : '<h3>Werte</h3>'}
+    <table class="versus done"><tr><td></td>${c ? '<th>Geplant</th>' : ''}<th>Trainiert</th>${c ? '<td></td>' : ''}</tr>${rows.map(([l, a, b, x]) => `<tr><th>${l}</th>${c ? `<td class="soft">${a}</td>` : ''}<td><b>${b}</b></td>${c ? `<td>${x}</td>` : ''}</tr>`).join('')}</table>${notes.map(n => `<p class="soft small">${n}</p>`).join('')}`)}`;
 }
 
 // ---------- Trainingsanalyse ----------
@@ -531,25 +561,29 @@ const fileError = e => ({ key: `Garmin gibt die Originaldateien nicht heraus (An
 const filesInfo = p => (p?.all ? `<p class="soft small">Aufzeichnungen ausgewertet: ${num(p.done)} von ${num(p.all)} Einheiten${p.open ? `, ${num(p.open)} noch offen` : ''}.${p.error ? ` ${fileError(p.error)}` : ''}</p>` : '');
 
 // ---------- Einheit im Detail: Intervalle, Ausdauer, Strecke ----------
-let track = null; // nur im Arbeitsspeicher, nie auf dem Gerät gespeichert
+let track = null; // offene Einheit { u, date, sport, d: Aufzeichnung }, nur im Arbeitsspeicher
 const RISE = pct => (pct < 3 ? 'Dein Puls blieb stabil.' : pct <= 8 ? 'Dein Puls ist etwas gestiegen.' : 'Dein Puls ist deutlich gestiegen.');
 const speedText = (sport, v) => (!(v > 0.2) ? '–' : sport === 'run' ? `${mss(Math.round(1000 / v))} min/km` : sport === 'swim' ? `${mss(Math.round(100 / v))} min/100 m` : `${num(v * 3.6, 1)} km/h`);
+const shortSpeed = (sport, v) => (sport === 'ride' ? `${num(v * 3.6, 1)} km/h` : mss(Math.round((sport === 'swim' ? 100 : 1000) / v)));
 const longTime = sec => (sec >= 3600 ? `${Math.floor(sec / 3600)}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}` : mss(sec));
-async function loadDetail(u, date) {
-  const box = $('#detail'); if (!box) return;
-  track = null; box.innerHTML = '<p class="soft small">Aufzeichnung lädt …</p>';
+async function loadDetail() {
+  const mine = track, { u, date } = mine, here = () => track === mine && $('#detail');
   try {
     const d = await api('GET', `/v1/unit?id=${encodeURIComponent(u.id)}&date=${date}${u.plan ? `&plan=${encodeURIComponent(u.plan.id)}` : ''}`);
-    if (!box.isConnected) return; // inzwischen geschlossen
-    track = { ...d, sport: sportKey(u.sport), mode: 'hr' };
+    if (!here()) return; // inzwischen geschlossen
+    Object.assign(track, d, { d });
     const has = k => d.route.flat().some(q => q[k] !== null);
     track.modes = [['hr', 'Puls'], ['v', 'Tempo'], ['w', 'Watt']].filter(([k]) => has(k)); track.mode = track.modes[0]?.[0];
-    box.innerHTML = [repsBlock(d), driftBlock(d), d.route.length ? '<div id="route" class="stack"></div>' : '', detailNote(d)].filter(Boolean).join('');
+    $('#over').innerHTML = overview();
+    $('#detail').innerHTML = [repsBlock(d), driftBlock(d)].join('') + (d.ready ? '' : detailNote(d));
+    $('#v-flow').innerHTML = (d.route.length ? '<div id="route" class="view"></div>' : '') + curvesBlock(d) + detailNote(d);
+    $('#v-laps').innerHTML = lapsBlock(d); $('#v-zones').innerHTML = zonesBlock(d);
     if (d.route.length) drawRoute();
-  } catch (e) { if (box.isConnected) box.innerHTML = `<p class="soft small">${esc(e.message)} Die Aufzeichnung lässt sich gerade nicht anzeigen.</p>`; }
+  } catch (e) { if (here()) for (const id of ['#detail', '#v-flow', '#v-laps', '#v-zones']) $(id).innerHTML = `<p class="soft small">${esc(e.message)} Die Aufzeichnung lässt sich gerade nicht anzeigen.</p>`; }
 }
 function detailNote(d) {
   if (!d.ready) return `<p class="soft small">${d.failed ? 'Die Aufzeichnung dieser Einheit ließ sich nicht lesen.' : 'Die Aufzeichnung ist noch nicht ausgewertet. Das macht dein Server im Hintergrund.'}</p>`;
+  if (!d.current) return '<p class="soft small">Nach dem Update liest dein Server die Aufzeichnung noch einmal ein. Danach stehen hier alle Werte.</p>';
   if (d.routeState === 'off') return '<p class="soft small">Strecken speicherst du nicht. Ändern kannst du das unter „Mehr“.</p>';
   if (d.routeState === 'wait') return '<p class="soft small">Die Strecke wird gerade neu eingelesen.</p>';
   return d.route.length ? '' : '<p class="soft small">Keine Strecke: Es fehlt GPS, oder alles liegt in deinen privaten Bereichen.</p>';
@@ -560,19 +594,19 @@ const REPS_WHY = {
 };
 function repsBlock(d) {
   const r = d.intervals; if (!r) return '';
-  if (r.reason) return `<div class="stack orig"><h3>Intervalle</h3><p class="soft small">${REPS_WHY[r.reason] || REPS_WHY.unclear}</p></div>`;
+  if (r.reason) return `<div class="box stack"><h3>Intervalle</h3><p class="soft small">${REPS_WHY[r.reason] || REPS_WHY.unclear}</p></div>`;
   const ride = track.sport === 'ride', show = v => (ride ? `${num(v)} W` : mss(v)), n = r.list.length, ok = r.list.filter(x => x.state === 'ok').length;
   const STATE = ride ? { ok: 'im Ziel', low: 'zu wenig', high: 'zu viel' } : { ok: 'im Ziel', low: 'zu langsam', high: 'zu schnell' };
   const goal = x => (ride ? (x.to ? `${num(x.from)} bis ${num(x.to)} W` : `ab ${num(x.from)} W`) : x.to ? `${mss(x.from)} bis ${mss(x.to)}` : `${mss(x.from)} oder schneller`);
   const goals = [...new Set(r.list.map(goal))];
-  return `<div class="stack orig"><h3>Intervalle</h3><p><b>${n === 1 ? (ok ? 'Im Zielbereich' : `Nicht im Zielbereich: ${STATE[r.list[0].state]}`) : `${ok} von ${n} im Zielbereich`}</b></p><p class="soft small">Ziel${ride ? '' : ' in min/km'}: ${goals.join(' und ')}</p>
+  return `<div class="box stack"><h3>Intervalle</h3><p><b>${n === 1 ? (ok ? 'Im Zielbereich' : `Nicht im Zielbereich: ${STATE[r.list[0].state]}`) : `${ok} von ${n} im Zielbereich`}</b></p><p class="soft small">Ziel${ride ? '' : ' in min/km'}: ${goals.join(' und ')}</p>
     <table class="versus reps"><tr><td></td><th>Dauer</th><th>${ride ? 'Watt' : 'Pace'}</th><th>Puls</th><th>Ziel</th></tr>${r.list.map((x, i) => `<tr><th>${i + 1}</th><td>${mss(x.sec)}</td><td>${show(x.value)}</td><td>${num(x.hr)}</td><td>${STATE[x.state]}</td></tr>`).join('')}</table>
     <p class="soft small">Puls ist der höchste Wert. Der Server sucht die Intervalle selbst, auf einige Sekunden genau.</p></div>`;
 }
 function driftBlock(d) {
   const x = d.drift; if (!x) return '';
   const ride = track.sport === 'ride', show = v => (ride ? `${num(v)} W` : `${mss(v)} min/km`);
-  return `<div class="stack orig"><h3>Ausdauer</h3><p><b>${RISE(x.pct)}</b></p><table class="versus"><tr><td></td><th>1. Hälfte</th><th>2. Hälfte</th></tr><tr><th>Puls</th><td>${num(x.hr[0])}</td><td>${num(x.hr[1])}</td></tr><tr><th>${ride ? 'Watt' : 'Pace'}</th><td>${show(x.out[0])}</td><td>${show(x.out[1])}</td></tr></table>
+  return `<div class="box stack"><h3>Ausdauer</h3><p><b>${RISE(x.pct)}</b></p><table class="versus"><tr><td></td><th>1. Hälfte</th><th>2. Hälfte</th></tr><tr><th>Puls</th><td>${num(x.hr[0])}</td><td>${num(x.hr[1])}</td></tr><tr><th>${ride ? 'Watt' : 'Pace'}</th><td>${show(x.out[0])}</td><td>${show(x.out[1])}</td></tr></table>
     <p class="soft small">${x.pct < 0 ? `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} war dein Puls hinten sogar ${num(-x.pct, 1)} % niedriger.` : `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} lag dein Puls hinten ${num(x.pct, 1)} % höher.`} Auch Hitze, wenig Trinken oder Wind können das ändern.</p></div>`;
 }
 // Fünf Stufen einer Farbe von wenig nach viel. Puls nach den Zonen im Profil, sonst fünf gleich große Gruppen.
@@ -585,9 +619,9 @@ function buckets(mode, points) {
   const labels = ['unter ' + text(limits[0]), ...limits.map(l => 'ab ' + text(l))];
   return { level, labels: mode === 'v' && track.sport !== 'ride' ? ['über ' + text(limits[0]), ...limits.map(l => 'bis ' + text(l))] : labels, unitName };
 }
-const RT = { w: 340, h: 260, pad: 14, eh: 96 };
+const RT = { w: 340, h: 260, pad: 14 };
 function drawRoute() {
-  const box = $('#route'), all = track.route.flat(); if (!box || !all.length) return;
+  const area = $('#route'), all = track.route.flat(); if (!area || !all.length) return;
   const { level, labels, unitName } = buckets(track.mode, all), k = Math.cos(all[0].lat * Math.PI / 180);
   const xs = all.map(q => q.lon * k), ys = all.map(q => -q.lat), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const scale = Math.min((RT.w - 2 * RT.pad) / (x1 - x0 || 1e-6), (RT.h - 2 * RT.pad) / (y1 - y0 || 1e-6)), ox = (RT.w - (x1 - x0) * scale) / 2, oy = (RT.h - (y1 - y0) * scale) / 2;
@@ -597,29 +631,78 @@ function drawRoute() {
   const runs = (part, key) => { const out = []; for (let i = 1; i < part.length; i++) { const l = key(part[i]), last = out.at(-1); if (last && last.l === l) last.d += `L${xy(part[i])}`; else out.push({ l, d: `M${xy(part[i - 1])}L${xy(part[i])}` }); } return out; };
   const under = track.route.flatMap(p => runs(p, inRep)).filter(r => r.l).map(r => `<path class="rep" d="${r.d}"/>`).join('');
   const line = track.route.flatMap(p => runs(p, q => level(q[track.mode]))).map(r => `<path class="r${r.l}" d="${r.d}"/>`).join('');
-  // Höhenprofil über der Distanz, sonst über der Zeit
-  const dist = all.every(q => q.d !== null), pos = q => (dist ? q.d : q.t), h = all.filter(q => q.alt !== null).map(q => q.alt), from = pos(all[0]), to = pos(all.at(-1));
-  const mid = h.length ? (Math.max(...h) + Math.min(...h)) / 2 : 0, span = h.length ? Math.max(40, (Math.max(...h) - Math.min(...h)) * 1.15) : 1;
-  const ex = q => CH.l + (pos(q) - from) / (to - from || 1) * (CH.w - CH.l - CH.r), ey = a => 70 - (a - mid + span / 2) / span * 60;
-  const area = track.route.map(p => p.filter(q => q.alt !== null)).filter(p => p.length > 1).map(p => { const d = p.map((q, i) => `${i ? 'L' : 'M'}${ex(q).toFixed(1)} ${ey(q.alt).toFixed(1)}`).join(''); return `<path class="hill" d="${d}L${ex(p.at(-1)).toFixed(1)} 72L${ex(p[0]).toFixed(1)} 72Z"/><path class="line" d="${d}"/>`; }).join('');
-  const tick = q => (dist ? `${num(pos(q) / 1000, 1)} km` : longTime(pos(q)));
-  box.innerHTML = `<div class="stack orig"><h3>Strecke</h3>${track.modes.length > 1 ? `<div class="seg" role="group" aria-label="Farbe nach">${track.modes.map(([m, l]) => `<button type="button" data-route-mode="${m}" aria-pressed="${m === track.mode}">${l}</button>`).join('')}</div>` : ''}
+  area.innerHTML = `<div class="box stack"><h3>Strecke</h3>${track.modes.length > 1 ? `<div class="seg" role="group" aria-label="Farbe nach">${track.modes.map(([m, l]) => `<button type="button" data-route-mode="${m}" aria-pressed="${m === track.mode}">${l}</button>`).join('')}</div>` : ''}
     <div class="chart" data-route><svg viewBox="0 0 ${RT.w} ${RT.h}" role="img" aria-label="Strecke ohne Karte, gefärbt nach ${track.modes.find(([m]) => m === track.mode)?.[1] || 'Verlauf'}">${under}${line}<circle class="spot" r="6" hidden/></svg></div>
     <p class="small" data-readout aria-live="off">Tippe auf die Linie für genaue Werte.</p>
     ${track.mode ? `<ul class="ramp" aria-label="Farben">${labels.map((t, i) => `<li><i class="r${i}"></i>${t}</li>`).join('')}</ul><p class="soft small">${unitName}${track.mode === 'hr' && track.zones ? ', nach deinen Zonen 1 bis 5' : ''}${reps.length ? '. Der orange Rand zeigt die Intervalle' : ''}.</p>` : ''}
-    ${area ? `<div class="chart" data-hill><svg viewBox="0 0 ${CH.w} ${RT.eh}" role="img" aria-label="Höhenprofil"><line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="72" y2="72"/>${area}<text x="${CH.l - 6}" y="${ey(Math.max(...h)) + 4}" text-anchor="end">${num(Math.max(...h))}</text><text x="${CH.l - 6}" y="${Math.max(ey(Math.min(...h)) + 4, ey(Math.max(...h)) + 17)}" text-anchor="end">${num(Math.min(...h))}</text><text x="${CH.l}" y="90">${tick(all[0])}</text><text x="${CH.w - CH.r}" y="90" text-anchor="end">${tick(all.at(-1))}</text><line class="now" y1="6" y2="72" hidden/></svg></div><p class="soft small">Höhe in Metern</p>` : ''}
     <p class="soft small">${S.data.status.privacy?.ends ? 'Start und Ziel sind ausgeblendet' : 'Start und Ziel sind sichtbar'}${S.data.status.privacy?.places.length ? ', deine privaten Orte auch ausgeblendet' : ''}.</p></div>`;
-  track.points = all.map(q => ({ q, xy: at(q), ex: ex(q) }));
+  track.points = all.map(q => ({ q, xy: at(q) }));
 }
-// Antippen oder Überfahren zeigt den nächsten Punkt.
+// Kurven untereinander über derselben Zeitachse. Die Höhe kommt aus der Strecke, in privaten Bereichen fehlt sie.
+const LW = 340, LH = 58;
+function curvesBlock(d) {
+  const c = d.curves; if (!c) return '';
+  const sport = track.sport, n = Math.max(...['hr', 'v', 'w', 'c'].map(k => c[k]?.length || 0)), total = n * c.step, all = d.route.flat(), alt = Array(n).fill(null);
+  for (const part of d.route) part.forEach((q, i) => { // Lücken zwischen zwei Punkten derselben Strecke füllen
+    if (q.alt === null) return;
+    const from = Math.floor(q.t / c.step), next = part[i + 1], to = next ? Math.floor(next.t / c.step) : from;
+    for (let j = from; j <= Math.max(from, to - 1) && j < n; j++) alt[j] = q.alt;
+  });
+  const pace = v => (sport === 'ride' ? num(v * 3.6, 1) : v > (sport === 'swim' ? 0.2 : 0.7) ? mss(Math.round((sport === 'swim' ? 100 : 1000) / v)) : 'Pause');
+  const heights = alt.filter(x => x !== null), h = heights.length ? { min: Math.min(...all.filter(q => q.alt !== null).map(q => q.alt)), avg: heights.reduce((a, b) => a + b, 0) / heights.length, max: Math.max(...all.filter(q => q.alt !== null).map(q => q.alt)) } : null;
+  track.lanes = [
+    { k: 'hr', name: 'Puls', unit: '', v: c.hr, s: d.stats?.hr, show: num }, { k: 'v', name: 'Tempo', unit: sport === 'ride' ? 'km/h' : sport === 'swim' ? 'min/100 m' : 'min/km', v: c.v, s: d.stats?.v, show: pace },
+    { k: 'w', name: 'Watt', unit: 'W', v: c.w, s: d.stats?.w, show: num }, { k: 'c', name: sport === 'run' ? 'Schrittfrequenz' : 'Trittfrequenz', unit: sport === 'run' ? 'Schritte/min' : 'U/min', v: c.c, s: d.stats?.c, show: num },
+    { k: 'alt', name: 'Höhe', unit: 'm', v: h && alt, s: h, show: num },
+  ].filter(l => l.v && l.s);
+  track.bins = { n, step: c.step };
+  const reps = (d.intervals?.list || []).map(r => `<rect class="band" x="${(r.start / total * LW).toFixed(1)}" y="0" width="${(r.sec / total * LW).toFixed(1)}" height="${LH}"/>`).join('');
+  const lane = l => {
+    const sorted = l.v.filter(x => x !== null).sort((a, b) => a - b), at = p => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))]; // einzelne Ausreißer schneiden, sonst wird die Kurve flach
+    let lo = at(0.02), hi = l.k === 'v' ? at(0.99) : at(1); const least = { hr: 20, v: 0.6, w: 40, c: 16, alt: 40 }[l.k]; if (hi - lo < least) { const m = (hi + lo) / 2; lo = m - least / 2; hi = m + least / 2; }
+    const x = i => i / Math.max(1, n - 1) * LW, y = v => LH - 4 - (Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo) * (LH - 10), hill = [];
+    l.v.forEach((v, i) => { if (v === null) return; if (i && l.v[i - 1] !== null) hill.at(-1).push([x(i), y(v)]); else hill.push([[x(i), y(v)]]); });
+    const path = hill.map(p => 'M' + (p.length > 1 ? p : [p[0], [p[0][0] + 1, p[0][1]]]).map(q => q.map(z => z.toFixed(1)).join(' ')).join('L'));
+    return `<div class="lane"><p class="row"><b>${l.name}</b><span><b data-value="${l.k}">Ø ${l.show(l.s.avg)}</b> <span class="soft small">${l.unit}</span></span></p><svg viewBox="0 0 ${LW} ${LH}" preserveAspectRatio="none" data-lane role="img" aria-label="${l.name} im Verlauf, Werte in der Tabelle darunter">${reps}<line class="grid" x1="0" x2="${LW}" y1="${LH - 1}" y2="${LH - 1}"/>${l.k === 'alt' ? hill.map((p, i) => `<path class="hill" d="${path[i]}L${p.at(-1)[0].toFixed(1)} ${LH - 1}L${p[0][0].toFixed(1)} ${LH - 1}Z"/>`).join('') : ''}<path class="line l-${l.k}" d="${path.join('')}"/><line class="now" y1="0" y2="${LH}" hidden/></svg></div>`;
+  };
+  if (!track.lanes.length) return '';
+  return box(`<h3>Kurven</h3><p class="soft small" data-when aria-live="off">Tippe auf eine Kurve: Dann siehst du alle Werte dieses Moments${all.length ? ' und den Punkt auf der Strecke' : ''}.</p>${track.lanes.map(lane).join('')}<div class="row soft small" aria-hidden="true">${[0, 0.25, 0.5, 0.75, 1].map(p => `<span>${longTime(Math.round(total * p))}</span>`).join('')}</div>${reps ? '<p class="soft small">Orange hinterlegt sind die Intervalle.</p>' : ''}`)
+    + box(`<h3>Werte</h3><table class="versus done"><tr><td></td><th>Min.</th><th>Ø</th><th>Max.</th></tr>${track.lanes.map(l => `<tr><th>${l.name}</th><td>${l.show(l.s.min)}</td><td><b>${l.show(l.s.avg)}</b></td><td>${l.show(l.s.max)}</td></tr>`).join('')}</table>`);
+}
+function lapsBlock(d) {
+  if (!d.ready) return detailNote(d);
+  const l = d.laps.list, sport = track.sport; if (!l.length) return d.current ? '<p class="soft">Für diese Einheit gibt es keine Runden.</p>' : detailNote(d);
+  const even = l.length > 2 && l.slice(0, -1).every(x => Math.abs(x.m - l[0].m) <= l[0].m * 0.02) && l[0].m >= 900 && l[0].m <= 5100, speeds = l.map(x => x.v || 0), hi = Math.max(...speeds), lo = Math.min(...speeds.filter(Boolean)), low = lo - (hi - lo) * 0.25 - 0.02, watts = l.some(x => x.w), size = l[0].m / 1000;
+  const v = x => (x.v ? shortSpeed(sport, x.v).replace(' km/h', '') : '–'), head = sport === 'ride' ? 'km/h' : sport === 'swim' ? 'je 100 m' : 'min/km', way = m => (m >= 1000 && sport !== 'swim' ? `${num(m / 1000, 2)} km` : `${num(m)} m`);
+  if (even) {
+    let sum = 0; const rows = l.map(x => { sum += x.m; return `<tr><th>${num(sum / 1000, Math.abs(sum / 1000 - Math.round(sum / 1000)) < 0.06 ? 0 : 1)}</th><td class="left"><b>${v(x)}</b></td><td class="wide"><i style="width:${x.v ? Math.max(4, (x.v - low) / (hi - low || 1) * 100).toFixed(0) : 0}%"></i></td><td>${num(x.hr)}</td>${watts ? `<td>${num(x.w)}</td>` : ''}</tr>`; }).join('');
+    return box(`<h3>Runden</h3><p class="soft small">${d.laps.own ? 'Runden deiner Uhr' : `Alle ${num(size)} km. Runden deiner Uhr gibt es hier nicht`}. Längerer Balken heißt schneller.</p><table class="versus done laps"><tr><th>km</th><th class="left">${head}</th><td></td><th>Puls</th>${watts ? '<th>Watt</th>' : ''}</tr>${rows}</table>`);
+  }
+  return box(`<h3>Runden</h3><p class="soft small">Runden deiner Uhr.</p><table class="versus done laps"><tr><td></td><th>Zeit</th><th>Distanz</th><th>${head}</th><th>Puls</th>${watts ? '<th>Watt</th>' : ''}</tr>${l.map((x, i) => `<tr><th>${i + 1}</th><td>${longTime(x.sec)}</td><td>${x.m ? way(x.m) : '–'}</td><td><b>${v(x)}</b></td><td>${num(x.hr)}</td>${watts ? `<td>${num(x.w)}</td>` : ''}</tr>`).join('')}</table>`);
+}
+function zonesBlock(d) {
+  const range = (z, pace) => (pace ? (z.from === null ? `über ${mss(z.to)}` : z.to === null ? `bis ${mss(z.from)}` : `${mss(z.from)} bis ${mss(z.to)}`) : z.from === null ? `bis ${num(z.to)}` : z.to === null ? `ab ${num(z.from)}` : `${num(z.from)} bis ${num(z.to)}`);
+  const block = (title, note, z, pace) => { if (!z) return ''; const top = Math.max(1, ...z.rows.map(x => x.sec)); return box(`<h3>${title}</h3><p class="soft small">${note}</p>${z.rows.map((x, i) => `<div class="zone"><span>${i + 1} ${x.name}${x.from === null && x.to === null ? '' : `<small>${range(x, pace)}</small>`}</span><div><i style="width:${(x.sec / top * 100).toFixed(1)}%;background:var(--r${i})"></i></div><b>${longTime(Math.round(x.sec))}</b></div>`).join('')}`); };
+  const t = d.times, ride = track.sport === 'ride', best = d.peaks, col = [['v', ride ? 'km/h' : 'min/km', x => shortSpeed(track.sport, x).replace(' km/h', '')], ['w', 'Watt', num], ['hr', 'Puls', num]].filter(([k]) => best.some(p => p[k]));
+  return [block('Puls', t.hr?.own ? 'Zeit je Zone, nach deinem Profil' : 'Zeit je Zone, nach den Pulszonen deiner Uhr', t.hr), block('Tempo', 'Zeit je Zone in min/km, nach deinem Profil. Stehen zählt nicht mit.', t.v, true), block('Watt', 'Zeit je Zone, nach deinem Profil', t.w),
+    best.length ? box(`<h3>Bestwerte dieser Einheit</h3><table class="versus done"><tr><td></td>${col.map(([, l]) => `<th>${l}</th>`).join('')}</tr>${best.map(p => `<tr><th>${p.sec === 60 ? '1 Minute' : `${p.sec / 60} Minuten`}</th>${col.map(([k, , f]) => `<td>${p[k] ? f(p[k]) : '–'}</td>`).join('')}</tr>`).join('')}</table><p class="soft small">Höchster Schnitt am Stück.</p>`) : ''].join('') || (d.ready ? '<p class="soft">Für diese Einheit fehlen Puls und Zonen.</p>' : detailNote(d));
+}
+// Antippen oder Überfahren: derselbe Moment auf Strecke und allen Kurven.
 function probeRoute(e) {
-  const map = e.target.closest?.('[data-route]'), hill = e.target.closest?.('[data-hill]'); if (!track?.points || !(map || hill)) return;
-  const b = (map || hill).querySelector('svg').getBoundingClientRect(), x = (e.clientX - b.left) / b.width * RT.w, y = (e.clientY - b.top) / b.height * RT.h;
-  const far = p => (map ? Math.hypot(p.xy[0] - x, p.xy[1] - y) : Math.abs(p.ex - x)), p = track.points.reduce((a, c) => (far(c) < far(a) ? c : a)), q = p.q;
-  const spot = $('#route .spot'), now = $('#route .now');
-  spot.removeAttribute('hidden'); spot.setAttribute('cx', p.xy[0]); spot.setAttribute('cy', p.xy[1]);
-  if (now) { now.removeAttribute('hidden'); now.setAttribute('x1', p.ex); now.setAttribute('x2', p.ex); }
-  $('#route [data-readout]').textContent = [q.d === null ? '' : `${num(q.d / 1000, 1)} km`, `nach ${longTime(q.t)}`, q.hr ? `Puls ${num(q.hr)}` : '', q.v === null ? '' : speedText(track.sport, q.v), q.w === null ? '' : `${num(q.w)} W`, q.alt === null ? '' : `Höhe ${num(q.alt)} m`].filter(Boolean).join(' · ');
+  const map = e.target.closest?.('[data-route]'), lane = e.target.closest?.('[data-lane]'); if (!track?.d || !(map || lane)) return;
+  const b = (lane || map.querySelector('svg')).getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height * RT.h, points = track.points || [], near = far => points.reduce((a, c) => (!a || far(c) < far(a) ? c : a), null);
+  let t, p;
+  if (map) { p = near(q => Math.hypot(q.xy[0] - x * RT.w, q.xy[1] - y)); if (!p) return; t = p.q.t; }
+  else { t = Math.min(track.bins.n - 1, Math.max(0, Math.round(x * (track.bins.n - 1)))) * track.bins.step; p = near(q => Math.abs(q.q.t - t)); if (p && Math.abs(p.q.t - t) > Math.max(30, track.bins.step)) p = null; }
+  const spot = $('#route .spot'), q = p?.q;
+  if (spot) { if (p) { spot.removeAttribute('hidden'); spot.setAttribute('cx', p.xy[0]); spot.setAttribute('cy', p.xy[1]); } else spot.setAttribute('hidden', ''); }
+  if (track.bins) {
+    const i = Math.min(track.bins.n - 1, Math.round(t / track.bins.step)), px = i / Math.max(1, track.bins.n - 1) * LW;
+    $('#sheet').querySelectorAll('.lane .now').forEach(l => { l.removeAttribute('hidden'); l.setAttribute('x1', px); l.setAttribute('x2', px); });
+    for (const l of track.lanes || []) $(`#sheet [data-value=${l.k}]`).textContent = l.v[i] === null || l.v[i] === undefined ? '–' : l.show(l.v[i]);
+    const when = $('#sheet [data-when]'); if (when) when.textContent = `Nach ${longTime(Math.round(t))}${q?.d != null ? `, bei ${num(q.d / 1000, 1)} km` : points.length && !p ? ', dieser Teil der Strecke fehlt oder ist privat' : ''}`;
+  }
+  const out = $('#route [data-readout]'); if (out && q) out.textContent = [q.d === null ? '' : `${num(q.d / 1000, 1)} km`, `nach ${longTime(q.t)}`, q.hr ? `Puls ${num(q.hr)}` : '', q.v === null ? '' : speedText(track.sport, q.v), q.w === null ? '' : `${num(q.w)} W`, q.alt === null ? '' : `Höhe ${num(q.alt)} m`].filter(Boolean).join(' · ');
 }
 function longCard() {
   const l = S.data.analysis?.long; if (!l?.length) return '';
@@ -883,6 +966,7 @@ const views = {
         <h3>Trainingsanalyse</h3><p>Bei einer trainierten Einheit vergleicht der Server Dauer (sonst Strecke) und den lockeren Anteil mit dem Plan. Unter 80 % der geplanten Dauer heißt „kürzer“, unter 60 % „deutlich kürzer“, über 125 % „länger“. Weicht der intensive Anteil um mehr als 20 Prozentpunkte ab, heißt es „intensiver“ oder „lockerer“.</p>
         <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>
         <p>Intervalle: Der Server sucht in der Aufzeichnung der Reihe nach die Abschnitte mit den meisten Watt oder dem höchsten Tempo, die zu den geplanten Wiederholungen ab Zone 3 passen. Bis 2 % neben dem Ziel gilt als getroffen. Heben sie sich zu wenig vom Rest ab, gibt es keine Aussage. Unter etwa einer Minute und beim Schwimmen prüft er nicht.</p>
+        <p>Belastung und Intensität einer Einheit: beim Rad aus Watt und FTP, beim Laufen aus Tempo und Schwellenpace. Der Server mittelt über 30 Sekunden und gewichtet harte Abschnitte stärker. Eine Stunde an der Schwelle ergibt 100. Steigungen gleicht er nicht aus. Geplante Werte schätzt er aus der Mitte jeder Zone. Die Formkurve rechnet weiter nach dem Puls.</p>
         <p>Ausdauer: Bei gleichmäßigen Läufen ab 60 und Radfahrten ab 90 Minuten mit Watt vergleicht er Tempo oder Leistung je Pulsschlag in beiden Hälften, ohne die ersten zehn Minuten. Hügelige Läufe bleiben weg. Unter 3 % heißt „stabil“, bis 8 % „etwas gestiegen“. Bei 82.303 Freizeitläufern waren im Marathon die mit kleinerem Anstieg schneller (PubMed: <a href="https://doi.org/10.1007/s40279-022-01680-5" target="_blank" rel="noopener noreferrer">Smyth 2022</a>). Das ist ein Zusammenhang, kein Beweis.</p>
         <p>Formverlauf: Aus lockeren Läufen ab 30 Minuten und Radfahrten ab 45 Minuten mit Watt rechnet der Server Tempo oder Watt auf denselben Puls um. Hügelige Läufe, Laufband, Trail und Wettkämpfe bleiben weg. Ab 2 % Unterschied gilt es als Veränderung. Ein ähnlicher Wert passte bei 45 Freizeitläufern mittelstark zur Entwicklung im Leistungstest (PubMed: <a href="https://doi.org/10.1519/JSC.0000000000000349" target="_blank" rel="noopener noreferrer">Vesterinen 2014</a>).</p>
         <p>Gewohnheiten: Verglichen werden Schlafdauer und HRV nach Tagen mit und ohne deine Angabe, ab je fünf Nächten. Unter 15 Minuten oder 5 % gilt es als etwa gleich. Alle diese Grenzen sind Annahmen. Die Analyse ändert deinen Plan nicht.</p>
@@ -1138,7 +1222,7 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo und Watt und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er nicht, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, die Kalorien und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung eine leichtere Einheit vorzuschlagen. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war, nichts aus der Trainingsanalyse, keine Strecken und privaten Orte, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
@@ -1221,6 +1305,7 @@ document.addEventListener('click', e => {
   else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) || p.orig ? unitSheet : planSheet)(p); }
   else if (d.unit) { const f = findUnit(d.unit); if (f) doneSheet(f); }
   else if (d.planEdit) { const p = findPlan(d.planEdit); if (p) planSheet(p); }
+  else if (d.view) showView(d.view);
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }

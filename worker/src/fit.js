@@ -1,14 +1,19 @@
-// Liest die Messpunkte aus der Originaldatei einer Einheit (ZIP mit FIT-Datei). Gespeichert wird hier nichts.
+// Liest die Messpunkte, Runden und Kalorien aus der Originaldatei einer Einheit (ZIP mit FIT-Datei). Gespeichert wird hier nichts.
 // Was davon bleiben darf, entscheidet detail.js: Die Strecke nie ohne private Orte zu entfernen.
 const MAX_ZIP = 20e6, MAX_FIT = 40e6;
-const RECORD = 20, TIME = 253;
+const SESSION = 18, LAP = 19, RECORD = 20, TIME = 253;
 // Feldnummer: [Name, Bytes, Lesen]. Die erweiterten Felder für Höhe und Tempo haben Vorrang.
 const u8 = (v, i) => v.getUint8(i), u16 = (v, i, l) => v.getUint16(i, l), u32 = (v, i, l) => v.getUint32(i, l), i32 = (v, i, l) => v.getInt32(i, l);
 const DEGREE = 180 / 2 ** 31;
-const FIELDS = {
+const MESSAGES = {
+  [LAP]: { 2: ['start', 4, u32, 0xffffffff, x => x], 8: ['sec', 4, u32, 0xffffffff, x => x / 1000], 9: ['m', 4, u32, 0xffffffff, x => x / 100], 15: ['hr', 1, u8, 0xff, x => x || null], 19: ['w', 2, u16, 0xffff, x => x || null] },
+  [SESSION]: { 11: ['kcal', 2, u16, 0xffff, x => x] },
+  [RECORD]: {
   0: ['lat', 4, i32, 0x7fffffff, x => x * DEGREE], 1: ['lon', 4, i32, 0x7fffffff, x => x * DEGREE], 3: ['hr', 1, u8, 0xff, x => (x >= 30 && x <= 230 ? x : 0)],
   5: ['d', 4, u32, 0xffffffff, x => x / 100], 7: ['w', 2, u16, 0xffff, x => (x <= 2500 ? x : null)],
+  4: ['c', 1, u8, 0xff, x => x],
   2: ['alt', 2, u16, 0xffff, x => (x - 2500) / 5], 6: ['v', 2, u16, 0xffff, x => x / 1000], 78: ['alt', 4, u32, 0xffffffff, x => (x - 2500) / 5], 73: ['v', 4, u32, 0xffffffff, x => x / 1000],
+  },
 };
 
 export class FileError extends Error { constructor(message) { super(message); this.kind = 'file'; } }
@@ -35,9 +40,10 @@ export async function unzipFit(buffer) {
   throw new FileError('Im ZIP ist keine FIT-Datei.');
 }
 
-// Messpunkte der Reihe nach: { t: Sekunden, hr, v: m/s, w: Watt, alt, lat, lon, d: Meter }. Fehlendes ist null, Puls 0.
-export function readSamples(fit) {
-  const v = new DataView(fit.buffer, fit.byteOffset, fit.byteLength), out = [];
+// samples der Reihe nach: { t: Sekunden, hr, v: m/s, w: Watt, c: Trittfrequenz, alt, lat, lon, d: Meter }. Fehlendes ist null, Puls 0.
+// laps: { start, sec, m, hr, w }, wie die Uhr sie gespeichert hat. kcal: Summe aller Teile.
+export function readFit(fit) {
+  const v = new DataView(fit.buffer, fit.byteOffset, fit.byteLength), out = [], laps = []; let kcal = null;
   for (let start = 0; start + 12 <= fit.length;) {
     if (v.getUint32(start + 8, false) !== 0x2e464954) { if (!start) throw new FileError('Das ist keine FIT-Datei.'); break; } // „.FIT“
     let at = start + fit[start], clock = null;
@@ -49,9 +55,9 @@ export function readSamples(fit) {
         const little = fit[at + 1] !== 1, kind = { little, num: v.getUint16(at + 2, little), size: 0, time: -1, fields: [] }, n = fit[at + 4];
         at += 5;
         for (let i = 0; i < n; i++, at += 3) {
-          const f = FIELDS[fit[at]];
+          const f = MESSAGES[kind.num]?.[fit[at]];
           if (fit[at] === TIME && fit[at + 1] === 4) kind.time = kind.size;
-          if (kind.num === RECORD && f && fit[at + 1] === f[1]) kind.fields.push([fit[at] > 7 ? 1 : 0, kind.size, f]);
+          if (f && fit[at + 1] === f[1]) kind.fields.push([fit[at] > 7 ? 1 : 0, kind.size, f]);
           kind.size += fit[at + 1];
         }
         kind.fields.sort((a, b) => a[0] - b[0]); // erweiterte Felder zuletzt
@@ -63,9 +69,11 @@ export function readSamples(fit) {
       if (!kind || at + kind.size > end) throw new FileError('Die FIT-Datei ist beschädigt.');
       if (kind.time >= 0) clock = v.getUint32(at + kind.time, kind.little);
       else if (head & 0x80 && clock !== null) clock += ((head & 31) - (clock & 31) + 32) % 32; // kurze Zeitangabe
+      const fill = o => { for (const [, pos, [name, , read, invalid, value]] of kind.fields) { const raw = read(v, at + pos, kind.little); if (raw !== invalid) o[name] = value(raw); } return o; };
+      if (kind.num === LAP) laps.push(fill({ start: null, sec: null, m: null, hr: null, w: null }));
+      if (kind.num === SESSION) { const s = fill({ kcal: null }); if (s.kcal) kcal = (kcal || 0) + s.kcal; }
       if (kind.num === RECORD && clock !== null) {
-        const s = { t: clock, hr: 0, v: null, w: null, alt: null, lat: null, lon: null, d: null };
-        for (const [, pos, [name, , read, invalid, value]] of kind.fields) { const raw = read(v, at + pos, kind.little); if (raw !== invalid) s[name] = value(raw); }
+        const s = fill({ t: clock, hr: 0, v: null, w: null, c: null, alt: null, lat: null, lon: null, d: null });
         if (s.lat === null || s.lon === null || (!s.lat && !s.lon)) s.lat = s.lon = null;
         if (!out.length || s.t >= out.at(-1).t) out.push(s);
       }
@@ -75,9 +83,9 @@ export function readSamples(fit) {
   }
   // Tempo notfalls aus der Strecke
   out.forEach((s, i) => { const p = out[i - 1]; if (s.v === null && p && s.d !== null && p.d !== null && s.t > p.t && s.d >= p.d) s.v = (s.d - p.d) / (s.t - p.t); });
-  return out;
+  return { samples: out, laps, kcal };
 }
 
 export async function readFile(buffer) {
-  try { return readSamples(await unzipFit(buffer)); } catch (e) { throw e instanceof FileError ? e : new FileError('Die Datei ist nicht lesbar.'); }
+  try { return readFit(await unzipFit(buffer)); } catch (e) { throw e instanceof FileError ? e : new FileError('Die Datei ist nicht lesbar.'); }
 }
