@@ -1,6 +1,6 @@
 'use strict';
 // Formwerk-App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.11.2'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.12.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -527,13 +527,15 @@ function showView(k) {
 function overview() {
   const { u, date, sport, d } = track, p = u.plan, c = u.check, title = verdict(u), endurance = ['swim', 'ride', 'run', 'multi'].includes(sport);
   const easy = u.split ? 100 - Math.round(u.split.hard / u.split.sec * 100) : null, both = c && allDays().find(x => x.date === date).units.filter(x => x.plan?.id === p.id).length > 1;
-  const time = v => (v ? longTime(v) : '–'), done = { dur: c ? c.dur : u.dur, dist: c ? c.dist : u.dist }, q = d?.planned, about = q?.about ? 'ca. ' : '', load = d?.load?.points ? d.load : null;
-  const goal = { dur: p?.dur || 0, dist: p?.dist || (both ? 0 : q?.dist) || 0 }, speed = (m, sec) => (m && sec && !both && sport !== 'multi' ? m / sec : 0), v = speed(done.dist, done.dur), v0 = speed(goal.dist, p?.dist ? goal.dur : q?.dur);
+  const time = v => (v ? longTime(v) : '–'), done = { dur: c ? c.dur : u.dur, dist: c ? c.dist : u.dist }, q = d?.planned, about = q?.about ? 'ca. ' : '', load = d?.load?.points ? d.load : null, w = d?.swim;
+  const goal = { dur: p?.dur || 0, dist: p?.dist || (both ? 0 : q?.dist) || 0 }, speed = (m, sec) => (m && sec && !both && sport !== 'multi' ? m / sec : 0), v = w ? w.v : speed(done.dist, done.dur), v0 = q?.v || speed(goal.dist, p?.dist ? goal.dur : q?.dur);
   const diff = (x, y) => { if (!x || !y) return ''; const n = Math.round((y / x - 1) * 100); return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)} %`; };
   const rows = [
     ['Dauer', time(goal.dur), time(done.dur), diff(goal.dur, done.dur)],
+    ...(w ? [['Im Wasser', '–', time(w.sec), ''], ...(w.rest ? [['Pausen', '–', time(w.rest), '']] : [])] : []),
     ...(goal.dist || done.dist ? [['Distanz', goal.dist ? about + km(sport, goal.dist) : '–', km(sport, done.dist) || '–', diff(goal.dist, done.dist)]] : []),
-    ...(v ? [[sport === 'ride' ? 'Tempo' : sport === 'swim' ? 'Tempo je 100 m' : 'Tempo je km', v0 ? about + shortSpeed(sport, v0) : '–', shortSpeed(sport, v), diff(v0, v)]] : []),
+    ...(v ? [[sport === 'ride' ? 'Tempo' : sport === 'swim' ? 'Tempo je 100 m' : 'Tempo je km', v0 ? (q?.v ? 'ca. ' : about) + shortSpeed(sport, v0) : '–', shortSpeed(sport, v), diff(v0, v)]] : []),
+    ...(w ? [[`Bahnen (${poolText(w.pool)})`, '–', num(w.count), ''], ...(w.strokes ? [['Züge je Bahn', '–', num(w.strokes, 1), '']] : [])] : []),
     ...(load ? [['Belastung', q?.points ? `ca. ${num(q.points)}` : '–', num(load.points), diff(q?.points, load.points)], ['Intensität', q?.factor ? `ca. ${num(q.factor, 2)}` : '–', num(load.factor, 2), diff(q?.factor, load.factor)]] : []),
     ...(endurance && (easy !== null || c?.planHard != null) ? [['Locker', c?.planHard == null ? '–' : `${100 - c.planHard} %`, c ? (c.doneHard === null ? '–' : `${100 - c.doneHard} %`) : `${easy} %`, '']] : []),
     ...(d?.up ? [['Höhenmeter', '–', `${num(d.up)} m`, '']] : []), ...(d?.kcal ? [['Kalorien', '–', `${num(d.kcal)} kcal`, '']] : []),
@@ -545,9 +547,10 @@ function overview() {
     ['harder', 'easier'].includes(c?.effort) && !u.split?.own && S.data.analysis?.zoneGap.some(g => [sport, 'all'].includes(g.sport)) ? 'Diese Einheit zählt noch nach den Pulszonen deiner Uhr. Die weichen von deinem Profil ab, der Vergleich ist deshalb ungenau.' : '',
     c?.felt ? 'Für eine lockere Einheit hat sie sich hart angefühlt.' : '',
     endurance && c && c.doneHard === null ? 'Für diese Einheit fehlen genug Pulswerte. Ob sie locker genug war, lässt sich nicht sagen.' : '',
-    sport === 'swim' && u.split ? 'Im Wasser misst die Uhr den Puls oft ungenau.' : '',
-    load ? `Eine Stunde an deiner Schwelle ergibt Belastung 100. Berechnet aus ${sport === 'ride' ? 'Watt und FTP' : 'Tempo und Schwellenpace, ohne Steigungen'}. Die Formkurve rechnet anders, nach dem Puls.` : '',
-    d?.ready && d.load?.reason === 'target' ? `Für Belastung und Intensität fehlt ${sport === 'ride' ? 'deine FTP' : 'deine Schwellenpace'} im Profil.` : '',
+    w ? 'Das Tempo ist ohne Pausen gerechnet.' : '',
+    sport === 'swim' && u.split ? (u.split.pace ? `Locker zählt hier nach deinem Tempo und deiner CSS, nicht nach dem Puls.${w?.other ? ' Andere Stile als Kraul sind meist langsamer und zählen deshalb eher als locker.' : ''}` : 'Im Wasser misst die Uhr den Puls oft ungenau.') : '',
+    load ? `Eine Stunde an deiner Schwelle ergibt Belastung 100. Berechnet aus ${sport === 'ride' ? 'Watt und FTP' : sport === 'swim' ? 'Tempo und CSS, ohne Pausen' : 'Tempo und Schwellenpace, ohne Steigungen'}. Die Formkurve rechnet anders, nach dem Puls.` : '',
+    d?.ready && d.load?.reason === 'target' ? `Für Belastung und Intensität fehlt ${sport === 'ride' ? 'deine FTP' : sport === 'swim' ? 'deine CSS' : 'deine Schwellenpace'} im Profil.` : '',
     q?.about || q?.points ? '„ca.“ ist aus den geplanten Zonen geschätzt.' : '',
   ].filter(Boolean);
   const tile = (l, x) => `<div><span>${l}</span><b>${x}</b></div>`, third = load ? tile('Belastung', num(load.points)) : u.avgHr ? tile('Puls', num(u.avgHr)) : '';
@@ -578,15 +581,16 @@ async function loadDetail() {
     const has = k => d.route.flat().some(q => q[k] !== null);
     track.modes = [['hr', 'Puls'], ['v', 'Tempo'], ['w', 'Watt']].filter(([k]) => has(k)); track.mode = track.modes[0]?.[0];
     $('#over').innerHTML = overview();
-    $('#detail').innerHTML = [repsBlock(d), driftBlock(d)].join('') + (d.ready ? '' : detailNote(d));
-    $('#v-flow').innerHTML = (d.route.length ? '<div id="route" class="view"></div>' : '') + curvesBlock(d) + detailNote(d);
-    $('#v-laps').innerHTML = lapsBlock(d); $('#v-zones').innerHTML = zonesBlock(d);
-    if (d.route.length) drawRoute();
+    $('#detail').innerHTML = [repsBlock(d), swimGoals(d), techniqueBlock(d), driftBlock(d)].join('') + (d.ready ? '' : detailNote(d));
+    $('#v-flow').innerHTML = (d.route.length ? '<div id="route" class="view"></div>' : '') + lengthsBlock(d) + curvesBlock(d) + detailNote(d);
+    $('#v-laps').innerHTML = d.swim ? setsBlock(d) : lapsBlock(d); $('#v-zones').innerHTML = zonesBlock(d);
+    if (d.route.length) drawRoute(); if (d.swim) drawLengths('v');
   } catch (e) { if (here()) for (const id of ['#detail', '#v-flow', '#v-laps', '#v-zones']) $(id).innerHTML = `<p class="soft small">${esc(e.message)} Die Aufzeichnung lässt sich gerade nicht anzeigen.</p>`; }
 }
 function detailNote(d) {
   if (!d.ready) return `<p class="soft small">${d.failed ? 'Die Aufzeichnung dieser Einheit ließ sich nicht lesen.' : 'Die Aufzeichnung ist noch nicht ausgewertet. Das macht dein Server im Hintergrund.'}</p>`;
   if (!d.current) return '<p class="soft small">Nach dem Update liest dein Server die Aufzeichnung noch einmal ein. Danach stehen hier alle Werte.</p>';
+  if (d.swim) return ''; // im Becken gibt es keine Strecke
   if (d.routeState === 'off') return '<p class="soft small">Strecken speicherst du nicht. Ändern kannst du das unter „Mehr“.</p>';
   if (d.routeState === 'wait') return '<p class="soft small">Die Strecke wird gerade neu eingelesen.</p>';
   return d.route.length ? '' : '<p class="soft small">Keine Strecke: Es fehlt GPS, oder alles liegt in deinen privaten Bereichen.</p>';
@@ -605,6 +609,52 @@ function repsBlock(d) {
   return `<div class="box stack"><h3>Intervalle</h3><p><b>${n === 1 ? (ok ? 'Im Zielbereich' : `Nicht im Zielbereich: ${STATE[r.list[0].state]}`) : `${ok} von ${n} im Zielbereich`}</b></p><p class="soft small">Ziel${ride ? '' : ' in min/km'}: ${goals.join(' und ')}</p>
     <table class="versus reps"><tr><td></td><th>Dauer</th><th>${ride ? 'Watt' : 'Pace'}</th><th>Puls</th><th>Ziel</th></tr>${r.list.map((x, i) => `<tr><th>${i + 1}</th><td>${mss(x.sec)}</td><td>${show(x.value)}</td><td>${num(x.hr)}</td><td>${STATE[x.state]}</td></tr>`).join('')}</table>
     <p class="soft small">Puls ist der höchste Wert. Der Server sucht die Intervalle selbst, auf einige Sekunden genau.</p></div>`;
+}
+// ---------- Schwimmen: Serien, Technik, Bahnen ----------
+const STROKES = ['Kraul', 'Rücken', 'Brust', 'Schmetterling', 'Übung', 'gemischt', 'Lagen', 'Lagen', 'Lagen'], styleName = s => STROKES[s] || 'Stil unbekannt';
+const per100 = v => mss(Math.round(100 / v)), poolText = m => `${num(m, m % 1 ? 1 : 0)} m`;
+const SWIM_STATE = { ok: 'im Ziel', low: 'langsam', high: 'schnell' };
+const swimAim = g => (g.from && g.to ? `${mss(g.to)} bis ${mss(g.from)}` : g.from ? `${mss(g.from)} oder schneller` : `${mss(g.to)} oder langsamer`);
+function swimGoals(d) {
+  const g = d.swim?.goals; if (!g) return '';
+  const why = { target: 'Für den Vergleich fehlt deine CSS im Profil.', unclear: 'Die geplanten Serien sind in der Aufzeichnung nicht sicher zu erkennen. Dafür müssen Anzahl und Strecke genau passen.' };
+  return box(`<h3>Geplante Serien</h3>${g.reason ? `<p class="soft small">${why[g.reason] || why.unclear}</p>` : `<p><b>${num(g.ok)} von ${num(g.n)} im Zieltempo</b></p><p class="soft small">Einzeln stehen sie unter „Runden“. Bis 2 % daneben gilt als getroffen.</p>`}`);
+}
+function techniqueBlock(d) {
+  const t = d.swim?.technique; if (!t) return '';
+  const head = { more: 'Gegen Ende mehr Züge je Bahn', less: 'Gegen Ende weniger Züge je Bahn', same: 'Gleich viele Züge bis zum Schluss' }[t.trend];
+  return box(`<h3>Technik</h3><p><b>${head}</b></p><table class="versus"><tr><td></td><th>1. Hälfte</th><th>2. Hälfte</th></tr><tr><th>Züge je Bahn</th>${t.strokes.map(x => `<td>${num(x, 1)}</td>`).join('')}</tr><tr><th>Tempo je 100 m</th>${t.pace.map(x => `<td>${mss(x)}</td>`).join('')}</tr></table>
+    <p class="soft small">Verglichen sind ${num(t.n)} Kraulbahnen mit ähnlichem Tempo. ${t.trend === 'more' ? 'Das kann an Ermüdung liegen, auch Übungen oder eine bewusst höhere Frequenz ändern die Zahl. ' : ''}Die Uhr zählt nur die Züge des Arms, an dem du sie trägst.</p>`);
+}
+// Aufeinanderfolgende Serien mit gleicher Strecke, gleichem Stil und gleichem Ziel stehen zusammen: „8 × 100 m“.
+function setsBlock(d) {
+  const groups = [], key = s => [s.m, s.style, s.goal?.from, s.goal?.to].join();
+  for (const s of d.swim.sets) { if (groups.length && key(groups.at(-1)[0]) === key(s)) groups.at(-1).push(s); else groups.push([s]); }
+  const goal = d.swim.sets.some(s => s.goal), strokes = d.swim.sets.some(s => s.strokes), cols = 4 + goal + strokes;
+  const row = (s, i) => `<tr><th>${i + 1}</th><td>${longTime(s.sec)}</td><td><b>${per100(s.v)}</b></td>${strokes ? `<td>${s.strokes ? num(s.strokes, 1) : '–'}</td>` : ''}<td>${s.rest ? mss(s.rest) : '–'}</td>${goal ? `<td>${s.goal ? SWIM_STATE[s.goal.state] : ''}</td>` : ''}</tr>`;
+  return box(`<h3>Serien</h3><p class="soft small">Becken: ${poolText(d.swim.pool)}. Eine neue Serie beginnt nach einer Pause oder wenn du die Rundentaste drückst.</p>
+    <table class="versus done sets"><tr><td></td><th>Zeit</th><th>je 100 m</th>${strokes ? '<th>Züge</th>' : ''}<th>Pause</th>${goal ? '<th>Ziel</th>' : ''}</tr>${groups.map(g => `<tr class="group"><th colspan="${cols}">${g.length > 1 ? `${g.length} × ` : ''}${num(g[0].m)} m ${styleName(g[0].style)}${g[0].goal ? `<span class="soft small">Ziel ${swimAim(g[0].goal)}</span>` : ''}</th></tr>${g.map(row).join('')}`).join('')}</table>
+    <p class="soft small">${strokes ? 'Züge sind der Schnitt je Bahn. ' : ''}Die Uhr kann Bahnen falsch zählen oder den Stil verwechseln.</p>`);
+}
+// Ein Balken je Bahn auf der Zeitachse, Pausen bleiben frei.
+const lengthsBlock = d => (d.swim ? '<div id="lengths" class="view"></div>' : '');
+const BH = 120;
+function drawLengths(mode) {
+  const area = $('#lengths'), w = track.swim; if (!area || !w) return;
+  const l = w.lengths, total = Math.max(...l.map(b => b[0] + b[1])), value = b => (mode === 'v' ? w.pool / b[1] : b[2] || 0), all = l.map(value).filter(Boolean), hi = Math.max(...all), lo = Math.min(...all);
+  const low = mode === 'v' ? Math.max(0, lo - (hi - lo) * 0.35 - 0.05) : 0, modes = [['v', 'Tempo'], ...(w.strokes ? [['n', 'Züge']] : [])];
+  track.swimMode = mode;
+  area.innerHTML = box(`<h3>Bahnen</h3>${modes.length > 1 ? `<div class="seg" role="group" aria-label="Höhe der Balken">${modes.map(([m, t]) => `<button type="button" data-swim-mode="${m}" aria-pressed="${m === mode}">${t}</button>`).join('')}</div>` : ''}
+    <svg class="lengths" viewBox="0 0 ${LW} ${BH}" preserveAspectRatio="none" data-lengths role="img" aria-label="${num(l.length)} Bahnen im Verlauf, die Serien stehen unter Runden">${l.map((b, i) => { const x = b[0] / total * LW, wide = b[1] / total * LW, h = value(b) ? Math.max(3, (value(b) - low) / (hi - low || 1) * (BH - 4)) : 0; return `<rect data-n="${i}" x="${x.toFixed(2)}" y="${(BH - h).toFixed(1)}" width="${Math.max(0.6, wide - Math.min(0.8, wide * 0.2)).toFixed(2)}" height="${h.toFixed(1)}"/>`; }).join('')}</svg>
+    <div class="row soft small" aria-hidden="true">${[0, 0.25, 0.5, 0.75, 1].map(p => `<span>${longTime(Math.round(total * p))}</span>`).join('')}</div>
+    <p class="small" data-length aria-live="off">Tippe auf einen Balken für genaue Werte.</p>
+    <p class="soft small">${mode === 'v' ? `Höher heißt schneller. Schnellste Bahn ${per100(hi)}, langsamste ${per100(lo)} min/100 m.` : `Höher heißt mehr Züge: ${num(lo)} bis ${num(hi)} je Bahn.`} Lücken sind Pausen.</p>`);
+}
+function probeLength(e, svg) {
+  const w = track.swim, b = svg.getBoundingClientRect(), total = Math.max(...w.lengths.map(l => l[0] + l[1])), t = (e.clientX - b.left) / b.width * total, far = l => Math.max(l[0] - t, t - l[0] - l[1], 0);
+  let i = 0; w.lengths.forEach((l, k) => { if (far(l) < far(w.lengths[i])) i = k; });
+  const l = w.lengths[i]; svg.querySelectorAll('.on').forEach(r => r.classList.remove('on')); svg.querySelector(`[data-n="${i}"]`).classList.add('on');
+  $('#lengths [data-length]').textContent = [`Bahn ${num(i + 1)}`, `${num(l[1], 1)} s`, `${per100(w.pool / l[1])} min/100 m`, l[2] ? `${num(l[2])} Züge` : '', styleName(l[3])].filter(Boolean).join(' · ');
 }
 function driftBlock(d) {
   const x = d.drift; if (!x) return '';
@@ -686,12 +736,13 @@ function lapsBlock(d) {
 function zonesBlock(d) {
   const range = (z, pace) => (pace ? (z.from === null ? `über ${mss(z.to)}` : z.to === null ? `bis ${mss(z.from)}` : `${mss(z.from)} bis ${mss(z.to)}`) : z.from === null ? `bis ${num(z.to)}` : z.to === null ? `ab ${num(z.from)}` : `${num(z.from)} bis ${num(z.to)}`);
   const block = (title, note, z, pace) => { if (!z) return ''; const top = Math.max(1, ...z.rows.map(x => x.sec)); return box(`<h3>${title}</h3><p class="soft small">${note}</p>${z.rows.map((x, i) => `<div class="zone"><span>${i + 1} ${x.name}${x.from === null && x.to === null ? '' : `<small>${range(x, pace)}</small>`}</span><div><i style="width:${(x.sec / top * 100).toFixed(1)}%;background:var(--r${i})"></i></div><b>${longTime(Math.round(x.sec))}</b></div>`).join('')}`); };
-  const t = d.times, ride = track.sport === 'ride', best = d.peaks, col = [['v', ride ? 'km/h' : 'min/km', x => shortSpeed(track.sport, x).replace(' km/h', '')], ['w', 'Watt', num], ['hr', 'Puls', num]].filter(([k]) => best.some(p => p[k]));
-  return [block('Puls', t.hr?.own ? 'Zeit je Zone, nach deinem Profil' : 'Zeit je Zone, nach den Pulszonen deiner Uhr', t.hr), block('Tempo', 'Zeit je Zone in min/km, nach deinem Profil. Stehen zählt nicht mit.', t.v, true), block('Watt', 'Zeit je Zone, nach deinem Profil', t.w),
+  const swim = track.sport === 'swim', t = swim && d.times.v ? { v: d.times.v } : d.times, ride = track.sport === 'ride', best = d.peaks, col = [['v', ride ? 'km/h' : 'min/km', x => shortSpeed(track.sport, x).replace(' km/h', '')], ['w', 'Watt', num], ['hr', 'Puls', num]].filter(([k]) => best.some(p => p[k]));
+  return [block('Puls', t.hr?.own ? 'Zeit je Zone, nach deinem Profil' : 'Zeit je Zone, nach den Pulszonen deiner Uhr', t.hr), block('Tempo', swim ? 'Zeit je Zone in min/100 m, nach deiner CSS. Pausen zählen nicht mit. Die CSS ist ein Richtwert, keine gemessene Grenze.' : 'Zeit je Zone in min/km, nach deinem Profil. Stehen zählt nicht mit.', t.v, true), swim && d.ready && !t.v ? `<p class="soft small">${d.load?.reason === 'target' ? 'Für Tempozonen fehlt deine CSS im Profil. ' : ''}Im Wasser misst die Uhr den Puls oft ungenau.</p>` : '', block('Watt', 'Zeit je Zone, nach deinem Profil', t.w),
     best.length ? box(`<h3>Bestwerte dieser Einheit</h3><table class="versus done"><tr><td></td>${col.map(([, l]) => `<th>${l}</th>`).join('')}</tr>${best.map(p => `<tr><th>${p.sec === 60 ? '1 Minute' : `${p.sec / 60} Minuten`}</th>${col.map(([k, , f]) => `<td>${p[k] ? f(p[k]) : '–'}</td>`).join('')}</tr>`).join('')}</table><p class="soft small">Höchster Schnitt am Stück.</p>`) : ''].join('') || (d.ready ? '<p class="soft">Für diese Einheit fehlen Puls und Zonen.</p>' : detailNote(d));
 }
 // Antippen oder Überfahren: derselbe Moment auf Strecke und allen Kurven.
 function probeRoute(e) {
+  const pool = e.target.closest?.('[data-lengths]'); if (pool && track?.swim) { probeLength(e, pool); return; }
   const map = e.target.closest?.('[data-route]'), lane = e.target.closest?.('[data-lane]'); if (!track?.d || !(map || lane)) return;
   const b = (lane || map.querySelector('svg')).getBoundingClientRect(), x = (e.clientX - b.left) / b.width, y = (e.clientY - b.top) / b.height * RT.h, points = track.points || [], near = far => points.reduce((a, c) => (!a || far(c) < far(a) ? c : a), null);
   let t, p;
@@ -992,9 +1043,11 @@ const views = {
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung von Formwerk. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Trainingsanalyse</h3><p>Bei einer trainierten Einheit vergleicht der Server Dauer (sonst Strecke) und den lockeren Anteil mit dem Plan. Unter 80 % der geplanten Dauer heißt „kürzer“, unter 60 % „deutlich kürzer“, über 125 % „länger“. Weicht der intensive Anteil um mehr als 20 Prozentpunkte ab, heißt es „intensiver“ oder „lockerer“.</p>
-        <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>
-        <p>Intervalle: Der Server sucht in der Aufzeichnung der Reihe nach die Abschnitte mit den meisten Watt oder dem höchsten Tempo, die zu den geplanten Wiederholungen ab Zone 3 passen. Bis 2 % neben dem Ziel gilt als getroffen. Heben sie sich zu wenig vom Rest ab, gibt es keine Aussage. Unter etwa einer Minute und beim Schwimmen prüft er nicht.</p>
-        <p>Belastung und Intensität einer Einheit: beim Rad aus Watt und FTP, beim Laufen aus Tempo und Schwellenpace. Der Server mittelt über 30 Sekunden und gewichtet harte Abschnitte stärker. Eine Stunde an der Schwelle ergibt 100. Steigungen gleicht er nicht aus. Geplante Werte schätzt er aus der Mitte jeder Zone. Die Formkurve rechnet weiter nach dem Puls.</p>
+        <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen nach Puls gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Beim Schwimmen zählt mit eingetragener CSS das Tempo statt des Pulses, Pausen sind locker. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>
+        <p>Intervalle: Der Server sucht in der Aufzeichnung der Reihe nach die Abschnitte mit den meisten Watt oder dem höchsten Tempo, die zu den geplanten Wiederholungen ab Zone 3 passen. Bis 2 % neben dem Ziel gilt als getroffen. Heben sie sich zu wenig vom Rest ab, gibt es keine Aussage. Unter etwa einer Minute prüft er nicht.</p>
+        <p>Schwimmen: Im Becken liest der Server jede Bahn mit Zeit, Zügen und Stil. Tempo, Belastung und Zonen rechnet er ohne Pausen und nach deiner CSS, die Zonen im Becken in Stücken von etwa 100 m. Geplante Serien erkennt er nur, wenn Anzahl und Strecke genau passen. Mehr Züge je Bahn meldet er ab einem Zug und 5 % Unterschied, bei mindestens zwölf Kraulbahnen mit ähnlichem Tempo. Diese Grenzen sind eine Festlegung von Formwerk.</p>
+        <p>Bei acht trainierten Schwimmern lag die CSS etwas über dem Tempo, bei dem das Laktat gerade noch stabil bleibt (PubMed: <a href="https://doi.org/10.1055/s-2004-821227" target="_blank" rel="noopener noreferrer">Dekerle 2005</a>). Sie ist also ein Richtwert.</p>
+        <p>Belastung und Intensität einer Einheit: beim Rad aus Watt und FTP, beim Laufen aus Tempo und Schwellenpace, beim Schwimmen aus Tempo und CSS. Der Server mittelt über 30 Sekunden und gewichtet harte Abschnitte stärker. Eine Stunde an der Schwelle ergibt 100. Steigungen gleicht er nicht aus. Geplante Werte schätzt er aus der Mitte jeder Zone. Die Formkurve rechnet weiter nach dem Puls.</p>
         <p>Ausdauer: Bei gleichmäßigen Läufen ab 60 und Radfahrten ab 90 Minuten mit Watt vergleicht er Tempo oder Leistung je Pulsschlag in beiden Hälften, ohne die ersten zehn Minuten. Hügelige Läufe bleiben weg. Unter 3 % heißt „stabil“, bis 8 % „etwas gestiegen“. Bei 82.303 Freizeitläufern waren im Marathon die mit kleinerem Anstieg schneller (PubMed: <a href="https://doi.org/10.1007/s40279-022-01680-5" target="_blank" rel="noopener noreferrer">Smyth 2022</a>). Das ist ein Zusammenhang, kein Beweis.</p>
         <p>Formverlauf: Aus lockeren Läufen ab 30 Minuten und Radfahrten ab 45 Minuten mit Watt rechnet der Server Tempo oder Watt auf denselben Puls um. Hügelige Läufe, Laufband, Trail und Wettkämpfe bleiben weg. Ab 2 % Unterschied gilt es als Veränderung. Ein ähnlicher Wert passte bei 45 Freizeitläufern mittelstark zur Entwicklung im Leistungstest (PubMed: <a href="https://doi.org/10.1519/JSC.0000000000000349" target="_blank" rel="noopener noreferrer">Vesterinen 2014</a>).</p>
         <p>Gewohnheiten: Verglichen werden Schlafdauer und HRV nach Tagen mit und ohne deine Angabe, ab je fünf Nächten. Unter 15 Minuten oder 5 % gilt es als etwa gleich. Alle diese Grenzen sind Annahmen. Die Analyse ändert deinen Plan nicht.</p>
@@ -1255,7 +1308,7 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>Formwerk ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, beim Schwimmen im Becken jede Bahn mit Zeit, Zügen und Schwimmstil, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel und Notiz), Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung eine leichtere Einheit vorzuschlagen. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze, Krafterfahrung und Geräte. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, keine Strecken und privaten Orte, keine Räder, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
@@ -1341,6 +1394,7 @@ document.addEventListener('click', e => {
   else if (d.unit) { const f = findUnit(d.unit); if (f) doneSheet(f); }
   else if (d.planEdit) { const p = findPlan(d.planEdit); if (p) planSheet(p); }
   else if (d.view) showView(d.view);
+  else if (d.swimMode) { drawLengths(d.swimMode); $(`[data-swim-mode=${d.swimMode}]`)?.focus({ preventScroll: true }); }
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
   else if (d.cal) { S.calMode = d.cal; render(); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }

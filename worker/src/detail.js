@@ -1,6 +1,7 @@
 // Eine Einheit im Detail: Verlauf, Intervalle, Ausdauer bei langen Einheiten und Strecke ohne private Orte.
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Nichts davon geht an die KI.
 import { BadRequest, isObj, list, numIn, text } from './input.js';
+import { paceZones, swimFactor } from './swim.js';
 
 export const STEP = 5; // Sekunden je Wert im Verlauf
 const PAUSE = 30, ROUTE_STEP = 10, ROUTE_MAX = 1500, SPAN_MAX = 24 * 3600;
@@ -174,8 +175,8 @@ function smooth(x, keep = () => true) {
 }
 const share = (values, rows, level) => { const sec = rows.map(() => 0); for (const [v, s] of values) sec[level(v)] += s; return rows.map((r, i) => ({ name: r.name, from: r.from ?? null, to: r.to ?? null, sec: sec[i] })); };
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
-// Zeit je Zone. Puls nach dem Profil (own), sonst nach der Uhr. Tempo nur beim Laufen, Watt nur beim Rad.
-export function zoneTimes({ stream, sec, sport, zones, act }) {
+// Zeit je Zone. Puls nach dem Profil (own), sonst nach der Uhr. Tempo nur beim Laufen und Schwimmen (pace: Sekunden je Tempo), Watt nur beim Rad.
+export function zoneTimes({ stream, sec, pace: swum, sport, zones, act }) {
   const rows = key => zones.find(z => z.key === key)?.rows, out = {};
   const pulse = (sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax']).map(rows).find(Boolean), hr = Object.entries(sec || {});
   const up = r => v => Math.max(0, r.findLastIndex(z => z.from === null || v >= z.from));
@@ -183,6 +184,7 @@ export function zoneTimes({ stream, sec, sport, zones, act }) {
   else if (act.zones?.some(z => z > 0)) out.hr = { own: false, rows: NAMES.map((name, i) => ({ name, from: null, to: null, sec: Math.round(act.zones[i] || 0) })) };
   const pace = sport === 'run' && rows('runPace'), power = sport === 'ride' && rows('ftp');
   if (pace && stream?.v) out.v = { rows: share(smooth(stream.v, v => v > 0.5).map(v => [Math.round(1000 / v), STEP]), pace, v => Math.max(0, pace.findLastIndex(z => z.from === null || v <= z.from))) };
+  if (sport === 'swim' && swum && rows('css')) { const t = paceZones(swum, rows('css')); out.v = { rows: rows('css').map((r, i) => ({ name: r.name, from: r.from, to: r.to, sec: Math.round(t[i]) })) }; }
   if (power && stream?.w) out.w = { rows: share(smooth(stream.w).map(v => [Math.round(v), STEP]), power, up(power)) };
   return out;
 }
@@ -200,9 +202,14 @@ export function peaks(stream, sport) {
 
 // ---------- Belastung und Intensität einer Einheit ----------
 // Intensität: gewichteter Schnitt (Mittel der vierten Potenz über 30 Sekunden) geteilt durch die Schwelle. Eine Stunde an der Schwelle = 100.
-// Rad nach Watt und FTP, Laufen nach Tempo und Schwellenpace ohne Ausgleich für Steigungen. Nur Anzeige: Formkurve und Belastungsverhältnis rechnen mit TRIMP.
+// Rad nach Watt und FTP, Laufen nach Tempo und Schwellenpace ohne Ausgleich für Steigungen, Schwimmen nach Tempo und CSS ohne Pausen. Nur Anzeige: Formkurve und Belastungsverhältnis rechnen mit TRIMP.
 const points = (sec, x) => Math.round(sec / 3600 * x * x * 100);
-export function unitLoad(stream, sport, perf) {
+export function unitLoad(stream, sport, perf, pace = null) {
+  if (sport === 'swim') {
+    if (!pace) return null;
+    if (!perf?.css) return { reason: 'target' };
+    const x = swimFactor(pace, perf.css); return x ? { factor: round(x.factor, 2), points: points(x.sec, x.factor), norm: null } : { reason: 'signal' };
+  }
   if (!['ride', 'run'].includes(sport)) return null;
   const limit = sport === 'ride' ? perf?.ftp : perf?.runPace && 1000 / perf.runPace;
   if (!limit) return { reason: 'target' };
@@ -212,16 +219,16 @@ export function unitLoad(stream, sport, perf) {
   const factor = mean(v.map(y => y ** 4)) ** 0.25 / limit;
   return { factor: round(factor, 2), points: points(v.length * STEP, factor), norm: sport === 'ride' ? Math.round(factor * limit) : null };
 }
-// Was der geplante Ablauf ungefähr ergibt: Mitte jeder Zone als Anteil der Schwelle (Annahme). Pausen und Schritte ohne Zone zählen als Zone 1.
-const MID = { ride: [0.5, 0.66, 0.83, 0.98, 1.13], run: [0.74, 0.82, 0.91, 0.98, 1.05] };
+// Was der geplante Ablauf ungefähr ergibt: Mitte jeder Zone als Anteil der Schwelle (Annahme). Pausen und Schritte ohne Zone zählen als Zone 1, beim Schwimmen zählen Pausen gar nicht. v: geplantes Schwimmtempo ohne Pausen.
+const MID = { ride: [0.5, 0.66, 0.83, 0.98, 1.13], run: [0.74, 0.82, 0.91, 0.98, 1.05], swim: [0.85, 0.92, 0.96, 1, 1.05] };
 export function planned(plan, sport, perf) {
   if (!plan || plan.sport !== sport) return null;
-  const out = { dist: plan.dist || null, dur: plan.dur || null, about: false, factor: null, points: null }, mid = MID[sport], steps = plan.steps || [], pace = sport === 'run' && perf?.runPace ? 1000 / perf.runPace : null;
+  const out = { dist: plan.dist || null, dur: plan.dur || null, about: false, factor: null, points: null }, mid = MID[sport], steps = plan.steps || [], pace = sport === 'run' && perf?.runPace ? 1000 / perf.runPace : sport === 'swim' && perf?.css ? 100 / perf.css : null;
   if (!mid || !steps.length || steps.some(s => !s.seconds && !(s.meters && pace))) return out;
-  const parts = steps.flatMap(s => { const f = mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
-  const sum = parts.reduce((n, [t, f]) => n + t * f * f, 0);
+  const parts = steps.flatMap(s => { const f = mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, sport === 'swim' ? 0 : mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
+  const sum = parts.reduce((n, [t, f]) => n + t * f * f, 0), work = parts.reduce((n, [t, f]) => n + (f ? t : 0), 0);
   if (!out.dist && pace) { out.dist = Math.round(parts.reduce((n, [t, f]) => n + t * f * pace, 0)); out.about = true; if (Math.abs(sec - (out.dur || sec)) > 60) out.dur = Math.round(sec); }
-  return { ...out, factor: round(Math.sqrt(sum / sec), 2), points: points(sec, Math.sqrt(sum / sec)) };
+  return { ...out, factor: round(Math.sqrt(sum / work), 2), points: points(work, Math.sqrt(sum / work)), ...(sport === 'swim' && pace ? { v: round(parts.reduce((n, [t, f]) => n + t * f * pace, 0) / work, 3) } : {}) };
 }
 
 // ---------- Strecke und private Orte ----------

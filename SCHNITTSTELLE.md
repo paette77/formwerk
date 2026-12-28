@@ -21,7 +21,7 @@ Aus dem Browser ist nur die Adresse in `ALLOWED_ORIGIN` erlaubt. Liegt die Train
 | `POST /v1/sessions` | Krafteinheiten schicken, ändern, löschen |
 | `GET /v1/checkin[?date=]`, `POST /v1/checkin` | Morgen-Check |
 | `POST /v1/rating` | Anstrengung einer trainierten Einheit, `{"id": "g123", "rpe": 6, "feel": 4}` (`rpe` 1 bis 10, `feel` 1 sehr schwach bis 5 sehr stark, eines genügt); `"rpe": null` allein löscht beides |
-| `GET /v1/unit?id=g123&date=2026-03-09[&plan=]` | trainierte Einheit im Detail: Kurven, Runden, Zonen, Bestwerte, Belastung, Intervalle, Pulsanstieg, Strecke ohne private Bereiche |
+| `GET /v1/unit?id=g123&date=2026-03-09[&plan=]` | trainierte Einheit im Detail: Kurven, Runden, Zonen, Bestwerte, Belastung, Intervalle, Pulsanstieg, Bahnen und Serien beim Schwimmen, Strecke ohne private Bereiche |
 | `POST /v1/bikes` | Rad anlegen oder ändern: `name`, `kinds` (`road`, `gravel`, `mtb`, `indoor`), zum Ändern `id`; `delete` (Kennung) löscht |
 | `POST /v1/unit-bike` | Rad einer Fahrt: `id` der Einheit, `bike` (Kennung, `""` = keins, `null` = automatisch) |
 | `POST /v1/privacy` | Strecken: `on`, `ends` (0, 200, 400, 800, 1200, 1600 m), `add` (`name`, `lat`, `lon`, `r`), `remove` (Kennung) |

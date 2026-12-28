@@ -1,7 +1,7 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { fitZip, loop, PASSWORD, activity, setup, fakeAI } from './helpers.js';
+import { fitZip, poolSwim, loop, PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
@@ -301,7 +301,7 @@ await test('Pulsverlauf aus den Originaldateien', async () => {
   const before = s.garmin.calls.length; await s.alarm(); eq(files().length, 5); eq(s.garmin.calls.length - before, 5); eq(s.storage.alarm, s.clock.now + 20000); await s.alarm(); eq(files().length, 8); eq(s.storage.alarm, null);
   d = await get(); assert.deepEqual(d.status.files, { all: 8, done: 8, open: 0, error: null }); assert.deepEqual(unit(d, 'g1').split, { sec: 3600, hard: 900, own: true }); eq(d.analysis.weeks.at(-1).easy, 75); eq(d.analysis.weeks.at(-1).watch, 0); eq(s.storage.alarm, null);
   // Alles am selben Punkt liegt im Umkreis von Start und Ziel: keine Strecke gespeichert.
-  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 4, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
+  assert.deepEqual(s.storage.map.get(`h:${T}:1`), { id: '1', date: T, sec: { 135: 2700, 150: 900 }, v: 5, rev: 1 }); assert.ok(![...s.storage.map.keys()].some(k => k.startsWith('g:'))); eq((await s.get('/v1/export')).data.files.length, 8);
   assert.ok(d.load.today !== before0.load.today, 'Belastung nach Profil');
   // Neue Schwelle im Profil: gilt sofort für alles, ohne neuen Abruf
   await s.call('PUT', '/v1/profile', { perf: { lthrRun: 140 } }); eq(unit(await get(), 'g1').split.hard, 3600); eq(files().length, 8);
@@ -349,6 +349,24 @@ await test('Strecke, private Orte und Einheit im Detail', async () => {
   await s.storage.put({ 't:2025-01-01:77': { id: '77' }, 'g:2025-01-01:77': { id: '77' } }); s.garmin.acts.splice(0, 1); s.later(31); await s.get('/v1/summary'); await s.alarm(); eq(keys('g:').length, 2); eq(keys('t:').length, 2);
   // Nichts davon erfährt die KI
   const ai = fakeAI(s); await s.post('/v1/privacy', { add: { name: 'ORTSNAME', lat: 1, lon: 1, r: 400 } }); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 }); eq(ai.calls.length, 1); for (const t of ['ORTSNAME', 'route', 'drift', 'places']) assert.ok(!JSON.stringify(ai.calls[0].body.messages).includes(t), t);
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
+await test('Schwimmen: Bahnen, Serien und Zonen nach der CSS', async () => {
+  const swim = poolSwim([{ n: 16, sec: 30, strokes: 17, rest: 30 }, ...Array.from({ length: 8 }, () => ({ n: 4, sec: 25, strokes: 18, rest: 20 })), { n: 8, sec: 32, strokes: 16 }]), day = i => addDays(T, -i);
+  const water = loop({ sec: 1800, speed: () => 1, hr: () => 135 }), acts = [activity(1, T, '06:00', 'lap_swimming', Math.round(swim.dur / 60), { distance: swim.dist }), activity(2, day(1), '06:00', 'open_water_swimming', 30, { distance: 1800 }), activity(3, day(2), '06:00', 'running', 40, { distance: 8000 })];
+  const s = setup({ garmin: { acts, files: { 1: fitZip(swim.samples, swim), 2: fitZip(water), 3: fitZip(loop({ sec: 2400, speed: () => 3 })) } } }), unit = async (id, i, q = '') => (await s.get(`/v1/unit?id=${id}&date=${day(i)}${q}`)).data, find = (d, id) => d.calendar.flatMap(w => w.days).flatMap(x => x.units).find(x => x.id === id);
+  await s.call('PUT', '/v1/profile', { perf: { lthrRide: 160 } }); await s.get('/v1/summary'); await s.alarm(); let d = (await s.get('/v1/summary')).data; eq(d.status.files.open, 0); const load = JSON.stringify(d.load ?? d.training ?? d.form); eq(find(d, 'g1').split.pace, undefined);
+  let u = await unit('g1', 0); eq(u.load.reason, 'target'); eq(u.times.v, undefined); eq(u.swim.count, 56);
+  await s.call('PUT', '/v1/profile', { perf: { lthrRide: 160, css: 100 } }); d = (await s.get('/v1/summary')).data; eq(JSON.stringify(d.load ?? d.training ?? d.form), load); // die Belastung zählt weiter nach dem Puls
+  eq(find(d, 'g1').split.pace, true); eq(find(d, 'g1').split.hard, 800); eq(find(d, 'g2').split.hard, 1800); eq(find(d, 'g3').split?.pace, undefined);
+  await s.storage.put('p:sw', { id: 'sw', date: T, sport: 'swim', name: 'Serien', dur: 2400, dist: 0, created: 1, steps: [{ part: 'main', sport: 'swim', repeat: 8, seconds: 0, meters: 100, zone: 4, rest: 20, text: '' }] });
+  u = await unit('g1', 0, '&plan=sw'); assert.deepEqual([u.swim.pool, u.swim.sec, u.swim.rest, u.swim.sets.length], [25, 1536, 190, 10]); assert.deepEqual(u.swim.goals, { ok: 8, n: 8 }); eq(u.curves.v, undefined); assert.ok(u.load.points > 0 && u.planned.points > 0); eq(u.times.v.rows[3].sec, 800); eq(u.intervals, null);
+  u = await unit('g2', 1); eq(u.swim, null); assert.ok(u.route.length); assert.ok(Math.abs(u.load.factor - 1) < 0.02);
+  // Nur Schwimmen wird nach dem Update neu gelesen. Bis dahin gilt der alte Stand.
+  for (const [i, id] of [[0, 1], [2, 3]]) { const k = `h:${day(i)}:${id}`, { pace, ...old } = s.storage.map.get(k); await s.storage.put(k, { ...old, v: 4 }); } { const { pool, ...old } = s.storage.map.get(`t:${T}:1`); await s.storage.put(`t:${T}:1`, old); }
+  d = (await s.get('/v1/summary')).data; eq(d.status.files.open, 1); u = await unit('g1', 0); eq(u.ready, true); eq(u.current, false); eq(u.swim, null); eq((await unit('g3', 2)).current, true); await s.alarm(); eq((await unit('g1', 0)).swim.count, 56);
+  const e = (await s.get('/v1/export')).data; eq(e.streams.find(x => x.id === '1').pool.lengths.length, 56); assert.ok(e.files.find(x => x.id === '1').pace);
+  const ai = fakeAI(s); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } }); await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 }); eq(ai.calls.length, 1); for (const t of ['css', 'CSS', 'pool', 'strokes', 'hardSwim', 'pace']) assert.ok(!JSON.stringify(ai.calls[0].body.messages).includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
 await test('KI erfährt nichts von Morgen-Check und Anpassung', async () => {

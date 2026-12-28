@@ -6,6 +6,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `worker/`: Server (Cloudflare Worker + Durable Object `Store` mit SQLite). Keine Bibliotheken.
   - `src/model.js` Rechenmodell, reine Funktionen · `src/normalize.js` Garmin-Antworten auslesen · `src/garmin.js` Abrufe und Token
   - `src/fit.js` Originaldatei einer Einheit auslesen · `src/detail.js` Verlauf, Intervalle, Ausdauer, Strecke, private Orte, Runden, Kurven, Zonen, Bestwerte, Belastung einer Einheit
+  - `src/swim.js` Schwimmen: Bahnen, Serien, Tempo ohne Pausen, Zonen nach der CSS, Technik
   - `src/profile.js` Athletenprofil, Trainingszonen, Zieltempo · `src/input.js` Hilfen zum Prüfen von Eingaben · `src/auth.js` Anmeldeschlüssel und Cookie
   - `src/ai.js` Anfrage an die KI und Kosten · `src/session.js` Ablauf einer Einheit, eigene Werte je Zone, Abgleich mit dem Profil
   - `src/adapt.js` Plan an die Erholung anpassen: Stufen, leichtere Fassung, Verschieben, Original
@@ -16,7 +17,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung und Befinden je Einheit, `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert, Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden und Kalorien, `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `e:` Anstrengung und Befinden je Einheit, `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert und beim Schwimmen je Tempo (`pace`), Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden, Kalorien und Bahnen (`pool`), `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -60,7 +61,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Geändert wird erst nach einem Tipp (`POST /v1/adapt`). Das Original steht in `orig`, Grund und Datum in `adapt`, `off` heißt ausgesetzt (sichtbar, zählt aber nicht). Mehr Training schlägt der Server nie vor.
   - Nach PubMed: Training nach mehreren Erholungswerten besser als fester Plan bei 30 Freizeitläufern (10.1249/MSS.0000000000002968); nach HRV allein kleiner, nicht gesicherter Vorteil (10.1016/j.jsams.2021.04.012); eigenes Empfinden zeigt Belastung empfindlicher an als viele Messwerte (10.1136/bjsports-2015-094758); Einzelfragen: Zusammenhang uneinheitlich (10.4085/1062-6050-0528.19).
 - Trainingsanalyse (seit 1.9), alle Grenzen sind Annahmen und stehen in `analysis.js`. Sie wird nur angezeigt, ändert nie den Plan und geht nie an die KI.
-  - Locker/intensiv zählt seit 1.9.1 nach den Pulswerten aus der Originaldatei und dem Beginn von Zone 3 im Profil (`split.own`), Schwimmen und Mehrkampf nach dem Rad. Ohne Datei oder Profilwert zählt die Zeit je Pulszone der Uhr. Zeit unter Zone 1 ist locker. Fehlt der Puls für mehr als die Hälfte, gibt es keine Aussage. Bei kurzen Intervallen steigt der Puls verzögert: nie „lockerer als geplant“ behaupten (`lag`).
+  - Locker/intensiv zählt seit 1.9.1 nach den Pulswerten aus der Originaldatei und dem Beginn von Zone 3 im Profil (`split.own`), Mehrkampf nach dem Rad, Schwimmen seit 1.12 nach Tempo und CSS (`split.pace`), ohne CSS nach dem Rad. Ohne Datei oder Profilwert zählt die Zeit je Pulszone der Uhr. Zeit unter Zone 1 ist locker. Fehlt der Puls für mehr als die Hälfte, gibt es keine Aussage. Bei kurzen Intervallen steigt der Puls verzögert: nie „lockerer als geplant“ behaupten (`lag`).
   - `hr.floors` (Beginn der Pulszonen) und `up` (Höhenmeter) sind vermutete Garmin-Felder. Fehlen sie, entfällt nur der Zonenvergleich und das Aussortieren hügeliger Läufe.
   - Formverlauf: lineare Umrechnung auf denselben Puls über den Ruhepuls. Nach PubMed passte ein ähnlicher Wert bei 45 Freizeitläufern mittelstark zum Leistungstest (10.1519/JSC.0000000000000349). Nie als Leistungstest bezeichnen.
   - Gewohnheiten: ab je 5 Nächten mit und ohne Angabe, immer als Zusammenhang, nie als Ursache.
@@ -81,6 +82,14 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Selbsteinschätzung vom Garmin-Gerät (seit 1.11.1): steht als `rpe` (1 bis 10) und `feel` (1 bis 5) in `h:`, gelesen aus der Originaldatei (Session, Felder 193 und 192). Beides ist in der App einstellbar (`e:`, `feel` seit 1.11.1), die eigene Angabe gilt je Wert immer vor. `feel` wird nur angezeigt. Kraft hat keine gelesene Datei, also auch keine Angabe vom Gerät. Später in Garmin Connect Geändertes steht vermutlich nicht in der Datei.
 - Räder (seit 1.11.2): Liste unter `raeder` (`id`, `name`, `kinds`), Auswahl je Fahrt unter `b:` und der Kennung der Einheit (`bike: ''` heißt kein Rad). Ohne Auswahl gilt das Rad zur Aktivitätsart (`bikeKind`), rückwirkend für alle Fahrten. Jede Art gehört zu höchstens einem Rad.
   - Garmins persönliche Schnittstelle gibt die Ausrüstung nicht heraus (28.12.2026 an einer echten Fahrt gesehen), und in der Originaldatei steht sie nicht. `gear` und `gearError` in `h:` sind Reste aus 1.11.1 und werden nicht mehr benutzt.
+- Schwimmen (seit 1.12), alle Grenzen sind Annahmen und stehen in `swim.js`. Nur Anzeige, ändert nie den Plan, geht nie an die KI.
+  - Bahnen stehen in der Originaldatei in den Nachrichten „length“ (101), die Beckenlänge in der Session (Feld 44). An echten Einheiten noch ungeprüft. Ohne Bahnen (Freiwasser) zählt das Tempo der Uhr je Minute.
+  - Eine neue Serie beginnt nach einer Pause oder mit der Rundentaste. Tempozonen zählen im Becken in Stücken von etwa 100 m, weil einzelne Bahnen zu ungenau sind.
+  - Nur „locker oder intensiv“ rechnet mit dem Tempo (`hardSwim`). TRIMP, Formkurve und Belastungsverhältnis bleiben beim Puls.
+  - Geplante Serien: nur Hauptteil mit Strecke, Anzahl und Strecke müssen genau passen, sonst keine Aussage. 2 % Spielraum.
+  - Technik: Züge je Bahn in zwei Hälften, nur Kraulbahnen mit ähnlichem Tempo. Mehr Züge nie als Beweis für Ermüdung bezeichnen. Nach PubMed wurde der Zug bei 13 Langstreckenschwimmern über 30 Minuten an der Schwelle tendenziell kürzer (PMID 25177189).
+  - Die CSS nie als gemessene Grenze bezeichnen: Bei 8 trainierten Schwimmern lag sie über dem Tempo im maximalen Laktat-Gleichgewicht (10.1055/s-2004-821227).
+  - Stand 5 der Originaldatei gilt nur fürs Schwimmen (`isRead`), andere Einheiten bleiben bei 4 gültig.
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 

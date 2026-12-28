@@ -3,9 +3,10 @@ import * as A from '../src/adapt.js';
 import * as Y from '../src/analysis.js';
 import { readFile } from '../src/fit.js';
 import * as D from '../src/detail.js';
+import * as W from '../src/swim.js';
 import { withTargets } from '../src/session.js';
 import { zones as profileZones } from '../src/profile.js';
-import { fitZip, loop } from './helpers.js';
+import { fitZip, poolSwim, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import assert from 'node:assert/strict';
 import * as M from '../src/model.js';
@@ -427,6 +428,39 @@ test('Runden, Kurven, Zonen und Bestwerte', () => {
   eq(D.zoneTimes({ stream: null, sec: null, sport: 'run', zones: [], act }).hr.own, false); assert.deepEqual(D.zoneTimes({ stream: null, sec: null, sport: 'run', zones: [], act: {} }), {});
   const p = D.peaks(st, 'run'); assert.deepEqual(p.map(x => [x.sec, x.v, x.hr]), [[60, 3, 150], [300, 3, 150], [1200, 3, 150], [3600, 2.75, 140]]); eq(D.peaks(st, 'swim').length, 0); eq(D.peaks(D.fromStream(D.toStream(track.slice(0, 200))), 'run').length, 1);
 });
+test('Schwimmen: Bahnen und Serien aus der Datei', async () => {
+  const def = [{ n: 16, sec: 30.4, strokes: 17, rest: 30 }, { n: 4, sec: 24.6, strokes: 18, rest: 15 }, { n: 4, sec: 25, strokes: 18 }, { n: 4, sec: 40, strokes: 9, style: 2 }];
+  for (const big of [false, true]) for (const idle of [true, false]) { // ohne gespeicherte Pausen zählen Runden und Lücken
+    const f = await readFile(fitZip([[0, 120], [900, 130]], { ...poolSwim(def, { idle }), big })), p = W.toPool(f, f.samples[0].t); eq(f.pool, 25); eq(f.lengths.length, idle ? 30 : 28); eq(p.m, 25); eq(p.lengths.length, 28);
+    assert.deepEqual([0, 16, 20, 24].map(i => p.lengths[i][4]), [0, 1, 2, 3]); assert.deepEqual(p.lengths[0], [0, 30.4, 17, 0, 0]);
+    const v = W.swimView(p, null); assert.deepEqual(v.sets.map(x => [x.n, x.m, x.style]), [[16, 400, 0], [4, 100, 0], [4, 100, 0], [4, 100, 2]]); assert.ok(Math.abs(v.sets[0].rest - 30) <= 1); eq(v.sets.at(-1).rest, null); eq(v.other, true); eq(v.goals, null); eq(v.sec, 845);
+  }
+  const f = await readFile(fitZip([[0, 120], [60, 130]])); assert.deepEqual([f.lengths, f.pool], [[], null]); eq(W.toPool(f, 0), null); eq(W.swimView(null, null), null);
+  eq(W.toPool({ lengths: [{ start: 0, sec: 30, active: false }], laps: [], pool: 25 }, 0), null); eq(W.toPool({ lengths: [{ start: 0, sec: 30, active: true }], laps: [], pool: null }, 0), null);
+});
+const pool = def => { const x = poolSwim(def); return W.toPool({ ...x, lengths: x.lengths.map(l => ({ ...l, active: !l.idle })) }, 0); };
+test('Schwimmen: Tempo, Zonen und Belastung', () => {
+  const css = profileZones({ css: 100 }).find(z => z.key === 'css').rows, p = pool([{ n: 40, sec: 25, strokes: 18, rest: 60 }, { n: 6, sec: 30, strokes: 17 }]), pace = W.paceSeconds(p);
+  assert.deepEqual(pace, { 100: 1000, 120: 180 }); assert.deepEqual(W.paceZones(pace, css), [180, 0, 0, 1000, 0]); assert.deepEqual([90, 97, 98, 102, 103, 106, 107, 112, 113].map(x => W.paceZones({ [x]: 1 }, css).indexOf(1)), [4, 4, 3, 3, 2, 2, 1, 1, 0]);
+  assert.deepEqual(D.unitLoad(null, 'swim', { css: 100 }, { 100: 3600 }), { factor: 1, points: 100, norm: null }); eq(D.unitLoad(null, 'swim', {}, pace).reason, 'target'); eq(D.unitLoad(null, 'swim', { css: 100 }, { 100: 200 }).reason, 'signal'); eq(D.unitLoad(null, 'swim', { css: 100 }), null);
+  assert.deepEqual(W.paceSeconds(null, { v: Array(24).fill(1).concat(Array(12).fill(0), Array(12).fill(null)) }), { 100: 120 }); eq(W.paceSeconds(null, { v: null }), null); eq(W.paceSeconds(null, null), null);
+  const act = { id: '1', date: '2026-03-10', type: 'lap_swimming', dur: 1240, zones: [0, 1240, 0, 0, 0] }, own = Y.ownZones({ '2026-03-10': [act] }, { '2026-03-10:1': { pace } }, profileZones({ css: 100 }))['2026-03-10'][0];
+  assert.deepEqual(own.zones, act.zones); assert.deepEqual(Y.split(own), { sec: 1240, hard: 1000, own: true, pace: true }); eq(Y.split(Y.ownZones({ x: [act] }, { '2026-03-10:1': { pace } }, [])['x'][0]).pace, undefined);
+  const plan = { sport: 'swim', dur: 1240, steps: [{ sport: 'swim', part: 'main', repeat: 10, seconds: 0, meters: 100, zone: 4, rest: 20 }] }; eq(Y.compare(plan, [{ sport: 'swim', dur: 1240, split: { sec: 1240, hard: 100, pace: true } }]).effort, 'easier'); eq(Y.compare(plan, [{ sport: 'swim', dur: 1240, split: { sec: 1240, hard: 100 } }]).effort, 'lag');
+  const q = D.planned({ ...plan, dur: 1200, dist: 0 }, 'swim', { css: 100 }); eq(q.factor, 1); eq(q.v, 1); eq(q.dist, 1000); eq(q.points, 28);
+});
+test('Schwimmen: geplante Serien', () => {
+  const step = (repeat, meters, zone, part = 'main') => ({ part, sport: 'swim', repeat, meters, seconds: 0, zone, rest: 20 }), z = profileZones({ css: 100 }), aim = (...steps) => withTargets({ sport: 'swim', steps }, z);
+  const reps = (n, sec) => Array.from({ length: n }, () => ({ n: 4, sec, strokes: 18, rest: 20 })), p = pool([...reps(4, 31), ...reps(5, 25), ...reps(1, 28), { n: 8, sec: 25, strokes: 18 }]);
+  let v = W.swimView(p, aim(step(4, 100, 1, 'warmup'), step(6, 100, 4))); assert.deepEqual(v.goals, { ok: 5, n: 6 }); assert.deepEqual(v.sets.map(s => s.goal?.state), [undefined, undefined, undefined, undefined, 'ok', 'ok', 'ok', 'ok', 'ok', 'low', undefined]);
+  v = W.swimView(p, aim(step(2, 100, 1), step(1, 200, 4))); assert.deepEqual(v.goals.n, 3); eq(v.sets[10].goal.state, 'ok'); eq(v.sets.filter(s => s.goal?.state === 'high').length, 0);
+  assert.deepEqual(W.swimView(p, aim(step(3, 50, 4))).goals, { reason: 'unclear' }); assert.deepEqual(W.swimView(p, aim(step(1, 200, 4), step(4, 100, 4))).goals, { reason: 'unclear' }); assert.deepEqual(W.swimView(p, { steps: [step(6, 100, 4)] }).goals, { reason: 'target' }); eq(W.swimView(p, aim({ ...step(1, 0, 4), seconds: 600 })).goals, null);
+});
+test('Schwimmen: Technik', () => {
+  const t = (...def) => W.technique(pool(def)); eq(t({ n: 40, sec: 28, strokes: i => (i < 20 ? 17 : 19) }).trend, 'more'); eq(t({ n: 40, sec: 28, strokes: 17 }).trend, 'same'); eq(t({ n: 40, sec: 28, strokes: i => (i < 20 ? 19 : 17) }).trend, 'less');
+  eq(t({ n: 8, sec: 28, strokes: 17 }), null); eq(t({ n: 40, sec: 28, strokes: 17, style: 2 }), null); eq(t({ n: 40, sec: i => (i < 20 ? 27.4 : 28.6), strokes: 17 }), null); // zu kurz, kein Kraul, anderes Tempo
+  assert.deepEqual(t({ n: 20, sec: 28, strokes: 17, rest: 20 }, { n: 10, sec: 22, strokes: 30, rest: 20 }, { n: 20, sec: 28, strokes: 19 }), { n: 40, strokes: [17, 19], pace: [112, 112], trend: 'more' }); // schnelle Bahnen zählen nicht
+});
 test('Belastung und Intensität einer Einheit', () => {
   const st = o => D.fromStream(D.toStream(loop({ sec: 3600, speed: () => 8, ...o }))), ftp = { ftp: 200 };
   assert.deepEqual(D.unitLoad(st({ watts: () => 200 }), 'ride', ftp), { factor: 1, points: 100, norm: 200 }); // eine Stunde an der Schwelle
@@ -436,7 +470,7 @@ test('Belastung und Intensität einer Einheit', () => {
   assert.deepEqual(D.unitLoad(st({ speed: () => 1000 / 300 }), 'run', { runPace: 300 }), { factor: 1, points: 100, norm: null });
   const step = (o = {}) => ({ part: 'main', sport: 'run', repeat: 1, seconds: 3600, meters: 0, zone: 2, rest: 0, ...o }), plan = { sport: 'run', dur: 3600, dist: 0, steps: [step()] };
   assert.deepEqual(D.planned(plan, 'run', { runPace: 300 }), { dist: 9840, dur: 3600, about: true, factor: 0.82, points: 67 }); eq(D.planned({ ...plan, dist: 9000 }, 'run', { runPace: 300 }).dist, 9000); eq(D.planned({ ...plan, dist: 9000 }, 'run', { runPace: 300 }).about, false);
-  eq(D.planned({ ...plan, steps: [] }, 'run', { runPace: 300 }).points, null); eq(D.planned({ ...plan, sport: 'multi' }, 'run', {}), null); eq(D.planned(null, 'run', {}), null); eq(D.planned({ sport: 'swim', dur: 1800, dist: 1500, steps: [step()] }, 'swim', {}).factor, null);
+  eq(D.planned({ ...plan, steps: [] }, 'run', { runPace: 300 }).points, null); eq(D.planned({ ...plan, sport: 'multi' }, 'run', {}), null); eq(D.planned(null, 'run', {}), null); eq(D.planned({ sport: 'swim', dur: 1800, dist: 1500, steps: [] }, 'swim', {}).factor, null);
   eq(Y.compare({ id: 'a', sport: 'run', dur: 3600, steps: [] }, [done({ dur: 3744 })]).pct, 104); eq(Y.compare({ id: 'a', sport: 'run', steps: [] }, [done()]).pct, null);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

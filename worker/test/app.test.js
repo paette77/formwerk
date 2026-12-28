@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activity, fakeAI, fitZip, loop, PASSWORD, setup } from './helpers.js';
+import { activity, fakeAI, fitZip, loop, PASSWORD, poolSwim, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
@@ -41,7 +41,8 @@ async function open(server, { width = 390, theme = 'dark', connected = true, las
     if (q.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'Authorization, Content-Type', 'Access-Control-Allow-Methods': 'GET, POST, PUT' } });
     if (net.fail && q.method() === net.fail) return route.fulfill({ status: 500, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: '{"error":"server","message":"Auf dem Server ist etwas schiefgegangen."}' });
     const r = await server.call(q.method(), q.url().slice(API.length), q.postData() ?? undefined, { Authorization: q.headers().authorization });
-    return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body: r.text });
+    let body = r.text; if (net.strip && q.url().includes('/v1/unit?')) { const j = JSON.parse(body); for (const k of net.strip) delete j[k]; body = JSON.stringify(j); } // Antwort eines älteren Servers
+    return route.fulfill({ status: r.status, headers: { 'Access-Control-Allow-Origin': '*' }, contentType: 'application/json', body });
   });
   await page.clock.setFixedTime(server.clock.now);
   await page.addInitScript(([c, url, pass, theme, last]) => {
@@ -407,6 +408,32 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await step(`${tag}: Ort gespeichert`, async () => { assert.match(await text('#sheet'), /Zuhause <b> · Umkreis 800 m/); assert.deepEqual((await s.get('/v1/export')).data.privacy.places.map(p => [p.lat, p.lon, p.r]), [[10.01234, 20.01234, 800]]); assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('10.01234')); }); await inspect(page, `${tag}-orte`);
   await page.click('[data-act=placedel]'); await page.waitForSelector('[data-act=placedel]', { state: 'detached' }); await page.selectOption('#privat [name=on]', '0'); await page.click('#privat .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await step(`${tag}: Strecken aus`, async () => { const e = (await s.get('/v1/export')).data; assert.equal(e.routes.length, 0); assert.equal(e.privacy.on, false); }); await tab('cal'); await page.click('#main [data-unit=g1]'); await step(`${tag}: Strecken aus sichtbar`, () => page.waitForFunction(() => /Strecken speicherst du nicht/.test(document.querySelector('#v-flow')?.textContent))); await page.click('#sheet [data-act=close]');
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
+// ---------- Schwimmen im Detail ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const speed = base => i => base + Math.round(Math.sin(i * 1.7) * 5) / 10, S = (n, sec, strokes, rest, style = 0) => ({ n, sec: speed(sec), strokes, rest, style }); // erfundene Einheit
+  const swim = poolSwim([S(16, 28.5, i => 17 + i % 2, 45), ...Array.from({ length: 10 }, (_, k) => S(4, k === 9 ? 27 : 25, i => 18 + (k > 4 ? 2 : 0) + i % 2, 20)), S(4, 34, 10, 30, 2), S(24, 28.5, i => 20 + i % 2, 0)], { hr: t => 128 + Math.round(Math.sin(t / 60) * 8) });
+  const y = addDays(T, -1), acts = [activity(1, T, '05:00', 'lap_swimming', Math.round(swim.dur / 60), { distance: swim.dist }), activity(2, y, '09:00', 'open_water_swimming', 30, { distance: 1700 }), activity(3, y, '15:00', 'lap_swimming', 20, { distance: 800 })];
+  const s = setup({ iso: ISO, garmin: { acts, files: { 1: fitZip(swim.samples, { ...swim, kcal: 520 }), 2: fitZip(loop({ sec: 1800, speed: t => 0.95 + Math.sin(t / 200) * 0.05, hr: () => 135 })), 3: fitZip([[0, 120], [1200, 125]]) } } }), page = await open(s, { width, theme }), tag = `schwimmen-${width}-${theme}`, text = sel => page.innerText(sel), tab = t => page.click(`#tabs [data-tab=${t}]`);
+  const st = (part, repeat, meters, zone, rest = 0) => ({ part, sport: 'swim', repeat, meters, seconds: 0, zone, rest, text: '' }), fits = name => step(`${tag}: ${name} passt in die Breite`, async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#sheet .box')].filter(b => b.offsetWidth && (b.scrollWidth > b.clientWidth + 1 || [...b.querySelectorAll('table')].some(t => t.getBoundingClientRect().right > b.getBoundingClientRect().right - 12))).map(b => b.innerText.slice(0, 30))), []));
+  const whole = async name => { await fits(name); await page.addStyleTag({ content: '#sheet.lang{align-items:flex-start;position:absolute;bottom:auto} #sheet.lang .panel{max-height:none} body:has(#sheet.lang){position:static!important;overflow:visible!important}' }); await page.evaluate(() => document.querySelector('#sheet').classList.add('lang')); await page.locator('#sheet .panel').screenshot({ path: join(OUT, `${tag}-ganz-${name}.png`) }); await page.evaluate(() => document.querySelector('#sheet').classList.remove('lang')); };
+  await s.storage.put('p:sw', { id: 'sw', date: T, sport: 'swim', name: 'Schwellenserie', note: '', dist: 2000, dur: 2700, created: 1, steps: [st('warmup', 1, 400, 2), st('main', 10, 100, 4, 20), st('cooldown', 1, 600, 1)] });
+  await page.goto(HOME); await settle(page); await s.alarm(); await page.reload(); await settle(page); await tab('home'); await page.click('#main [data-unit=g1]'); await page.waitForSelector('#lengths svg', { state: 'attached' }); await page.waitForTimeout(320);
+  await step(`${tag}: ohne CSS`, async () => { assert.match(await text('#over'), /Im Wasser[^]*Pausen[^]*Bahnen \(25 m\)[^]*84[^]*Züge je Bahn[^]*fehlt deine CSS/); assert.match(await text('#detail'), /fehlt deine CSS/); await page.click('[data-view=zones]'); assert.match(await text('#v-zones'), /fehlt deine CSS/); }); await page.click('#sheet [data-act=close]');
+  await s.call('PUT', '/v1/profile', { perf: { css: 100, lthrRide: 160 } }); await page.reload(); await settle(page); await tab('home'); await page.click('#main [data-unit=g1]'); await page.waitForSelector('#lengths svg', { state: 'attached' }); await page.waitForTimeout(320);
+  await step(`${tag}: Übersicht`, async () => { assert.match(await text('#over'), /Tempo je 100 m[^]*Belastung\s+ca\. \d+\s+\d+[^]*Intensität[^]*Locker[^]*ohne Pausen gerechnet[^]*nicht nach dem Puls[^]*Andere Stile[^]*Tempo und CSS/); assert.match(await text('#detail'), /9 von 10 im Zieltempo[^]*Gegen Ende mehr Züge je Bahn[^]*1\. Hälfte[^]*Arms/); }); await inspect(page, `${tag}-oben`); await whole('uebersicht');
+  await page.click('[data-view=flow]'); await step(`${tag}: Bahnen`, async () => { assert.equal(await page.locator('.lengths rect').count(), 84); assert.match(await text('#v-flow'), /Höher heißt schneller[^]*Kurven[^]*Puls/); assert.doesNotMatch(await text('#v-flow'), /Keine Strecke/); }); const b = await page.locator('.lengths').boundingBox(); await page.mouse.click(b.x + b.width / 2, b.y + b.height - 5);
+  await step(`${tag}: Bahn antippen`, async () => { assert.match(await text('[data-length]'), /^Bahn \d+ · \d\d(,\d)? s · 1:\d\d min\/100 m · \d\d Züge · Kraul$/); assert.equal(await page.locator('.lengths .on').count(), 1); }); await inspect(page, `${tag}-verlauf`); await whole('verlauf');
+  await page.click('[data-swim-mode=n]'); await step(`${tag}: Züge`, async () => { assert.match(await text('#lengths'), /Höher heißt mehr Züge: 10 bis 21/); assert.equal(await page.getAttribute('[data-swim-mode=n]', 'aria-pressed'), 'true'); }); await inspect(page, `${tag}-zuege`);
+  await page.click('[data-view=laps]'); await step(`${tag}: Serien`, async () => { assert.match(await text('#v-laps'), /Becken: 25 m[^]*400 m Kraul[^]*10 × 100 m Kraul\s+Ziel 1:3\d bis 1:42[^]*im Ziel[^]*langsam[^]*100 m Brust[^]*600 m Kraul/); assert.equal(await page.locator('.sets tr:not(.group)').count(), 14); }); await inspect(page, `${tag}-serien`); await whole('serien');
+  await page.click('[data-view=zones]'); await step(`${tag}: Zonen`, async () => { assert.match(await text('#v-zones'), /min\/100 m, nach deiner CSS[^]*Richtwert[^]*4 Schwelle/); assert.doesNotMatch(await text('#v-zones'), /Pulszonen/); }); await inspect(page, `${tag}-zonen`); await whole('zonen');
+  await page.click('#sheet [data-act=close]'); await tab('cal'); await page.click('#main [data-unit=g2]'); await page.waitForSelector('#route svg', { state: 'attached' }); await step(`${tag}: Freiwasser`, async () => { assert.match(await text('#over'), /1\.700 m[^]*Belastung[^]*Tempo und CSS/); assert.equal(await page.locator('#lengths').count(), 0); }); await page.click('[data-view=laps]'); await step(`${tag}: Freiwasser ohne Runden`, async () => assert.match(await text('#v-laps'), /keine Runden/)); await fits('freiwasser'); await page.click('#sheet [data-act=close]');
+  // Becken ohne gespeicherte Bahnen und eine ältere Antwort ohne die neuen Felder
+  await page.click('#main [data-unit=g3]'); await page.waitForFunction(() => !/lädt/.test(document.querySelector('#v-zones')?.textContent)); await step(`${tag}: ohne Bahnen`, async () => assert.equal(await page.locator('#lengths').count(), 0)); await page.click('#sheet [data-act=close]');
+page.net.strip = ['swim', 'load']; await page.click('#main [data-unit=g1]'); await step(`${tag}: Antwort ohne neue Felder`, () => page.waitForFunction(() => /Runden deiner Uhr/.test(document.querySelector('#v-laps')?.textContent))); await page.click('#sheet [data-act=close]'); page.net.strip = null;
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 

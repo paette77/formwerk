@@ -4,6 +4,7 @@ import { mergeDay } from './normalize.js';
 import { createClient, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
 import { curves, DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, peaks, planned, pulseSeconds, showLaps, showPrivacy, stats, STEP, toLaps, toRoute, toSplits, toStream, unitLoad, zoneTimes } from './detail.js';
+import { paceSeconds, swimView, toPool } from './swim.js';
 import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
@@ -12,14 +13,15 @@ import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals
 import { applyOption, restore } from './adapt.js';
 import { AI_SPORTS, AiError, AIMS, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.11.2';
+const VERSION = '1.12.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
 const SHOW_DAYS = 125; // so weit zurück rechnet die Übersicht
 const FILES = 5, FILES_GAP = 20000, FILE_TRIES = 3; // Originaldateien je Durchgang, Abstand der Durchgänge, Versuche je Datei
-const DETAIL = 4, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr gelesen wird: dann werden sie einmal neu geladen
+const DETAIL = 5, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr gelesen wird: dann werden sie einmal neu geladen
+const isRead = (file, type) => file?.v >= (sportOf(type) === 'swim' ? DETAIL : 4); // Stand 5 liest nur beim Schwimmen mehr
 const AI_PER_DAY = 10; // Kostenbremse
 const DAY = 1440 * MIN;
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
@@ -461,7 +463,7 @@ export class Store {
   fileState(acts, files, privacy) {
     const wanted = Object.values(acts).flat().filter(a => a.dur >= 300 && ['swim', 'ride', 'run', 'multi'].includes(sportOf(a.type)));
     const keys = new Set(wanted.map(a => `${a.date}:${a.id}`)), of = a => files[`${a.date}:${a.id}`];
-    const ready = a => of(a)?.v === DETAIL && (!privacy.on || of(a).rev === privacy.rev);
+    const ready = a => isRead(of(a), a.type) && (!privacy.on || of(a).rev === privacy.rev);
     return {
       all: wanted.length, done: wanted.filter(ready).length,
       open: wanted.filter(a => !ready(a) && (of(a)?.n || 0) < FILE_TRIES).sort((a, b) => b.date.localeCompare(a.date)),
@@ -518,9 +520,9 @@ export class Store {
         return;
       }
       if (error) { await save({ ...old, n: n + 1 }); continue; }
-      const { samples, laps, kcal, rpe, feel } = file, stream = toStream(samples), route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
-      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(route ? { gps: true } : {}), ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}), v: DETAIL, rev: privacy.rev },
-        { ...(stream ? { ['t:' + at]: { id, date, step: STEP, ...stream, laps: toLaps(samples, laps), splits: toSplits(samples, sportOf(type)), ...(kcal ? { kcal } : {}) } } : {}), ...(route ? { ['g:' + at]: { id, date, points: route } } : {}) });
+      const { samples, laps, kcal, rpe, feel } = file, swim = sportOf(type) === 'swim', pool = swim ? toPool(file, samples[0]?.t) : null, stream = toStream(samples), pace = swim ? paceSeconds(pool, fromStream(stream)) : null, route = toRoute(samples, privacy), rise = drift(fromStream(stream), sportOf(type));
+      const saving = save({ id, date, sec: pulseSeconds(samples), ...(rise ? { drift: rise } : {}), ...(pace ? { pace } : {}), ...(route ? { gps: true } : {}), ...(rpe ? { rpe } : {}), ...(feel ? { feel } : {}), v: DETAIL, rev: privacy.rev },
+        { ...(stream || pool ? { ['t:' + at]: { id, date, step: STEP, ...stream, laps: toLaps(samples, laps), splits: toSplits(samples, sportOf(type)), ...(kcal ? { kcal } : {}), ...(pool ? { pool } : {}) } } : {}), ...(route ? { ['g:' + at]: { id, date, points: route } } : {}) });
       if (!route) await this.db.delete('g:' + at);
       await saving;
     }
@@ -546,15 +548,17 @@ export class Store {
     if (!act) return fail(404, 'notfound', 'Diese Einheit gibt es nicht.');
     const [file, saved, track, privacy, profile, plan] = await Promise.all([this.db.get('h:' + at), this.db.get('t:' + at), this.db.get('g:' + at), this.privacy(), this.db.get('profile'), text(q.get('plan'), 64) ? this.db.get('p:' + text(q.get('plan'), 64)) : null]);
     // Beim Neueinlesen nach einem Update gilt der alte Stand weiter, bis die Datei wieder an der Reihe war.
-    const sport = sportOf(act.type), z = zones(profile?.perf), ready = file?.v >= READABLE, stream = ready ? fromStream(saved) : null;
+    const sport = sportOf(act.type), z = zones(profile?.perf), ready = file?.v >= READABLE, read = ready ? fromStream(saved) : null;
+    const goal = plan && withTargets(plan, z), swim = ready ? swimView(saved?.pool, goal) : null, stream = read && swim ? { ...read, v: null } : read; // im Becken zählen die Bahnen, nicht das Tempo der Uhr
+    const pace = ready && file.pace || null;
     return json({
-      ready, current: file?.v === DETAIL, failed: (file?.n || 0) >= FILE_TRIES,
-      intervals: ready && plan ? intervals(stream, withTargets(plan, z), sport) : null,
+      ready, current: isRead(file, act.type), failed: (file?.n || 0) >= FILE_TRIES,
+      intervals: ready && plan ? intervals(stream, goal, sport) : null,
       drift: sport === 'run' && act.up > act.dist * 0.015 ? null : file?.drift || null,
       route: privacy.on ? fromRoute(track?.points) : [], routeState: !privacy.on ? 'off' : ready && file.rev === privacy.rev ? 'ready' : 'wait',
       zones: z.find(x => x.key === (sport === 'run' ? 'lthrRun' : 'lthrRide'))?.rows.map(r => r.from) || null,
-      curves: curves(stream, sport), stats: stats(stream, sport, act), laps: showLaps(saved), peaks: peaks(stream, sport), load: ready ? unitLoad(stream, sport, profile?.perf) : null,
-      times: zoneTimes({ stream, sec: ready ? file.sec : null, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, up: act.up || null,
+      curves: curves(stream, sport), stats: stats(stream, sport, act), laps: showLaps(saved), peaks: peaks(stream, sport), load: ready ? unitLoad(stream, sport, profile?.perf, pace) : null, swim,
+      times: zoneTimes({ stream, sec: ready ? file.sec : null, pace, sport, zones: z, act }), planned: planned(plan, sport, profile?.perf), kcal: saved?.kcal || null, up: act.up || null,
     });
   }
 

@@ -28,7 +28,7 @@ export function fakeStorage() {
 
 // Baut eine Originaldatei wie von Garmin: ZIP mit FIT. samples: [Sekunde, Puls oder null] mit einem festen Punkt
 // oder ganze Messpunkte { t, hr, v, w, c, alt, lat, lon, d }, Fehlendes bleibt leer. laps: { start, sec, m, hr, w }. Alles erfunden.
-export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0, laps = [], kcal = 0, rpe = 255, feel = 255 } = {}) {
+export function fitZip(samples, { stored = false, big = false, short = false, name = '1_ACTIVITY.fit', cut = 0, laps = [], kcal = 0, rpe = 255, feel = 255, pool = 0, lengths = [] } = {}) {
   const parts = [], bytes = (...b) => parts.push(Buffer.from(b)), n = (v, len) => { const b = Buffer.alloc(len); if (big) b.writeUIntBE(v, 0, len); else b.writeUIntLE(v, 0, len); return b; };
   const T0 = 1100000000;
   bytes(0x41, 0, big ? 1 : 0); parts.push(n(0, 2)); bytes(2, 4, 4, 0x86, 0, 1, 0); bytes(1); parts.push(n(T0, 4)); bytes(4); // file_id, wird übersprungen
@@ -52,6 +52,11 @@ export function fitZip(samples, { stored = false, big = false, short = false, na
     for (const l of laps) { bytes(1); parts.push(n(T0 + l.start + l.sec, 4), n(T0 + l.start, 4), n(l.sec * 1000, 4), n(l.m * 100, 4), n(l.hr ?? 255, 1), n(l.w ?? 65535, 2)); }
   }
   if (kcal || rpe < 255 || feel < 255) { bytes(0x42, 0, big ? 1 : 0); parts.push(n(18, 2)); bytes(3, 11, 2, 0x84, 192, 1, 2, 193, 1, 2); bytes(2); parts.push(n(kcal || 65535, 2)); bytes(feel, rpe); }
+  if (pool) { bytes(0x43, 0, big ? 1 : 0); parts.push(n(18, 2)); bytes(1, 44, 2, 0x84); bytes(3); parts.push(n(pool * 100, 2)); }
+  if (lengths.length) { // Bahnen: Beginn, Zeit, Züge, Stil, Art (0 = Pause)
+    bytes(0x44, 0, big ? 1 : 0); parts.push(n(101, 2)); bytes(5, 2, 4, 0x86, 4, 4, 0x86, 5, 2, 0x84, 7, 1, 0, 12, 1, 0);
+    for (const l of lengths) { bytes(4); parts.push(n(T0 + l.start, 4), n(Math.round(l.sec * 1000), 4), n(l.strokes ?? 65535, 2)); bytes(l.style ?? 255, l.idle ? 0 : 1); }
+  }
   const body = Buffer.concat(parts), head = Buffer.alloc(14); head[0] = 14; head[1] = 32; head.writeUInt32LE(body.length, 4); head.write('.FIT', 8);
   const fit = Buffer.concat([head, body, Buffer.alloc(2)]).subarray(0, cut ? -cut : undefined), data = stored ? fit : deflateRawSync(fit), file = Buffer.from(name);
   const local = Buffer.alloc(30); local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(file.length, 26);
@@ -178,6 +183,16 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
 
 // Erfundene Runde, die endet, wo sie beginnt.
 // speed(t) in m/s, hr(t), watts(t). Kreis um einen erfundenen Mittelpunkt mit dem Umfang der Strecke.
+// Erfundene Einheit im Becken. sets: { n: Bahnen, sec: je Bahn, strokes, style, rest: Sekunden danach, lap: neue Runde }. Zahl oder Funktion (Bahn, Serie).
+export function poolSwim(sets, { hr = () => 130, idle = true } = {}) {
+  const lengths = [], laps = [], val = (x, ...a) => (typeof x === 'function' ? x(...a) : x); let t = 0;
+  sets.forEach((s, k) => {
+    const from = t; for (let i = 0; i < s.n; i++) { const sec = val(s.sec, i, k); lengths.push({ start: Math.round(t), sec, strokes: val(s.strokes, i, k), style: s.style ?? 0 }); t += sec; }
+    laps.push({ start: Math.round(from), sec: Math.round(t - from), m: s.n * 25 });
+    if (s.rest) { if (idle) lengths.push({ start: Math.round(t), sec: s.rest, idle: true }); laps.push({ start: Math.round(t), sec: s.rest, m: 0 }); t += s.rest; }
+  });
+  return { samples: Array.from({ length: Math.round(t) }, (_, i) => [i, hr(i)]), laps, lengths, pool: 25, dur: Math.round(t), dist: lengths.filter(l => !l.idle).length * 25 };
+}
 export function loop({ sec, speed, hr = () => 140, watts = null, c = () => 84, lat = 10, lon = 20, laps = 1 }) {
   const out = []; let d = 0; const total = Array.from({ length: sec }, (_, t) => speed(t)).reduce((s, v) => s + v, 0), radius = total / laps / 2 / Math.PI;
   for (let t = 0; t < sec; t++) {

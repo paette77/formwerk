@@ -2,6 +2,7 @@
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Die Analyse ändert nie den Plan und geht nie an die KI.
 import { addDays, diffDays, mondayOf, sportOf } from './model.js';
 import { intensity } from './session.js';
+import { paceZones, swimSeconds } from './swim.js';
 
 const ENDURANCE = ['swim', 'ride', 'run', 'multi'];
 const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
@@ -9,8 +10,9 @@ const median = a => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1;
 const pct = (part, all) => Math.round(part / all * 100);
 
 // Sekunden mit Puls und davon in Zone 3 bis 5. Zeit unter Zone 1 zählt als locker.
-// Fehlt der Puls für mehr als die Hälfte der Zeit, gibt es keine Aussage.
+// Fehlt der Puls für mehr als die Hälfte der Zeit, gibt es keine Aussage. Schwimmen zählt nach Tempo und CSS (hardSwim), Pausen sind locker.
 export function split(act) {
+  if (act.hardSwim !== undefined) return { sec: Math.round(act.dur), hard: act.hardSwim, own: true, pace: true };
   const zones = act.zones || [], sum = zones.reduce((n, z) => n + (z || 0), 0);
   if (!(act.dur > 0) || sum < act.dur / 2) return null;
   return { sec: Math.round(Math.max(act.dur, sum)), hard: Math.round((zones[2] || 0) + (zones[3] || 0) + (zones[4] || 0)), ...(act.own ? { own: true } : {}) };
@@ -21,9 +23,13 @@ function hrRows(zones, sport) {
   return keys.map(k => zones.find(z => z.key === k)?.rows).find(r => r?.[2]?.from) || null;
 }
 // Zeit je Zone nach den gemessenen Pulswerten und dem Profil (own). Fehlen Datei oder Profilwert, bleiben die Pulszonen der Uhr.
+// Schwimmen: hardSwim sind die Sekunden ab Zone 3 nach der CSS. Die Pulszonen bleiben daneben stehen, weil die Belastung (TRIMP) mit ihnen rechnet.
 export function ownZones(acts, pulse, zones) {
   const rows = Object.fromEntries(ENDURANCE.map(s => [s, hrRows(zones, s)]));
-  return Object.fromEntries(Object.entries(acts).map(([date, l]) => [date, l.map(a => {
+  const css = zones.find(z => z.key === 'css')?.rows;
+  return Object.fromEntries(Object.entries(acts).map(([date, l]) => [date, l.map(x => {
+    const pace = css && sportOf(x.type) === 'swim' && pulse[`${x.date}:${x.id}`]?.pace, swum = pace ? swimSeconds(pace) : 0;
+    const a = swum >= 300 && swum <= x.dur * 1.1 ? { ...x, hardSwim: Math.round(Math.min(x.dur, paceZones(pace, css).slice(2).reduce((n, s) => n + s, 0))) } : x;
     const sec = pulse[`${a.date}:${a.id}`]?.sec, r = sec && rows[sportOf(a.type)];
     if (!r) return a;
     const time = [0, 0, 0, 0, 0];
@@ -45,7 +51,7 @@ export function compare(plan, units) {
   let effort = null;
   if (done && hard !== null) {
     const diff = pct(done.hard, done.sec) - hard;
-    effort = diff > 20 ? 'harder' : diff < -20 ? (shortReps(plan) ? 'lag' : 'easier') : 'ok';
+    effort = diff > 20 ? 'harder' : diff < -20 ? (shortReps(plan) && !units.every(u => u.split.pace) ? 'lag' : 'easier') : 'ok';
   }
   const rpe = units.map(u => u.rpe).filter(Boolean);
   return {
@@ -93,7 +99,7 @@ export function analysisHints({ cal, weeks, season, races = [], gaps = [], style
     const full = weeks.filter(w => w.monday < mondayOf(today) && w.monday >= addDays(mondayOf(today), -28) && w.sec >= 4 * 3600 && (!gaps.length || !w.watch) && !skip.has(w.monday) && !raceWeeks.has(w.monday));
     if (full.length >= 2) {
       const sec = full.reduce((n, w) => n + w.sec, 0), easy = Math.round(full.reduce((n, w) => n + w.easy * w.sec, 0) / sec);
-      if (easy < 75) out.push(`Laut Puls waren zuletzt nur ${easy} % deiner Ausdauerzeit locker (${full.length} Wochen). Dein Richtwert ist 80:20.`);
+      if (easy < 75) out.push(`Laut deinen Aufzeichnungen waren zuletzt nur ${easy} % deiner Ausdauerzeit locker (${full.length} Wochen). Dein Richtwert ist 80:20.`);
     }
   }
   return out.slice(0, 2);
