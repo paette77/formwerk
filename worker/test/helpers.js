@@ -158,7 +158,7 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
     if (ai.status !== 200) return new Response(JSON.stringify({ error: { message: ai.error } }), { status: ai.status });
     const props = body.output_config.format.schema.properties, rows = l => l.map(([id, part, sets, reps, seconds, rest = 60, why = '']) => ({ id, part, sets, reps, seconds, rest, why }));
     // Prüfung bei Beschwerden: tauscht die Kniebeuge und schlägt eine neue Übung vor.
-    const check = () => ({ summary: 'Weniger Druck aufs Knie <b>.', units: [{ nr: 1, exercises: rows(ai.checked || [['cat_cow', 'warm', 1, 8, 0, 15], ['glute_bridge', 'main', 3, 12, 0, 60, 'Belastet das Knie wenig.'], ['neu_1', 'main', 3, 0, 30, 45, 'Ruhiges Halten.'], ['plank', 'main', 3, 0, 40]]) }],
+    const check = () => ({ summary: 'Weniger Druck aufs Knie <b>.', strong_spots: ai.strong || [], units: [{ nr: 1, exercises: rows(ai.checked || [['cat_cow', 'warm', 1, 8, 0, 15], ['glute_bridge', 'main', 3, 12, 0, 60, 'Belastet das Knie wenig.'], ['neu_1', 'main', 3, 0, 30, 45, 'Ruhiges Halten.'], ['plank', 'main', 3, 0, 40]]) }],
       new_exercises: [{ id: 'neu_1', name: 'Brücke halten <i>', pattern: 'hinge', eq: 'koerper', level: 1, type: 'time', per_side: false, cue: 'Rückenlage, Füße aufstellen. Becken heben und halten.', why: 'Kräftigt Gesäß und Beinrückseite.', targets: ['beinbeuger'], muscles: ['glute', 'ham'] }, ...(ai.more || [])] });
     if (props.new_exercises && ai.checkFails) return new Response('{}', { status: 529 });
     const days = props.new_exercises ? [] : body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;

@@ -5,37 +5,29 @@ import { eqSet, PHASES, phaseFor } from '../../app/kraft/plan.js';
 import { athlete, dateOf } from '../../app/kraft/logic.js';
 import { BadRequest, isObj, list, numIn, text } from './input.js';
 
-// Körperstellen: Bezeichnung, Bewegungsmuster und Schwachstellen, deren Übungen bei starken Beschwerden wegfallen.
+// Körperstellen, zugleich Schwerpunkte: Bezeichnung, Bewegungsmuster und Schwachstellen, deren Übungen bei starken Beschwerden wegfallen.
 export const SPOTS = {
   nacken: ['Nacken', ['shoulder'], ['nacken']], schulter: ['Schulter', ['push', 'pull', 'shoulder'], ['schulter']], ellbogen: ['Ellbogen', ['push', 'pull'], []], hand: ['Handgelenk', ['push', 'pull'], []],
   ruecken: ['Rücken', ['squat', 'hinge'], ['ruecken']], huefte: ['Hüfte', ['squat', 'hinge', 'single_leg', 'hip', 'plyo'], ['huefte']], leiste: ['Leiste', ['squat', 'single_leg', 'hip', 'plyo'], ['leiste']],
   oberschenkel: ['Oberschenkel', ['squat', 'hinge', 'single_leg', 'plyo'], ['beinbeuger']], knie: ['Knie', ['squat', 'single_leg', 'plyo'], ['knie']],
-  wade: ['Wade/Achillessehne', ['calf', 'foot', 'plyo'], ['achilles']], fuss: ['Fuß/Sprunggelenk', ['calf', 'foot', 'single_leg', 'plyo'], ['balance', 'achilles']],
+  wade: ['Wade/Achillessehne', ['calf', 'foot', 'plyo'], ['achilles']], fuss: ['Fuß/Sprunggelenk', ['calf', 'foot', 'single_leg', 'plyo'], ['balance', 'achilles']], rumpf: ['Rumpf', ['core_anti_ext', 'core_lat', 'core_rot'], ['rumpf']],
 };
-export const STRENGTHS = { 1: 'leicht', 2: 'mittel', 3: 'stark' };
-export const TRIGGERS = { lauf: 'beim Laufen', rad: 'beim Radfahren', schwimmen: 'beim Schwimmen', kraft: 'beim Krafttraining', alltag: 'im Alltag', ruhe: 'auch in Ruhe' };
 export const MUSCLE_KEYS = ['quad', 'ham', 'glute', 'gmed', 'add', 'calf', 'abs', 'lowback', 'chest', 'back', 'delt', 'bic', 'tri', 'fore'];
 export const NEW_PATTERNS = Object.keys(PATTERNS);
 export const EX_PARTS = ['warm', 'act', 'main', 'cool'];
 const CAT = { calf: 'kraft', squat: 'kraft', hinge: 'kraft', single_leg: 'kraft', pull: 'kraft', push: 'kraft', foot: 'stabi', hip: 'stabi', shoulder: 'stabi', core_anti_ext: 'rumpf', core_lat: 'rumpf', core_rot: 'rumpf', plyo: 'plyo', mob_dyn: 'mobility', mob_stretch: 'mobility' };
 const MAX_NEW = 3, MAX_EX = 14, MAX_CUSTOM = 60;
 
-// Beschwerden aus der App. undefined heißt: ältere App, die nicht fragt. Freitext nimmt der Server nicht an.
-export function cleanPain(v) {
+// Schwerpunkte aus der App. undefined heißt: ältere App, dann wählt sie die Übungen selbst.
+export function cleanFocus(v) {
   if (v === undefined) return null;
-  if (!Array.isArray(v) || v.length > 11) throw new BadRequest('Die Beschwerden sind nicht lesbar.');
-  return v.map(p => {
-    if (!isObj(p) || !Object.hasOwn(SPOTS, p.spot) || !STRENGTHS[p.level]) throw new BadRequest('Bitte gib zu jeder Körperstelle an, wie stark es ist.');
-    return { spot: p.spot, level: Number(p.level), when: Object.keys(TRIGGERS).filter(k => list(p.when, 10).includes(k)) };
-  }).filter((p, i, all) => all.findIndex(q => q.spot === p.spot) === i);
+  if (!Array.isArray(v)) throw new BadRequest('Die Schwerpunkte sind nicht lesbar.');
+  return spots(v);
 }
-export const painText = p => `${SPOTS[p.spot][0]}: ${STRENGTHS[p.level]}${p.when.length ? `, ${p.when.map(k => TRIGGERS[k]).join(', ')}` : ''}`;
-export const painInput = pain => pain.map(p => ({ stelle: SPOTS[p.spot][0], 'stärke': STRENGTHS[p.level], ...(p.when.length ? { wann: p.when.map(k => TRIGGERS[k]) } : {}) }));
-const strong = pain => pain.filter(p => p.level === 3);
+export const spots = v => Object.keys(SPOTS).filter(k => list(v, 20).includes(k));
+export const spotNames = keys => keys.map(k => SPOTS[k][0]);
 // Bei starken Beschwerden fällt alles weg, was die Stelle belastet oder gezielt an ihr arbeitet.
-export function blocked(ex, pain) {
-  return strong(pain).some(p => { const [, patterns, weak] = SPOTS[p.spot]; return patterns.includes(ex.pattern) || (ex.targets || []).some(t => weak.includes(t)); });
-}
+export const blocked = (ex, hurt) => hurt.some(k => { const [, patterns, weak] = SPOTS[k]; return patterns.includes(ex.pattern) || (ex.targets || []).some(t => weak.includes(t)); });
 
 // Was für diese Person infrage kommt. custom: eigene Übungen aus der Datenbank. gear[i]: Geräte der i-ten Krafteinheit der Woche.
 export function strengthFrame({ setup, season, profile, custom = [], today, monday }) {
@@ -46,12 +38,12 @@ export function strengthFrame({ setup, season, profile, custom = [], today, mond
 }
 const row = e => ({ id: e.id, name: e.name, muster: PATTERNS[e.pattern], gerät: EQUIPMENT[e.eq], angabe: e.type === 'time' ? 'Sekunden' : 'Wiederholungen', ...(e.perSide ? { je_seite: true } : {}), ...(e.act ? { aktivieren: true } : {}) });
 const gearNames = g => (g.length ? g.map(k => EQUIPMENT[k]) : ['keine, nur Körpergewicht']);
-export function strengthInput(f, first = 0, pain = []) {
+export function strengthInput(f, first = 0, focus = []) {
   const p = f.phase;
   return {
-    erfahrung: LEVELS[f.level], ...(f.same ? { geräte: gearNames(f.gear[0]) } : { geräte_je_krafteinheit: f.gear.slice(Math.min(first, 2)).map(gearNames) }),
+    ...(focus.length ? { schwerpunkte: spotNames(focus) } : {}), erfahrung: LEVELS[f.level], ...(f.same ? { geräte: gearNames(f.gear[0]) } : { geräte_je_krafteinheit: f.gear.slice(Math.min(first, 2)).map(gearNames) }),
     kraftphase: { name: p.name, art: p.intensity, sätze: p.sets, wiederholungen: p.reps, halten_sekunden: p.hold, pause_sekunden: p.rest, 'höchstens_einheiten': p.maxSessions },
-    übungen: f.all.filter(e => !blocked(e, pain)).map(row),
+    übungen: f.all.map(row),
   };
 }
 
@@ -71,8 +63,8 @@ export function cleanCoached(exercises, find) {
     .sort((a, b) => EX_PARTS.indexOf(a.part) - EX_PARTS.indexOf(b.part));
 }
 // Passt ein Gerät nicht oder ist die Übung gesperrt, nimmt der Server eine passende mit demselben Muster oder lässt sie weg.
-export function fitCoached(exercises, f, i, pain = [], extra = []) {
-  const find = id => extra.find(e => e.id === id) || f.find(id), ok = e => f.fits(e, i) && !blocked(e, pain), taken = new Set(list(exercises, MAX_EX).map(e => e?.id));
+export function fitCoached(exercises, f, i, hurt = [], extra = []) {
+  const find = id => extra.find(e => e.id === id) || f.find(id), ok = e => f.fits(e, i) && !blocked(e, hurt), taken = new Set(list(exercises, MAX_EX).map(e => e?.id));
   return cleanCoached(list(exercises, MAX_EX).filter(isObj).flatMap(e => {
     const ex = find(e.id); if (!ex) return [];
     if (ok(ex)) return [e];
@@ -86,7 +78,7 @@ export function coachedMinutes(exercises, find) {
   return Math.max(5, Math.round(sec / 300) * 5);
 }
 // Neue Übungen der Prüfung. „neu_1“ aus der Antwort wird zu einer festen Kennung.
-export function cleanNew(exercises, f, pain, now, uuid) {
+export function cleanNew(exercises, f, hurt, now, uuid) {
   const ids = {}, made = [];
   for (const e of list(exercises, MAX_NEW).filter(isObj)) {
     const name = text(e.name, 60), cue = text(e.cue, 600);
@@ -95,7 +87,7 @@ export function cleanNew(exercises, f, pain, now, uuid) {
       id: 'ki_' + uuid().replace(/-/g, '').slice(0, 12), name, pattern: e.pattern, cat: CAT[e.pattern], eq: e.eq, level: int(e.level, 1, 3, 1), type: e.type === 'time' ? 'time' : 'reps', ...(e.per_side === true ? { perSide: true } : {}),
       focus: [], targets: Object.keys(WEAK_SPOTS).filter(k => list(e.targets, 11).includes(k)), cue, why: text(e.why, 400), work: [...new Set(list(e.muscles, 14).filter(k => MUSCLE_KEYS.includes(k)))], ai: true, libOnly: true, created: now,
     };
-    if (blocked(ex, pain) || !f.gear.some((_, n) => f.fits(ex, n))) continue;
+    if (blocked(ex, hurt) || !f.gear.some((_, n) => f.fits(ex, n))) continue;
     ids[e.id] = ex.id; made.push(ex);
   }
   return { ids, made };
