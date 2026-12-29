@@ -117,6 +117,24 @@ test('Schlafbedarf begrenzt', () => {
 const groups = M.muscleGroups(M.muscleFatigue({ tz: TZ, now: 0 }), null);
 const R = o => M.recommend({ rec: { color: 'green' }, groups, sleepShare: 1, daysSinceStrength: 3, hoursSinceStrength: 72, week: { done: 0, goal: 2 }, ...o });
 const yellow = { color: 'yellow' }, red = { color: 'red' };
+test('Ring Schlaf', () => {
+  const base = M.baseline(history(), T), f = (day, est) => { const x = M.sleepRing({ day, base, est }); return [x.pct, x.state, x.own]; };
+  assert.deepEqual([8, 7.6, 7.5, 6.4, 6.3, 9].map(h => f(night(60, 52, h))), [[100, 'enough', false], [95, 'enough', false], [94, 'short', false], [80, 'short', false], [79, 'low', false], [113, 'enough', false]]);
+  assert.deepEqual(f(undefined), [null, null, false]); assert.deepEqual(f(undefined, { h: 6, q: 'okay' }), [75, 'low', true]);
+  const part = night(60, 52, 4, 80, { noMeasureMin: 200 }); assert.deepEqual(f(part), [null, null, false]); assert.deepEqual(f(part, { h: 8, q: 'gut' }), [100, 'enough', true]);
+  assert.deepEqual(f(night(60, 52, 8), { h: 4, q: 'gut' }), [100, 'enough', false]); // gemessen geht vor
+});
+test('Kraft-Pause nur durch Kraft oder Morgen-Check', () => {
+  const now = M.localToUtc(T, '07:00', TZ), y = M.addDays(T, -1), end = M.localToUtc(y, '08:00', TZ);
+  const long = { id: 1, date: y, time: '12:00', type: 'cycling', dur: 5 * H, zones: [0, 0, 5 * H, 0, 0] };
+  const lift = n => [{ id: 'a', date: y, start: end - HMS, end, exercises: [{ muscles: { primary: ['quads', 'glutes'], secondary: [] }, sets: Array(n).fill({ rir: 1 }) }] }];
+  const go = (sessions, acts, check) => M.buildSummary({ days: { ...history(), [T]: night(65, 50) }, acts, sessions, checks: check ? { [T]: { sore: {}, pain: {}, ...check } } : {}, now, tz: TZ });
+  const ride = go(lift(1), { [y]: [long] });
+  assert.ok(ride.muscles.filter(m => m.state === 'tired').length >= 2); assert.notEqual(ride.recommendation.title, 'Kraft-Pause'); // Rad allein ermüdet, löst aber keine Pause aus
+  eq(go(lift(8), {}).recommendation.title, 'Kraft-Pause');
+  eq(go(lift(1), {}, { sore: { vorn: 4, hinten: 4 } }).recommendation.title, 'Kraft-Pause');
+  eq(ride.recovery.score, go([], {}).recovery.score); eq('muscle' in ride, false);
+});
 test('Empfehlung Reihenfolge', () => {
   eq(R({ check: { sick: true }, strengthToday: true }).title, 'Krank – Pause');
   eq(R({ check: { pain: { knie: 4 } } }).title, 'Pause');

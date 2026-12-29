@@ -133,8 +133,10 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Ohne Netz: `formwerk_kraft_offen` (Einheiten), `formwerk_kraft_setup` (Änderungen), `formwerk_kraft_lauf` (laufendes Training, 48 Stunden). Sie bleiben, wenn die Anmeldung abläuft; beim Abmelden warnt die App.
   - Schwachstellen sind Gesundheitsangaben und freiwillig. Immer der Hinweis „keine Behandlung“.
   - Offen für Stufe 2: Fortschritt, Athletik-Tests.
-- Aufteilung (seit 1.15, vom Nutzer so gewählt): Übersicht = Morgen-Check, drei Ringe (Erholung, Muskeln, Belastung), Vorschlag, Heute geplant, Jetzt trainieren, Kacheln (Schlaf, HRV, Ruhepuls, Gewicht), Wettkampf. Analyse = „Woche | Ausdauer | Kraft | Erholung“ (`S.stats`), mit dem Wochenrückblick unter „Woche“.
-  - Ring Muskeln: Schnitt der drei müdesten Gruppen (`muscleTotal`), voll heißt müde. Ring Belastung: 0 bis 100, Strich = Grenze, blass = mit offenem Plan.
+- Aufteilung (seit 1.15, vom Nutzer so gewählt): Übersicht = Morgen-Check, drei Ringe (Erholung, Schlaf, Belastung), Vorschlag, Heute geplant, Jetzt trainieren, Kacheln (Schlaf, HRV, Ruhepuls, Gewicht), Wettkampf. Analyse = „Woche | Ausdauer | Kraft | Erholung“ (`S.stats`), mit dem Wochenrückblick unter „Woche“.
+  - Ring Schlaf (seit 1.20, `sleepRing` in `model.js`, vom Nutzer so gewünscht): letzte Nacht in Prozent des Bedarfs, ab 95 % grün, ab 80 % gelb. Er ersetzt den Ring Muskeln: Bei täglichem Training stand der fast immer auf Rot. Muskelgruppen nur noch unter Analyse, Bereich Kraft, nicht wieder in die Übersicht nehmen.
+  - Kraft-Pause wegen müder Muskeln (seit 1.20): nur durch Krafttraining (App oder Uhr) und Morgen-Check (`strained`), nie durch Ausdauertraining.
+  - Ring Belastung: 0 bis 100, Strich = Grenze, blass = mit offenem Plan.
   - Lange Einheiten: je eine Kurve für Rad und Laufen, höchstens 12 Einheiten je Sportart (`longOnes`), darunter dieselben Werte als Liste.
 - Belastungssteuerung (seit 1.15), alle Grenzen sind Annahmen und stehen in `load.js` (`LIMITS`). Steht als `load.guide` in `GET /v1/summary`, wird nicht gespeichert, geht nie an die KI.
   - Grenze: das Kleinste aus 1,3 × Wochenschnitt der 28 Tage davor minus die letzten 6 Tage und 1,1 × härtester der letzten 30 Tage. Zwei Anzeichen: höchstens halber üblicher Trainingstag, drei: 40 TRIMP, krank oder starke Schmerzen: 0. Das Anzeichen „mehr Belastung“ zählt dabei nicht, sonst zählte es doppelt. Heute selbst verschiebt die Grenze nicht. Ab 28 Tagen Daten, nicht am Wettkampftag.

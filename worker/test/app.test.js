@@ -120,9 +120,9 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
     if (tab === 'more') { await page.click('summary:has-text("gerechnet")'); await inspect(page, `${tag}-more-offen`); }
   }
   await page.click('#tabs [data-tab=home]');
-  await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Muskeln', 'Belastung']); assert.equal(await page.locator('.dial .cap').count(), 1); await has(page, /höchstens \d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
+  await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .cap').count(), 1); await has(page, /höchstens \d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
   await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
-  await page.click('.gauge[data-area=strength]'); await step(`${tag}: Ring Muskeln führt zur Kraft`, () => has(page, /Muskelgruppen/)); await go(page, 'home');
+  await step(`${tag}: Ring Schlaf in Prozent`, async () => assert.match(await page.innerText('.gauge[data-tab=sleep]'), /^\d+\s*%/)); await page.click('.gauge[data-tab=sleep]'); await step(`${tag}: Ring Schlaf führt zum Schlaf`, () => has(page, /Dein Bedarf/)); await go(page, 'home');
   await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
   for (const [act, n] of [['why', 'warum'], ['load', 'belastung'], ['check', 'check'], ['weight', 'gewicht']]) {
     await page.locator(`#main [data-act=${act}]`).first().click(); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster-${n}`); await page.click('#sheet [data-act=close]');

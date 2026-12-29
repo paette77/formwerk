@@ -407,11 +407,6 @@ export function muscleFatigue({ sessions = [], acts = {}, hr, tz, now }) {
 }
 
 const muscleState = value => (value >= 55 ? 'tired' : value >= 25 ? 'partly' : 'ready');
-// Ein Wert für alle Muskeln: Schnitt der drei müdesten Gruppen (Annahme).
-export function muscleTotal(groups) {
-  const score = round(mean(groups.map(g => g.fatigue).sort((a, b) => b - a).slice(0, 3)));
-  return { score, state: muscleState(score) };
-}
 export function muscleGroups(fatigue, check) {
   return Object.entries(GROUPS).map(([id, g]) => {
     let muscle = g.muscles[0];
@@ -433,9 +428,19 @@ export function muscleGroups(fatigue, check) {
   });
 }
 
+// ---------- Ring Schlaf ----------
+// Letzte Nacht in Prozent des Bedarfs. Eine unvollständig gemessene oder fehlende Nacht zählt nur mit eigener Angabe.
+// Farben wie in der Erholung: ab 95 % genug, ab 80 % etwas kurz, darunter zu kurz (Annahme).
+export function sleepRing({ day, base, est = null }) {
+  const full = hasSleep(day) && !isPartialNight(day, base), sec = full ? day.sleep.total : est ? est.h * 3600 : null;
+  if (sec === null) return { pct: null, sec: null, state: null, own: false };
+  const share = sec / base.need;
+  return { pct: round(share * 100), sec: round(sec), state: share >= 0.95 ? 'enough' : share >= 0.8 ? 'short' : 'low', own: !full };
+}
+
 // ---------- Empfehlung ----------
 export function recommend(x) {
-  const { check = null, rec, groups, sleepShare, prevShares = [], ratioHigh, strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
+  const { check = null, rec, groups, strained = groups, sleepShare, prevShares = [], ratioHigh, strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
   const notes = [];
   const good = groups.filter(g => g.state === 'ready' && g.pain < 2).map(g => g.label);
   const tired = groups.filter(g => g.state === 'tired').map(g => g.label);
@@ -458,8 +463,9 @@ export function recommend(x) {
   if (reasons.length) lower();
   const why = reasons.length ? ` Grund: ${reasons.join(' und ')}.` : '';
 
-  if (isNum(hoursSinceStrength) && hoursSinceStrength < 48 && tired.length >= 2) {
-    return done('pause', 'Kraft-Pause', 'Das letzte Training ist weniger als zwei Tage her und mehrere Muskeln sind noch müde.');
+  // strained: müde nur durch Krafttraining und Morgen-Check. Rad, Laufen und Schwimmen allein lösen keine Kraft-Pause aus.
+  if (isNum(hoursSinceStrength) && hoursSinceStrength < 48 && strained.filter(g => g.state === 'tired').length >= 2) {
+    return done('pause', 'Kraft-Pause', 'Das letzte Training ist weniger als zwei Tage her und mehrere Muskeln sind davon oder nach deinem Morgen-Check noch müde.');
   }
   const comeback = level !== 'pause' && daysSinceStrength >= 10;
   if (!comeback) {
@@ -688,6 +694,8 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   const { ratio, high } = loadRatio(trimpOf, today, firstDate);
 
   const groups = muscleGroups(muscleFatigue({ sessions, acts, hr, tz, now }), check);
+  const lifted = Object.fromEntries(Object.entries(acts).map(([d, list]) => [d, list.filter(a => sportOf(a.type) === 'strength')]));
+  const strained = muscleGroups(muscleFatigue({ sessions, acts: lifted, hr, tz, now }), check);
 
   const strength = [
     ...sessions.filter(s => !isShort(s)).map(s => ({ date: s.date, end: s.end })),
@@ -716,7 +724,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   const daysSince = strength.length ? diffDays(today, strength[0].date) : (firstDate ? diffDays(today, firstDate) : 0);
 
   const recommendation = recommend({
-    check, rec, groups, sleepShare: share(today), prevShares: [share(addDays(today, -1)), share(addDays(today, -2))],
+    check, rec, groups, strained, sleepShare: share(today), prevShares: [share(addDays(today, -1)), share(addDays(today, -2))],
     ratioHigh: high, strengthToday: strengthDates.has(today),
     hoursSinceStrength: strength.length ? (now - strength[0].end) / 3600000 : null,
     daysSinceStrength: daysSince, recentPain, week: week.strength,
@@ -760,10 +768,9 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     recovery: rec,
     recommendation,
     muscles: groups,
-    muscle: muscleTotal(groups),
     sleep: {
       ...(day.sleep || {}), need: round(base.need), share: hasSleep(day) ? round(day.sleep.total / base.need * 100) : null,
-      partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, base.need, tz),
+      ring: sleepRing({ day, base, est: check?.sleepEst }), partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, base.need, tz),
     },
     load: { today: round(loadScore(trimpOf(today))), yesterday: round(loadScore(trimpOf(addDays(today, -1)))), ratio, high, steps: day.steps ?? null, guide: steer.out },
     bodyBattery: { high: day.bbHigh ?? null, low: day.bbLow ?? null, now: day.bbNow ?? null, curve: day.bbCurve || [] },

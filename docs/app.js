@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.19.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.20.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -255,14 +255,14 @@ const checkCard = () => (checkOpen()
   : '');
 const checkLine = () => (checkOpen() ? '' : card(`<div class="row"><p class="names"><span class="soft">Morgen-Check:</span> ${esc(checkText(S.data.checkin))}</p><button class="link" data-act="check">Ändern</button></div>`));
 
-// Drei Ringe: Erholung (voll = gut), Muskeln (voll = müde), Belastung mit Strich an der Grenze für heute und blass dazu der offene Plan.
-const MUSCLE = { ready: ['erholt', 'green'], partly: ['teilweise müde', 'yellow'], tired: ['müde', 'red'] };
+// Drei Ringe: Erholung (voll = gut), Schlaf (voll = Bedarf erreicht), Belastung mit Strich an der Grenze für heute und blass dazu der offene Plan.
+const SLEPT = { enough: ['genug', 'green'], short: ['etwas kurz', 'yellow'], low: ['zu kurz', 'red'] };
 function gauge({ act, label, value, pct, color, sub, mark = null, plan = null, aria }) {
   const C = 2 * Math.PI * 43, arc = (v, cls) => (v > 0 ? `<circle class="${cls}" cx="50" cy="50" r="43" stroke-dasharray="${(C * Math.min(100, v) / 100).toFixed(1)} ${C.toFixed(1)}"/>` : '');
   return `<button class="gauge ${color}" ${act} aria-label="${esc(aria)}"><span class="dial"><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="43"/>${plan === null ? '' : arc(plan, 'soon')}${arc(pct, 'val')}${mark === null ? '' : `<line class="cap" x1="87" x2="99" y1="50" y2="50" transform="rotate(${(Math.min(100, mark) * 3.6).toFixed(1)} 50 50)"/>`}</svg><b>${value}</b></span><strong>${label}</strong><span class="soft small">${sub}</span></button>`;
 }
 function rings() {
-  const r = S.data.recovery, l = S.data.load, g = l.guide, m = S.data.muscle, has = r.score !== null, [say, tone] = MUSCLE[m?.state] || ['', ''];
+  const r = S.data.recovery, l = S.data.load, g = l.guide, n = S.data.sleep.ring, slept = n?.pct ?? null, has = r.score !== null, [say, tone] = SLEPT[n?.state] || [r.partial ? 'unvollständig' : 'keine Daten', 'plain'];
   const pills = [r.provisional && has ? 'vorläufig' : '', r.estimated ? 'geschätzt' : ''].filter(Boolean).map(p => `<span class="pill">${p}</span>`).join(' ');
   const state = has ? { green: 'gut erholt', yellow: 'teilweise erholt', red: 'wenig erholt' }[r.color] : r.status === 'building' ? 'im Aufbau' : 'keine Daten';
   const cap = g?.limit ?? null, loadSub = cap === null ? (g?.why === 'race' ? 'Wettkampftag' : 'heute') : cap === 0 ? 'heute Pause' : `höchstens ${num(cap)}`;
@@ -271,7 +271,7 @@ function rings() {
   const estimate = ['notWorn', 'notDetected'].includes(r.missing) || r.partial;
   return card(`<div class="stack"><div class="gauges">
     ${gauge({ act: 'data-act="why"', label: 'Erholung', value: has ? r.score : '–', pct: has ? r.score : r.status === 'building' ? r.nights / 5 * 100 : 0, color: r.color || 'plain', sub: state, aria: `Erholung ${has ? `${r.score} von 100` : r.title}. Warum?` })}
-    ${gauge({ act: 'data-area="strength"', label: 'Muskeln', value: m ? m.score : '–', pct: m?.score || 0, color: tone, sub: say, aria: `Müde Muskeln ${m ? `${m.score} von 100, ${say}` : 'unbekannt'}. Mehr in der Analyse` })}
+    ${gauge({ act: 'data-tab="sleep"', label: 'Schlaf', value: slept === null ? '–' : `<span>${slept}<small>%</small></span>`, pct: slept || 0, color: tone, sub: n?.own ? 'eigene Angabe' : say, aria: `Schlaf ${slept === null ? say : `${slept} Prozent deines Bedarfs, ${dur(n.sec)} Stunden, ${say}${n.own ? ', eigene Angabe' : ''}`}. Mehr zum Schlaf` })}
     ${gauge({ act: 'data-act="load"', label: 'Belastung', value: num(l.today), pct: l.today || 0, color: 'plain', sub: loadSub, mark: cap || null, plan: g?.plan ?? null, aria: `Belastung heute ${num(l.today)}${cap === null ? '' : `, höchstens ${num(cap)}`}. Mehr dazu` })}
   </div>${has ? '' : `<p><b>${esc(r.title)}</b></p>`}${pills ? `<p>${pills}</p>` : ''}${r.text ? `<p class="soft small">${esc(r.text)}</p>` : ''}${estimate ? '<button class="link start" data-act="check">Schlaf selbst angeben</button>' : ''}
   ${fits ? `<p class="small line-top">${fits}</p>` : ''}</div>`, 'wide');
@@ -1197,7 +1197,8 @@ const views = {
         <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p>
         <h3>Morgen-Check</h3><p>Fünf Fragen mit je 1 bis 5 Punkten, zusammen höchstens 25. Fragen dieser Art werden bei Sportlern häufig verwendet, wie eng sie mit der Belastung zusammenhängen, ist aber uneinheitlich (Übersicht: doi.org/10.4085/1062-6050-0528.19).</p>
         <h3>Vorschlag für heute</h3><p>Es gibt vier mögliche Anzeichen: HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich (zählen zusammen nur als eines), zwei schlechte Nächte hintereinander, dein Morgen-Check und deutlich mehr Belastung als gewohnt. Eines allein ändert nichts, bei zweien kommt eine leichtere Einheit, ab dreien eine Pause. „Angeschlagen“ reicht für eine leichtere Einheit, „krank“ oder Schmerzen ab Stärke 4 für eine Pause. Diese Grenzen sind eine Annahme. Deine Angaben zu gestern ändern den Plan nicht, sie stehen nur als mögliche Erklärung dabei.</p><p>Training nach mehreren Erholungswerten brachte Freizeitläufern in einer kleinen Studie mehr als ein fester Plan (doi.org/10.1249/MSS.0000000000002968). Nach der HRV allein war der Vorteil klein und nicht gesichert (doi.org/10.1016/j.jsams.2021.04.012).</p>
-        <h3>Muskeln</h3><p>Der Ring in der Übersicht zeigt den Schnitt deiner drei müdesten Muskelgruppen. Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit.</p>
+        <h3>Ring Schlaf</h3><p>Deine letzte Nacht in Prozent deines Schlafbedarfs. Ab 95 % ist es genug, ab 80 % etwas kurz, darunter zu kurz. Hat die Uhr die Nacht nicht oder nur zum Teil gemessen, zählt deine eigene Angabe im Morgen-Check. Wie gut du geschlafen hast, steckt im Erholungswert.</p>
+        <h3>Muskeln</h3><p>Die Muskelgruppen findest du in der Analyse unter „Kraft“. Sie ändern deinen Erholungswert nicht. Jeder Satz ermüdet den Muskel, schwere Sätze mehr. Danach erholt er sich Stunde für Stunde, große Muskeln langsamer als kleine. Dein Morgen-Check zählt mit. Zu einer Kraft-Pause raten müde Muskeln nur, wenn sie vom Krafttraining oder aus deinem Morgen-Check kommen, nicht von Rad, Laufen oder Schwimmen.</p>
         <h3>Krafttraining</h3><p>Der Kalender legt Tag und Dauer fest, die offenen Krafteinheiten einer Woche werden der Reihe nach Ganzkörper A, B und C. Ist die geplante Dauer kürzer, fallen zuerst Sätze und zuletzt Übungen weg. Eine Quick Session unter 25 Minuten zählt nicht als Krafteinheit der Woche. Die Übungen wählt die App nach deiner Ausrüstung, Erfahrung, deinen Schwachstellen und der Zeit bis zum nächsten Hauptwettkampf: über 16 Wochen Grundlage, dann Maximalkraft, ab acht Wochen Erhalt, ab zwei Wochen Tapering, danach zwei Wochen Übergang. Alle vier Wochen wechseln einzelne Übungen. In einem KI-Plan wählt der KI-Coach die Übungen aus derselben Datenbank. Schreibst du etwas zu Beschwerden oder Ergänzungen, prüft eine zweite KI-Anfrage damit die Krafteinheiten. Erkennt sie in deinem Text starke Beschwerden, nimmt dein Server alle Übungen heraus, die diese Stelle belasten. Das sind Annahmen, keine Behandlung. Schaffst du alle Sätze bei einer Anstrengung bis 8, schlägt sie beim nächsten Mal mehr Gewicht vor, bei deutlich weniger Wiederholungen weniger.</p>
         <p>Für die Muskelgruppen zählt jeder Satz: große Muskeln und der Hauptmuskel voll, Helfer halb, Dehnen gar nicht. Diese Regeln sind eine Festlegung dieser App und keine medizinische Bewertung.</p>
         <h3>Schlafbedarf</h3><p>Dein Schnitt der letzten 30 Tage, mindestens 7 und höchstens 9 Stunden.</p>
