@@ -1,7 +1,7 @@
 // Bei jedem Update hochzählen (zusammen mit VERSION in app.js).
-const CACHE = 'formwerk-v43';
+const CACHE = 'formwerk-v44';
 // „index.html“ liegt unter „./“, weil Cloudflare die lange Adresse dorthin umleitet.
-const FILES = ['./', 'style.css', 'app.js', 'builder.js', 'share.js', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2',
+const FILES = ['./', 'style.css', 'app.js', 'builder.js', 'share.js', 'figures.js', 'athletes.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2',
   // Bereich Kraft: geht auch ohne Netz, deshalb mit allen Bildern.
   ...['kraft', 'logic', 'data', 'plan', 'anim', 'anims', 'musclemap'].map(n => `kraft/${n}.js`),
   ...`back_squat band_pulldown band_row bb_rdl bench_press bulgarian cable_row calf_weighted chest_press clamshell copenhagen external_rot glute_bridge goblet ham_slide inverted_row jump_squat kh_press lat_pulldown leg_press monster_walk pistol_box pull_apart pullup pushup rdl row_kh side_leg sl_balance sl_rdl soleus split_squat split_squat_kh squat_bw step_up trapbar ytw`.split(' ').map(n => `kraft/bilder/${n}.webp`)];

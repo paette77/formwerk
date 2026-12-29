@@ -1,5 +1,6 @@
 // Bild einer Einheit zum Teilen, zum Beispiel für Instagram. Entsteht nur auf dem Gerät, nichts davon geht an den Server.
 // Strecke: nur, was der Server liefert, also ohne Start, Ziel und private Orte. Puls ist anfangs aus.
+import { FIGURE, loadFigures, watermark } from './figures.js';
 let X = null;
 export const init = ctx => { X = ctx; };
 
@@ -28,6 +29,7 @@ export function fitRoute(parts, x, y, w, h) {
   return parts.filter(p => p.length > 1).map(p => p.map(q => [ox + (q.lon * k - x0) * s, oy + (-q.lat - y0) * s]));
 }
 
+
 const image = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Dieses Foto lässt sich nicht öffnen. Nimm bitte ein anderes.')); i.src = src; });
 let logo = null;
 const loadLogo = async () => (logo ||= await image('data:image/svg+xml,' + encodeURIComponent(X.LOGO.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1019" height="140" ').replace('currentColor', '#fff'))));
@@ -43,6 +45,7 @@ async function draw() {
   const mine = P, canvas = X.$('#share-img'); if (!mine || !canvas) return;
   const btn = [...X.$('#sheet').querySelectorAll('[data-sh-go]')]; btn.forEach(b => { b.disabled = true; });
   const run = mine.run = (mine.run || 0) + 1, clear = mine.look === 'clear', [W, H] = SIZE[clear ? 'sticker' : mine.format];
+  const athletes = mine.look === 'dark' && mine.on.has('figure') ? await loadFigures() : null;
   await Promise.all([document.fonts.load('800 90px Inter'), document.fonts.load('600 36px Inter'), loadLogo()]);
   if (P !== mine || mine.run !== run) return;
   canvas.width = W; canvas.height = H; canvas.classList.toggle('clear', clear);
@@ -69,7 +72,8 @@ async function draw() {
   const cols = [0, 1, 2, 3, 2][list.length] || 3, rows = Math.ceil(list.length / cols), rowH = cols === 3 ? 150 : 176, w = (W - 2 * M) / cols; let size = 84;
   for (const v of list) do font(800, size); while (c.measureText(v.text).width > w - 28 && (size -= 2) > 36); // alle Werte gleich groß
   let sy = end - lh - 60 - rows * rowH;
-  if (!parts.length && list.length) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke in die Mitte
+  const shown = athletes || mine.look === 'photo' && mine.photo; if (!parts.length && list.length && !shown) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke und Sportler in die Mitte
+  if (athletes) watermark(c, athletes, mine.sport, y + 16, sy - 24, parts.length > 0);
   list.forEach((v, i) => {
     const x = M + (i % cols) * w, ty = sy + Math.floor(i / cols) * rowH; font(800, size);
     c.fillText(v.text, x, ty + 58 + size * 0.86); font(600, 34); c.globalAlpha = 0.8; c.fillText(v.name, x, ty + 42); c.globalAlpha = 1;
@@ -92,8 +96,8 @@ export async function open(t) {
   const { $, esc, openSheet } = X; openSheet('Bild teilen', '<p class="soft small">Bild wird vorbereitet …</p>'); P = null;
   const wait = $('#sheet .panel').lastElementChild, d = t.d || await t.load().catch(() => null); if (!wait.isConnected) return; // inzwischen geschlossen
   const vals = values({ ...t, d }, X), has = !!d?.route?.flat().length, ends = X.S.data.status.privacy?.ends;
-  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
-  const chips = [['title', 'Titel'], ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
+  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(FIGURE[t.sport] ? ['figure'] : []), ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
+  const chips = [['title', 'Titel'], ...(FIGURE[t.sport] ? [['figure', 'Sportler']] : []), ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
   openSheet('Bild teilen', `<div id="share" class="stack"><canvas id="share-img" role="img" aria-label="Vorschau: ${esc(t.name)}${vals.length ? ', ' + vals.map(v => `${v.name} ${esc(v.text)}`).join(', ') : ''}"></canvas>
     ${seg('look', 'Hintergrund', 'dark', [['dark', 'Dunkel'], ['photo', 'Foto'], ['clear', 'Ohne']])}
     <label class="stack" data-sh="photo" hidden><span class="small">Foto auswählen</span><input class="plainfield" type="file" accept="image/*"></label>
