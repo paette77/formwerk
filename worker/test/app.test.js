@@ -112,6 +112,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   await page.goto(HOME); await settle(page);
   for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
     await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
+    if (tab === 'stats') await step(`${tag}: jede Zeile der Woche hat einen Balken`, async () => { assert.ok(await page.locator('[data-pages] .item').count() > 3); assert.equal(await page.locator('[data-pages] .item:not(:has(.bar))').count(), 0); });
     if (tab === 'stats') for (const k of ['endurance', 'strength', 'recovery']) {
       await area(page, k); await inspect(page, `${tag}-stats-${k}`); await page.evaluate(() => document.querySelectorAll('#main details').forEach(d => { d.open = true; })); await inspect(page, `${tag}-stats-${k}-offen`);
       if (k !== 'strength') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${k}-${r}`); }

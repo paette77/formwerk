@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.22.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.22.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -321,7 +321,7 @@ function weekPages() {
   return card(`<div class="pages" data-pages>${pages.map(([title, w]) => `<section class="stack" aria-label="${title}">${weekPage(title, w)}</section>`).join('')}</div>${pages.length > 1 ? `<div class="dots" role="group" aria-label="Woche wählen">${pages.map(([title], i) => `<button type="button" data-page="${i}" aria-label="${title}" aria-pressed="${i === 0}"><i></i></button>`).reverse().join('')}</div>` : ''}`, 'weeks');
 }
 function weekPage(title, w) {
-  const line = (label, text, pct) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${pct === null ? '' : bar(pct)}</div>`;
+  const line = (label, text, pct) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${bar(pct)}</div>`; // ohne Plan oder Ziel bleibt der Balken grau und leer
   const time = (label, s) => line(label, s.plan ? `${dur(s.dur)} von ${dur(s.plan)} h` : `${dur(s.dur)} h`, s.plan ? s.dur / s.plan * 100 : null);
   const count = (label, c, what) => (c.goal || c.done ? line(label, c.goal ? `${c.done} von ${c.goal} ${what}` : `${c.done} ${what}`, c.goal ? c.done / c.goal * 100 : null) : '');
   const by = Object.fromEntries(w.sports.map(s => [s.sport, s])), sport = k => (by[k] ? time(SPORTS[k], by[k]) : '');
@@ -1190,7 +1190,7 @@ const views = {
         <p>In Studien trainieren Ausdauersportler meist zu einem großen Teil locker. Dass 80:20 schneller macht als andere Aufteilungen, ist nicht gesichert. Bei wenigen Stunden pro Woche bringt mehr Intensives ähnlich viel. Die Grenze zwischen locker und intensiv ist aus deinen Leistungswerten geschätzt, nicht gemessen.</p>
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung dieser App. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
-        <h3>Wochenrückblick</h3><p>In der Analyse unter „Woche“ wischst du zwischen dieser und letzter Woche. Fehlt bei einer geplanten Einheit die Dauer, steht dort nur die trainierte Zeit. Schritte zählen bis gestern. Schlaf, HRV und Ruhepuls erscheinen ab vier vollständigen Nächten in der Woche.</p>
+        <h3>Wochenrückblick</h3><p>In der Analyse unter „Woche“ wischst du zwischen dieser und letzter Woche. Ist nichts geplant oder fehlt bei einer geplanten Einheit die Dauer, steht dort nur die trainierte Zeit und der Balken bleibt grau. Schritte zählen bis gestern. Schlaf, HRV und Ruhepuls erscheinen ab vier vollständigen Nächten in der Woche.</p>
         <p>„Gut gelaufen“: mindestens 80 % der geplanten Einheiten trainiert, 75 bis 90 % locker bei 80:20, Wochenziel Kraft erreicht oder im Schnitt mindestens 15 Minuten länger geschlafen. „Darauf kannst du achten“: weniger als 60 % der geplanten Einheiten trainiert, zwei lockere Einheiten zu intensiv, unter 75 % locker, über 30 % mehr Trainingszeit als im Schnitt der drei Wochen davor, mindestens 30 Minuten weniger Schlaf oder eine lange Einheit deutlich gekürzt. Es stehen höchstens je zwei Sätze da. Diese Grenzen sind eine Festlegung dieser App, keine medizinische Bewertung, und ändern nie deinen Plan.</p>
         <h3>Trainingsanalyse</h3><p>Bei einer trainierten Einheit vergleicht der Server Dauer (sonst Strecke) und den lockeren Anteil mit dem Plan. Unter 80 % der geplanten Dauer heißt „kürzer“, unter 60 % „deutlich kürzer“, über 125 % „länger“. Weicht der intensive Anteil um mehr als 20 Prozentpunkte ab, heißt es „intensiver“ oder „lockerer“.</p>
         <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen nach Puls gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Beim Schwimmen zählt mit eingetragener CSS das Tempo statt des Pulses, Pausen sind locker. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>

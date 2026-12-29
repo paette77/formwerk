@@ -111,7 +111,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Die CSS nie als gemessene Grenze bezeichnen: Bei 8 trainierten Schwimmern lag sie über dem Tempo im maximalen Laktat-Gleichgewicht (10.1055/s-2004-821227).
   - Stand 5 der Originaldatei gilt nur fürs Schwimmen (`isRead`), andere Einheiten bleiben bei 4 gültig.
 - Wochenrückblick (seit 1.13), alle Grenzen sind Annahmen und stehen in `review.js` (`LIMITS`). Steht als `review` in `GET /v1/summary`, wird nur aus vorhandenen Daten gerechnet und nicht gespeichert, ändert nie den Plan und geht nie an die KI.
-  - Fehlt einer geplanten Einheit die Dauer, gibt es für die Sportart und die Summe keinen Vergleich. Ausgesetzte Einheiten zählen nicht. Rad ohne Plan zählt nach Fahrten und Wochenziel.
+  - Fehlt einer geplanten Einheit die Dauer, gibt es für die Sportart und die Summe keinen Vergleich. Jede Zeile hat einen Balken, ohne Plan oder Ziel grau und leer (vom Nutzer so gewünscht, 1.22.1). Ausgesetzte Einheiten zählen nicht. Rad ohne Plan zählt nach Fahrten und Wochenziel.
   - Nachtwerte: Schnitt ab 4 vollständigen Nächten. Schritte ohne heute.
   - Höchstens je zwei Sätze („Gut gelaufen“, „Darauf kannst du achten“). In Tapering, Wettkampf- und Erholungswochen keine Sätze zu 80:20 oder gekürzten Einheiten. Nie zum Nachholen auffordern.
   - App: Wischen mit Scroll-Snap in einer Reihe mit `direction: rtl`, damit „Diese Woche“ ohne Zutun zuerst steht. Ohne `review` (älterer Server) zeigt sie die alte Karte.
