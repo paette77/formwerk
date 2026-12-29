@@ -16,6 +16,7 @@ import { EXERCISES, byId } from '../../app/kraft/data.js';
 import { mergeSetup } from '../src/strength.js';
 import { TAU } from '../src/model.js';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as M from '../src/model.js';
 import * as P from '../src/profile.js';
 
@@ -33,6 +34,10 @@ const history = (n = 20) => {
 };
 const rec = (today, n, checks) => M.recovery({ ...history(n), ...(today ? { [T]: today } : {}) }, T, { checks, tz: TZ });
 
+test('App und Server haben dieselbe Versionsnummer', () => {
+  const of = p => /^const VERSION = '([\d.]+)'/m.exec(readFileSync(new URL(p, import.meta.url), 'utf8'))?.[1];
+  assert.ok(of('../src/index.js')); eq(of('../src/index.js'), of('../../app/app.js'));
+});
 test('z in Punkte', () => assert.deepEqual([0, -1, -2, 1].map(z => r(M.zPoints(z))), [71, 43, 18, 89]));
 test('TRIMP in Belastung', () => assert.deepEqual([0, 50, 110, 220, 440].map(t => r(M.loadScore(t))), [0, 20, 39, 63, 86]));
 test('TRIMP Zonen', () => eq(M.trimp({ zones: [600, 1200, 1200, 600, 0] }), 150));

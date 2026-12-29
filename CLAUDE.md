@@ -31,7 +31,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
 - DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern.
-- Bei jedem App-Update `VERSION` in `app/app.js` und `CACHE` in `app/sw.js` erhöhen, bei Server-Updates `VERSION` in `worker/src/index.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
+- Bei jedem Update, egal ob App oder Server, `VERSION` in `app/app.js` und in `worker/src/index.js` gemeinsam auf dieselbe Nummer erhöhen (vom Nutzer so gewünscht, der Modelltest prüft es), dazu `CACHE` in `app/sw.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
 - Ändert sich das Auslesen der Garmin-Daten: `NORM_VERSION` in `worker/src/index.js` erhöhen, dann lädt der Server alles einmal neu.
 - `worker/src/index.js` darf nur `Store` und `default` exportieren, sonst startet Cloudflare nicht.
 - Der kostenlose Plan erlaubt 50 Anfragen nach außen je Aufruf. Der erste Abruf braucht rund 45.
