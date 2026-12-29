@@ -28,6 +28,39 @@ export function fitRoute(parts, x, y, w, h) {
   return parts.filter(p => p.length > 1).map(p => p.map(q => [ox + (q.lon * k - x0) * s, oy + (-q.lat - y0) * s]));
 }
 
+// Schematische Sportler als Wasserzeichen, selbst gezeichnet. Maße: Breite, Höhe. l: Glieder als Kette aus x, y, Dicke. o: Linien, w: ihre Breite.
+const RUN = { size: [180, 200], l: [[[128, 24, 14]], [[122, 40, 7], [112, 56, 14], [104, 84, 13], [96, 110, 14]], [[112, 58, 8], [138, 82, 6], [162, 64, 4.5]], [[108, 58, 8], [76, 76, 6], [82, 106, 4.5]], [[98, 112, 14], [140, 132, 9.5], [131, 176, 5.5], [150, 182, 4]], [[94, 112, 14], [80, 156, 9.5], [38, 166, 5.5], [28, 182, 4]]] };
+const RIDE = { size: [230, 200], w: 5, l: [[[176, 62, 12], [152, 58, 4]], [[162, 72, 7], [146, 76, 13], [118, 80, 14], [92, 96, 14]], [[146, 80, 7.5], [160, 104, 5.5], [190, 99, 4]], [[94, 98, 13], [122, 138, 8.5], [111, 184, 5], [126, 189, 4]], [[94, 98, 13], [136, 112, 8.5], [107, 148, 5], [120, 154, 4]], [[78, 108, 3], [102, 108, 3]], [[152, 108, 3], [192, 103, 3]]],
+  o: [[[92, 110], [108, 170], [48, 160]], [[95, 122], [48, 160]], [[95, 122], [154, 116], [160, 132], [108, 170]], [[152, 108], [160, 132], [182, 160]]], c: [[48, 160, 38, true], [182, 160, 38, false], [108, 170, 9, false]] };
+const SWIM = { size: [210, 170], w: 6, l: [[[158, 74, 13]], [[146, 78, 8], [130, 80, 14], [100, 86, 14], [74, 92, 12]], [[74, 92, 12], [42, 94, 8], [14, 86, 5], [2, 82, 3.5]], [[74, 94, 12], [44, 104, 8], [18, 108, 5], [6, 112, 3.5]], [[130, 76, 8], [140, 34, 6.5], [180, 44, 4.5], [190, 50, 4]], [[128, 86, 8], [148, 112, 6.5], [128, 134, 4.5]]],
+  waves: [142, 160] };
+const LIFT = { size: [200, 220], w: 6, k: 0.86, down: 0.05, l: [[[100, 60, 14]], [[100, 76, 8], [100, 90, 20], [100, 108, 18], [100, 128, 17]], ...[-1, 1].flatMap(s => [[[100 + s * 20, 88, 9], [100 + s * 44, 62, 7], [100 + s * 38, 26, 5]], [[100 + s * 9, 132, 13], [100 + s * 24, 170, 9.5], [100 + s * 26, 208, 6], [100 + s * 36, 213, 4]]])], o: [[[2, 24], [198, 24]]], r: [[14, -6, 10, 60], [28, 2, 8, 44], [176, -6, 10, 60], [164, 2, 8, 44]] };
+const FIGURE = { run: [RUN], ride: [RIDE], swim: [SWIM], strength: [LIFT], multi: [RIDE, RUN] };
+
+// Eine Figur einfarbig zeichnen. Glieder werden zum Ende hin schmaler.
+function figure(c, f) {
+  for (const chain of f.l) chain.forEach(([x, y, r], i) => {
+    c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); if (!i) return;
+    const [a, b, q] = chain[i - 1], n = Math.hypot(x - a, y - b) || 1, dx = (y - b) / n, dy = (a - x) / n;
+    c.beginPath(); c.moveTo(a + dx * q, b + dy * q); c.lineTo(x + dx * r, y + dy * r); c.lineTo(x - dx * r, y - dy * r); c.lineTo(a - dx * q, b - dy * q); c.closePath(); c.fill();
+  });
+  c.lineWidth = f.w || 5; c.lineJoin = c.lineCap = 'round';
+  for (const p of f.o || []) { c.beginPath(); p.forEach(([x, y], i) => (i ? c.lineTo(x, y) : c.moveTo(x, y))); c.stroke(); }
+  for (const [x, y, r, full] of f.c || []) { c.beginPath(); c.arc(x, y, r, 0, 7); c.stroke(); if (full) c.fill(); }
+  for (const [x, y, w, h] of f.r || []) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, 3) : c.rect(x, y, w, h); c.fill(); }
+  for (const y of f.waves || []) { c.beginPath(); for (let x = -10; x <= 220; x += 5) c[x === -10 ? 'moveTo' : 'lineTo'](x, y + 5 * Math.sin((x + y) / 12)); c.stroke(); }
+}
+// Erst deckend auf einer eigenen Fläche, dann zart aufs Bild: So sieht man keine Überlappungen.
+function watermark(c, sport, W, H, story) {
+  const list = FIGURE[sport]; if (!list) return;
+  const layer = document.createElement('canvas'); layer.width = W; layer.height = H; const g = layer.getContext('2d'); g.fillStyle = g.strokeStyle = '#fff';
+  list.forEach((f, i) => {
+    const two = list.length > 1, [w, h] = f.size, s = Math.min((two ? 0.7 : 1.02) * W / w, (two ? 0.36 : 0.62) * H / h) * (f.k || 1), x = two ? (i ? W - w * s - 10 : -20) : W - w * s + (f.k ? -40 : 30), y = (two ? H * (i ? 0.66 : 0.32) : H * ((story ? 0.46 : 0.45) + (f.down || 0))) - h * s / 2;
+    g.setTransform(s, 0, 0, s, x, y); figure(g, f);
+  });
+  c.globalAlpha = 0.09; c.drawImage(layer, 0, 0); c.globalAlpha = 1;
+}
+
 const image = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Dieses Foto lässt sich nicht öffnen. Nimm bitte ein anderes.')); i.src = src; });
 let logo = null;
 const loadLogo = async () => (logo ||= await image('data:image/svg+xml,' + encodeURIComponent(X.LOGO.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1019" height="140" ').replace('currentColor', '#fff'))));
@@ -55,6 +88,7 @@ async function draw() {
       const g = c.createLinearGradient(0, 0, W * 0.4, H); g.addColorStop(0, '#14264f'); g.addColorStop(0.55, '#0a1330'); g.addColorStop(1, '#050913'); c.fillStyle = g; c.fillRect(0, 0, W, H);
       const l = c.createRadialGradient(W * 0.85, H * 0.12, 0, W * 0.85, H * 0.12, W * 0.9); l.addColorStop(0, 'rgba(46,123,255,.38)'); l.addColorStop(1, 'rgba(46,123,255,0)'); c.fillStyle = l; c.fillRect(0, 0, W, H);
     }
+    if (mine.on.has('figure') && mine.look === 'dark') watermark(c, mine.sport, W, H, mine.format === 'story');
   }
   if (clear || mine.look === 'photo') { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 18; }
   // Ränder: In einer Story liegen oben und unten Bedienelemente von Instagram.
@@ -69,7 +103,7 @@ async function draw() {
   const cols = [0, 1, 2, 3, 2][list.length] || 3, rows = Math.ceil(list.length / cols), rowH = cols === 3 ? 150 : 176, w = (W - 2 * M) / cols; let size = 84;
   for (const v of list) do font(800, size); while (c.measureText(v.text).width > w - 28 && (size -= 2) > 36); // alle Werte gleich groß
   let sy = end - lh - 60 - rows * rowH;
-  if (!parts.length && list.length) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke in die Mitte
+  const shown = mine.on.has('figure') && mine.look === 'dark' || mine.look === 'photo' && mine.photo; if (!parts.length && list.length && !shown) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke und Sportler in die Mitte
   list.forEach((v, i) => {
     const x = M + (i % cols) * w, ty = sy + Math.floor(i / cols) * rowH; font(800, size);
     c.fillText(v.text, x, ty + 58 + size * 0.86); font(600, 34); c.globalAlpha = 0.8; c.fillText(v.name, x, ty + 42); c.globalAlpha = 1;
@@ -92,8 +126,8 @@ export async function open(t) {
   const { $, esc, openSheet } = X; openSheet('Bild teilen', '<p class="soft small">Bild wird vorbereitet …</p>'); P = null;
   const wait = $('#sheet .panel').lastElementChild, d = t.d || await t.load().catch(() => null); if (!wait.isConnected) return; // inzwischen geschlossen
   const vals = values({ ...t, d }, X), has = !!d?.route?.flat().length, ends = X.S.data.status.privacy?.ends;
-  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
-  const chips = [['title', 'Titel'], ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
+  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(FIGURE[t.sport] ? ['figure'] : []), ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
+  const chips = [['title', 'Titel'], ...(FIGURE[t.sport] ? [['figure', 'Sportler']] : []), ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
   openSheet('Bild teilen', `<div id="share" class="stack"><canvas id="share-img" role="img" aria-label="Vorschau: ${esc(t.name)}${vals.length ? ', ' + vals.map(v => `${v.name} ${esc(v.text)}`).join(', ') : ''}"></canvas>
     ${seg('look', 'Hintergrund', 'dark', [['dark', 'Dunkel'], ['photo', 'Foto'], ['clear', 'Ohne']])}
     <label class="stack" data-sh="photo" hidden><span class="small">Foto auswählen</span><input class="plainfield" type="file" accept="image/*"></label>
