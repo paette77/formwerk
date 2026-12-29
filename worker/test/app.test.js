@@ -511,7 +511,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   await page.click('#share .seg label:has-text("Beitrag")'); await page.click('#share .chip:has-text("Puls")'); await page.click('#share .chip:has-text("Kalorien")'); await page.fill('#share [name=title]', 'Ein sehr langer Titel für meine Intervalle am See bei schönstem Sonnenschein und Wind'); await shot('beitrag');
   await page.click('#share .seg label:has-text("Foto")'); await page.setInputFiles('#share input[type=file]', { name: 'foto.png', mimeType: 'image/png', buffer: readFileSync(join(OUT, `${tag}-teilen.png`)) }); await shot('foto'); await page.setInputFiles('#share input[type=file]', { name: 'kaputt.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('x') }); await step(`${tag}: kaputtes Foto`, () => page.waitForFunction(() => /lässt sich nicht öffnen/.test(document.querySelector('#share .error').textContent)));
   await page.click('#share .seg label:has-text("Ohne")'); await page.click('#share .chip:has-text("Strecke")'); await shot('ohne'); await step(`${tag}: ohne Hintergrund`, async () => { assert.equal(await page.evaluate(() => document.querySelector('#share-img').getContext('2d').getImageData(3, 3, 1, 1).data[3]), 0); assert.ok(await page.locator('#share [data-sh-go=copy]').isVisible()); assert.ok(!(await page.locator('#share [data-sh=format]').isVisible())); });
-  await step(`${tag}: Bild sichern`, async () => { const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#share [data-sh-go=send]')]); assert.equal(dl.suggestedFilename(), `training-${T}.png`); }); await step(`${tag}: Bild bleibt auf dem Gerät`, async () => assert.deepEqual(asked.filter(u => !/^(data|blob):|share\.js|\.woff2/.test(u)), []));
+  await step(`${tag}: Bild sichern`, async () => { const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#share [data-sh-go=send]')]); assert.equal(dl.suggestedFilename(), `training-${T}.png`); }); await step(`${tag}: Bild bleibt auf dem Gerät`, async () => assert.deepEqual(asked.filter(u => !/^(data|blob):|\/(share|figures)\.js$|\.woff2/.test(u)), []));
   await page.click('#share [data-unit]'); await page.waitForSelector('#route svg', { state: 'attached' }); await step(`${tag}: zurück zur Einheit`, async () => assert.match(await text('#over'), /742 kcal/));
   await step(`${tag}: nichts auf dem Gerät`, async () => assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage }))).includes('\\"lon\\"')));
   await page.click('#sheet [data-act=close]'); await area(page, 'endurance'); await step(`${tag}: lange Einheiten`, () => has(page, /Ausdauer bei langen Einheiten[^]*Rad, 9\. März[^]*\+\d,\d %/)); await inspect(page, `${tag}-analyse`);
@@ -821,7 +821,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 55); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 56); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -857,7 +857,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 55); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 56); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
