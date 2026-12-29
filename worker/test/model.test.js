@@ -144,7 +144,7 @@ test('Empfehlung Reihenfolge', () => {
   eq(R({ rec: {}, sleepShare: 0.8 }).level, 'full'); eq(R({ rec: {}, sleepShare: 0.79 }).level, 'light');
   eq(R({ sleepShare: 0.59 }).level, 'light'); eq(R({ sleepShare: 0.7, prevShares: [1, 0.7] }).level, 'light');
   const one = R({ sleepShare: 0.7, prevShares: [1, 1] }); eq(one.level, 'full'); eq(one.notes.length, 1);
-  eq(R({ ratioHigh: true }).level, 'light'); eq(R({ ratioHigh: true, rec: yellow }).level, 'pause');
+  eq(R({ ratioHigh: true }).level, 'full'); // viel Belastung ist seit 1.21 kein Zeichen schlechter Erholung mehr
   const tired = groups.map((g, i) => (i < 2 ? { ...g, state: 'tired' } : g));
   eq(R({ hoursSinceStrength: 40, groups: tired }).title, 'Kraft-Pause'); eq(R({ hoursSinceStrength: 50, groups: tired }).title, 'Kraft voll');
   eq(R({ daysSinceStrength: 10 }).title, 'Wiedereinstieg');
@@ -283,7 +283,7 @@ test('Formkurve', () => {
 
 // ---------- Anpassung an die Erholung ----------
 const scales = (energy, sleep = 4, muscles = 4, calm = 4, drive = 4) => ({ energy, sleep, muscles, calm, drive });
-const signs = o => M.badSigns({ days: {}, checks: {}, today: T, share: () => 1, ratioHigh: false, ...o }).map(s => s.key);
+const signs = o => M.badSigns({ days: {}, checks: {}, today: T, share: () => 1, ...o }).map(s => s.key);
 test('Anzeichen: Nachtwerte nur im Wochenschnitt', () => {
   const d = {}; for (let i = 0; i < 40; i++) d[M.addDays(T, -i)] = night(60 + (i % 3) * 2, 50 + (i % 2), 8);
   assert.deepEqual(signs({ days: d }), []);
@@ -301,7 +301,7 @@ test('Anzeichen: Schlaf, Gefühl, Belastung', () => {
   for (let i = 1; i <= 13; i++) c[M.addDays(T, -i)] = { scales: scales(4) };
   assert.deepEqual(signs({ checks: c }), []); c[M.addDays(T, -14)] = { scales: scales(4) }; assert.deepEqual(signs({ checks: c }), ['feel']);
   c[T] = { scales: scales(4, 4, 3, 4, 3) }; assert.deepEqual(signs({ checks: c }), []);
-  assert.deepEqual(signs({ ratioHigh: true }), ['load']);
+  assert.deepEqual(signs({ ratioHigh: true }), []);
 });
 test('Stufen', () => {
   const l = (n, c) => A.levelOf(Array(n).fill({}), c);
@@ -477,18 +477,35 @@ test('Ausdauer bei langen Einheiten', () => {
   const many = {}, rise = {}; for (let i = 0; i < 20; i++) { const date = M.addDays('2026-03-01', -i); many[date] = [{ id: 'r' + i, date, type: 'running', dist: 15000, dur: 5400 }, { id: 'b' + i, date, type: 'road_biking', dist: 60000, dur: 7200 }]; rise[`${date}:r${i}`] = d; rise[`${date}:b${i}`] = d; }
   const l = Y.longOnes({ acts: many, pulse: rise, today: '2026-03-10' }); assert.deepEqual(['run', 'ride'].map(k => l.filter(x => x.sport === k).length), [12, 12]);
 });
+// Erfundene Wochen ab einem Montag, f(Woche, Tag) als Faktor. T ist ein Dienstag, Woche 0 ist die laufende.
+const WEEK = [70, 130, 110, 150, 60, 280, 190], LOADSUM = 990, MON = M.mondayOf(T);
+const loads = f => d => { const n = M.diffDays(d, MON), w = Math.floor(n / 7), i = n - 7 * w; return d > T ? 0 : WEEK[i] * f(w, i); };
+const from = { today: T, firstDate: M.addDays(MON, -84) };
+test('Übliche Woche und Rahmen', () => {
+  eq(L.weekFrame({ trimpOf: loads(() => 1), ...from }).trimp, 1.2 * LOADSUM);
+  eq(r(L.weekFrame({ trimpOf: loads(w => (w === -2 ? 0.6 : 1)), ...from }).ref), LOADSUM); // Entlastungswoche drückt nicht
+  eq(r(L.weekFrame({ trimpOf: loads(w => (w === 0 ? 3 : 1)), ...from }).ref), LOADSUM); // die laufende Woche zählt nicht mit
+  eq(L.lastBreak({ trimpOf: loads(() => 1), ...from }), null);
+});
+test('Wiedereinstieg nach einer Pause', () => {
+  const pct = (trimpOf, date) => { const x = L.weekFrame({ trimpOf, ...from, date }); return [x.why, Math.round(x.trimp / LOADSUM * 100), x.week]; };
+  const one = loads((w, i) => (w === -1 ? 0 : 1)); assert.deepEqual(L.lastBreak({ trimpOf: one, ...from }), { days: 7, back: MON, before: M.addDays(MON, -8) });
+  assert.deepEqual([0, 7, 14].map(n => pct(one, M.addDays(MON, n))), [['return', 60, 1], ['return', 80, 2], ['return', 100, 3]].map((x, i) => x)); eq(L.weekFrame({ trimpOf: one, ...from, date: M.addDays(MON, 21) }).why, 'week');
+  assert.deepEqual(pct(loads(w => (w === -1 || w === -2 ? 0 : 1)), MON), ['return', 50, 1]); assert.deepEqual(pct(loads(w => (w < 0 && w > -5 ? 0 : 1)), MON), ['return', 40, 1]);
+  const still = loads(w => (w >= -1 ? 0 : 1)); eq(L.lastBreak({ trimpOf: still, ...from }).back, T); assert.deepEqual(pct(still, T), ['return', 60, 1]); // Pause läuft noch
+  // Nur Schritte sind kein Training, sechs Tage keine Pause
+  const steps = d => 30; eq(L.lastBreak({ trimpOf: d => one(d) + 30, everyday: steps, ...from }).days, 7); eq(L.lastBreak({ trimpOf: loads((w, i) => (w === -1 && i < 6 ? 0 : 1)), ...from }), null);
+  // Kein Fehlalarm danach: vier normale Wochen nach dem Wiedereinstieg gilt wieder der übliche Rahmen
+  eq(r(L.weekFrame({ trimpOf: loads(w => (w === -5 ? 0 : 1)), ...from }).trimp), 1.2 * LOADSUM);
+  const x = L.dayLimit({ trimpOf: one, ...from }); eq(x.why, 'return'); eq(r(x.trimp), r(0.6 * LOADSUM / 3));
+});
 test('Tagesgrenze', () => {
-  const week = [10, 150, 190, 110, 130, 430, 260], flat = f => d => { const i = M.diffDays(T, d); return i < 1 ? 0 : week[(28 - i) % 7 < 0 ? (28 - i) % 7 + 7 : (28 - i) % 7] * f(i); }, first = M.addDays(T, -60);
-  const lim = (f, level = 0) => L.dayLimit({ trimpOf: flat(f), today: T, firstDate: first, level }), one = lim(() => 1);
-  const sum = week.reduce((a, b) => a + b), last6 = sum - week[0]; eq(r(one.trimp), r(Math.min(1.3 * sum - last6, 473))); assert.ok(['week', 'day'].includes(one.why));
-  // Nach einer harten Woche sinkt die Grenze, nach einer leichten gilt der härteste Tag
-  const hard = lim(i => (i < 7 ? 1.4 : 1)); assert.ok(hard.trimp < one.trimp); eq(hard.why, 'week'); eq(lim(i => (i < 7 ? 0.4 : 1)).why, 'day');
-  // Erholung: zwei Anzeichen etwa halber Trainingstag, drei nur sehr locker, krank nichts
-  const light = lim(() => 1, 2); eq(light.why, 'light'); eq(r(light.trimp), r(0.5 * (sum - 10) / 6)); assert.deepEqual([lim(() => 1, 3).trimp, lim(() => 1, 4).trimp, lim(() => 1, 4).why], [40, 0, 'stop']); eq(lim(() => 1, 1).trimp, one.trimp);
-  eq(lim(i => (i < 7 ? 4 : 1)).trimp, 40); // nie unter den Alltag
-  assert.deepEqual(L.dayLimit({ trimpOf: flat(() => 1), today: T, firstDate: M.addDays(T, -20) }), { trimp: null, why: 'data', wait: 8 }); eq(L.dayLimit({ trimpOf: () => 5, today: T, firstDate: first }).why, 'little'); eq(L.dayLimit({ trimpOf: () => 0, today: T }).why, 'data');
-  // Was heute schon trainiert ist, verschiebt die Grenze nicht
-  eq(L.dayLimit({ trimpOf: d => (d === T ? 900 : flat(() => 1)(d)), today: T, firstDate: first }).trimp, one.trimp);
+  const lim = (f, more = {}) => L.dayLimit({ trimpOf: loads(f), ...from, ...more }), one = lim(() => 1), last6 = LOADSUM - WEEK[1];
+  eq(r(one.trimp), r(Math.min(1.2 * LOADSUM - last6, 308))); eq(one.why, 'day'); eq(lim(w => (w === -1 ? 1.4 : 1)).why, 'week');
+  const light = lim(() => 1, { level: 2 }); eq(light.why, 'light'); assert.ok(Math.abs(light.trimp - LOADSUM / 14) < 3); assert.deepEqual([lim(() => 1, { level: 3 }).trimp, lim(() => 1, { level: 4 }).trimp, lim(() => 1, { level: 4 }).why], [40, 0, 'stop']); eq(lim(() => 1, { level: 1 }).trimp, one.trimp);
+  assert.deepEqual(lim(() => 1, { sick: true }), { trimp: 90, why: 'sick' }); eq(lim(w => (w === -1 ? 4 : 1)).trimp, 40); // nie unter den Alltag
+  assert.deepEqual(lim(() => 1, { firstDate: M.addDays(T, -20) }), { trimp: null, why: 'data', wait: 8 }); eq(L.dayLimit({ trimpOf: () => 5, ...from }).why, 'little'); eq(L.dayLimit({ trimpOf: () => 0, today: T }).why, 'data');
+  eq(L.dayLimit({ trimpOf: d => (d === T ? 900 : loads(() => 1)(d)), ...from }).trimp, one.trimp); // heute verschiebt die Grenze nicht
 });
 const rideStep = (part, seconds, zone, repeat = 1, rest = 0, meters = 0) => ({ part, sport: 'ride', repeat, seconds, meters, zone, rest, text: '' });
 test('Geplante Belastung schätzen', () => {
@@ -516,10 +533,37 @@ test('Zu viel für heute: kürzer, lockerer, verschieben', () => {
   // Übernehmen und zurück
   const p = A.applyOption(hard, { ...run([hard], 200).units[0].options[0] }, { today: T, level: 2, reasons: ['x'], at: 1 }); assert.deepEqual([p.adapt.kind, p.orig.dur], ['cut', 7200]); assert.deepEqual(A.restore(p, T), hard);
 });
+test('Vorschau und Vorschläge für die nächsten Tage', () => {
+  const est = L.estimator({ acts: {}, hr: {}, cal: [], today: T }), day = n => M.addDays(T, n), z2 = (id, n, min, more = {}) => ({ id, date: day(n), sport: 'ride', name: id, dur: min * 60, steps: [rideStep('main', min * 60, 2)], ...more });
+  const go = (plans, { f = () => 1, level = 0, signs = [], races = [], acts = {} } = {}) => {
+    const g = L.guide({ trimpOf: loads(f), ...from, level, race: false, open: plans.filter(p => p.date === T), plans, races, acts, estimate: est });
+    return { g: g.out, a: A.adaptPlan({ signs, check: null, plans, week: { days: [{ date: T, units: [], planned: plans.filter(p => p.date === T) }] }, today: T, races, estimate: est, load: { ...g.calc, why: g.out.why } }) };
+  };
+  const usual = [z2('mi', 1, 55), z2('do', 2, 75), z2('fr', 3, 30), z2('sa', 4, 140), z2('so', 5, 95)]; let x = go(usual);
+  assert.deepEqual([x.g.week.state, x.g.week.status, x.g.week.back, x.g.week.frame, x.a.week], ['ok', 'ok', null, 120, []]); assert.ok(Math.abs(x.g.week.plan - 100) < 3); eq(x.g.week.done, 20);
+  // Zu viel: ein Vorschlag, die größte Einheit, danach passt die Woche
+  const more = usual.map(p => (p.id === 'sa' ? z2('sa', 4, 330) : p)); x = go(more); eq(x.g.week.state, 'over'); eq(x.g.week.status, 'much'); eq(x.a.week.length, 1); const u = x.a.week[0]; assert.deepEqual([u.id, u.cause, u.options[0].action], ['sa', 'week', 'cut']); assert.match(u.reasons[0], /In den 7 Tagen bis Samstag kämen etwa 1\d\d % deiner üblichen Woche zusammen, dein Rahmen liegt bei 120 %/);
+  x = go(more.map(p => (p.id === 'sa' ? { ...p, ...u.options[0].unit } : p))); assert.ok(x.g.week.state !== 'over'); eq(x.a.week.length, 0);
+  eq(go(more.map(p => (p.id === 'sa' ? { ...p, adapt: { kind: 'keep', date: T, level: 2 } } : p))).a.week.length, 0); // „Wie geplant“ gilt
+  const race = go(more, { races: [{ date: day(4) }] }).a.week; assert.ok(race.every(v => v.id !== 'sa'));
+  // Viel Belastung und wenig erholt: Intensives der nächsten zwei Tage lockerer
+  const hard = { ...z2('hart', 1, 60), steps: [rideStep('main', 600, 4, 4, 180)] }, two = [{ key: 'a', text: 'A' }, { key: 'b', text: 'B' }]; x = go([hard, ...more.slice(1)], { level: 2, signs: two }); eq(x.g.week.status, 'both'); assert.deepEqual(x.a.week.map(v => [v.id, v.options.map(o => o.action).join()]), [['hart', 'light']]); assert.ok(x.a.week[0].options[0].unit.steps.every(s => s.zone <= 2));
+  // Nach einer Pause
+  x = go(usual, { f: w => (w === -1 ? 0 : 1) }); assert.deepEqual(x.g.week.back, { days: 7, week: 1, weeks: 3 }); eq(x.g.week.frame, 60); assert.match(x.a.week[0].reasons[0], /Pause von 7 Tagen/);
+  // Zwei intensive Tage hintereinander sind nur ein Hinweis
+  x = go([hard, { ...hard, id: 'h2', date: day(2) }]); assert.deepEqual([x.g.week.pairs, x.a.week], [[day(2)], []]); assert.deepEqual(go([hard], { acts: { [T]: [{ type: 'cycling', zones: [0, 0, 0, 900, 0] }] } }).g.week.pairs, [day(1)]);
+  // Zu langer Lauf an einem der nächsten Tage
+  const acts = { [day(-5)]: [{ type: 'running', dist: 10000, dur: 3600 }] }, run = { id: 'lauf', date: day(2), sport: 'run', name: 'Lang', dist: 14000, dur: 4800 }; x = go([run], { acts }); eq(x.a.week[0].id, 'lauf'); assert.ok(x.a.week[0].options[0].unit.dist <= 11000);
+  // Entwurf der KI: nur Hinweise
+  const d = o => L.draftLoad({ units: more, own: [], monday: MON, trimpOf: loads(() => 1), ...from, acts: {}, estimate: est, ...o }); assert.match(d({})[0], /käme die Woche auf etwa 1\d\d % deiner üblichen Woche, dein Rahmen liegt bei 120 %/); assert.deepEqual(d({ units: usual }), []);
+  assert.match(d({ units: [hard, { ...hard, date: day(2) }] })[0], /Mittwoch und Donnerstag: zwei intensive Tage hintereinander/); assert.match(d({ units: usual, trimpOf: loads(w => (w === -1 ? 0 : 1)) })[0], /Nach deiner Pause von 7 Tagen/);
+  assert.deepEqual(d({ units: usual.map(p => ({ ...p, date: M.addDays(p.date, 7) })), monday: M.addDays(MON, 7) }), []);
+});
 test('Langer Lauf gegen die letzten 30 Tage', () => {
   const acts = { [M.addDays(T, -5)]: [{ type: 'running', dist: 10000, dur: 3600 }], [M.addDays(T, -40)]: [{ type: 'running', dist: 20000, dur: 7200 }] }, f = (p, a = acts) => L.longRun({ plans: [{ id: 'x', sport: 'run', ...p }], acts: a, today: T });
   eq(f({ dist: 11000 }), null); assert.deepEqual(f({ dist: 12000 }), { id: 'x', by: 'dist', plan: 12000, longest: 10000 }); eq(f({ dur: 4500 }).by, 'dur'); eq(f({ dist: 12000 }, {}), null); eq(f({ sport: 'ride', dist: 90000 }), null);
   eq(f({ sport: 'multi', steps: [rideStep('main', 3600, 2), { ...rideStep('main', 4200, 2), sport: 'run' }] }).plan, 4200);
+  const lang = { id: 'x', date: T, sport: 'run', name: 'Lang', dist: 14000, dur: 4800 }, a1 = A.adaptPlan({ signs: [], check: null, plans: [lang], week: { days: [{ date: T, units: [], planned: [lang] }] }, today: T, load: { cap: null, units: {}, run: f({ dist: 14000 }) } }); assert.deepEqual([a1.units[0].options[0].action, a1.notes.length], ['cut', 0]); assert.ok(a1.units[0].options[0].unit.dist <= 11000);
   const out = A.adaptPlan({ signs: [], check: null, plans: [], week: null, today: T, load: { cap: null, units: {}, run: f({ dist: 12000 }) } }); assert.match(out.notes[0], /12,0 km mehr als 10 % länger.*10,0 km/);
 });
 test('Intervalle finden', () => {

@@ -16,7 +16,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.20.0';
+const VERSION = '1.21.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -580,7 +580,8 @@ export class Store {
   }
 
   // ---------- Ausgabe ----------
-  async summary() {
+  // draft: Entwurf der KI, dann rechnet der Server auch die Hinweise zur Belastung.
+  async summary(draft = null) {
     const now = this.now(), today = this.today(), from = addDays(today, -SHOW_DAYS);
     const [days, acts, checks, weights, sess, plans, races, targets, settings, hr, meta, profile, ratings, goal, pulse, puls, privat, bikes, rides, kraft] = await Promise.all([
       this.listAll('d:', from), this.listAll('a:', from), this.listAll('c:', from), this.listAll('w:', from),
@@ -590,7 +591,7 @@ export class Store {
     await this.filesSoon(files);
     const sessions = Object.values(sess).filter(s => s.date >= from);
     const synced = Math.max(0, ...Object.values(days).map(d => d.syncedUntil || 0)) || null;
-    const built = buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, now, tz: this.tz });
+    const built = buildSummary({ days, acts, sessions, plans: Object.values(plans), races: Object.values(races), targets: Object.fromEntries(Object.values(targets).map(t => [t.monday, t.hours])), checks, weights, settings, hr, profile, ratings, pulse, bikes: bikes || [], rides, style: goal?.style, draft, now, tz: this.tz });
     const mine = openAi(built.calendar, today);
     return {
       ...built,
@@ -679,7 +680,7 @@ export class Store {
       if (plan.date < today) throw new BadRequest('Vergangene Einheiten lassen sich nicht zurücksetzen.');
       next = restore(plan, today);
     } else {
-      const u = (await this.summary()).adapt.units.find(x => x.id === id);
+      const { units, week } = (await this.summary()).adapt, u = [...units, ...week].find(x => x.id === id);
       const found = b.action === 'keep' && u?.options.length ? { action: 'keep' } : u?.options.find(o => o.action === b.action);
       if (!found) throw new BadRequest('Dieser Vorschlag gilt nicht mehr. Bitte lade neu.');
       const option = found.unit ? { ...found, unit: { ...found.unit, ...(found.unit.steps ? { steps: cleanSteps(found.unit.steps, found.unit.sport) } : {}) } } : found;
@@ -878,7 +879,7 @@ export class Store {
     const race = summary.season.races.find(r => r.id === (season?.race ?? summary.season.main));
     const past = summary.calendar.filter(w => w.monday < mondayOf(today)).slice(-4);
     const perSport = w => Object.fromEntries([...AI_SPORTS, ...(w.sums.multi.n ? ['multi'] : [])].map(s => [s, { einheiten: w.sums[s].n, minuten: Math.round(w.sums[s].dur / 60), meter: Math.round(w.sums[s].dist) }]));
-    const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai && !p.off).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist })));
+    const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai && !p.off).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist, ...(p.steps ? { steps: p.steps } : {}) })));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: goal.time, 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong,
       ...(goal.style === '8020' ? { trainingsprinzip: '80:20' } : {}),
@@ -950,10 +951,10 @@ export class Store {
   }
   // Für die App: mit eigenen Werten zu jeder Zone und Hinweisen, wo der Entwurf vom Profil abweicht.
   async draftView({ own = [], units = [], phase = null, notes = [], focus = null, ...d }) {
-    const share = intensity(units);
+    const share = intensity(units), load = d.state === 'ready' ? (await this.summary({ units, own, monday: d.monday })).draftLoad : [];
     const profile = await this.db.get('profile'), z = zones(profile?.perf);
     const dates = Array.from({ length: 7 }, (_, i) => addDays(d.monday, i)).filter(x => x >= localDate(d.at, this.tz));
-    return { ...d, coach: !!focus, focus: spotNames(focus || []), units: units.map(u => withTargets(u, z)), intensity: share, hints: d.state !== 'ready' ? [] : [...notes, ...draftHints({ units, own, time: profile?.time, dates }), ...styleHints(d.style, share, phase)] };
+    return { ...d, coach: !!focus, focus: spotNames(focus || []), units: units.map(u => withTargets(u, z)), intensity: share, hints: d.state !== 'ready' ? [] : [...notes, ...load, ...draftHints({ units, own, time: profile?.time, dates }), ...styleHints(d.style, share, phase)] };
   }
 
   // Geschätzte KI-Kosten je Monat in US-Dollar, höchstens 24 Monate.

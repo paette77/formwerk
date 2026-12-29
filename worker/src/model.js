@@ -2,7 +2,7 @@
 import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
 import { adaptPlan, levelOf } from './adapt.js';
-import { estimator, guide } from './load.js';
+import { draftLoad, estimator, guide } from './load.js';
 import { addChecks, analysisHints, balance, habits, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
 import { review } from './review.js';
 
@@ -326,8 +326,8 @@ export function nightTrend(days, today, checks = {}) {
   if (rhr.length >= 4 && base.rhr?.n >= 10) z.push([1, (base.rhr.mean - median(rhr)) / base.rhr.sd]);
   return z.length ? z.reduce((s, [w, v]) => s + w * v, 0) / z.reduce((s, [w]) => s + w, 0) : null;
 }
-// Vier mögliche Anzeichen. Nachtwerte zählen zusammen nur als eines.
-export function badSigns({ days, checks = {}, today, share, ratioHigh }) {
+// Drei mögliche Anzeichen. Nachtwerte zählen zusammen nur als eines. Viel Belastung ist eine Ursache und seit 1.21 kein Anzeichen mehr.
+export function badSigns({ days, checks = {}, today, share }) {
   const out = [], c = checks[today], add = (key, text) => out.push({ key, text });
   const trend = nightTrend(days, today, checks);
   if (trend !== null && trend <= SIGN_Z) add('night', 'HRV und Ruhepuls in den letzten 7 Tagen meist schlechter als üblich');
@@ -337,7 +337,6 @@ export function badSigns({ days, checks = {}, today, share, ratioHigh }) {
   for (let i = 1; i <= 60; i++) { const old = checks[addDays(today, -i)], v = checkScore(old); if (v !== null && !old.sick) before.push(v); }
   if (c?.scales ? c.scales.energy <= 2 : c?.feel === 1) add('feel', 'Du hast heute wenig Energie');
   else if (score !== null && before.length >= 14 && score <= mean(before) - Math.max(3, sd(before))) add('feel', 'Dein Morgen-Check liegt deutlich unter deinem Schnitt');
-  if (ratioHigh) add('load', 'In den letzten 7 Tagen deutlich mehr Belastung als gewohnt');
   return out;
 }
 
@@ -440,7 +439,7 @@ export function sleepRing({ day, base, est = null }) {
 
 // ---------- Empfehlung ----------
 export function recommend(x) {
-  const { check = null, rec, groups, strained = groups, sleepShare, prevShares = [], ratioHigh, strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
+  const { check = null, rec, groups, strained = groups, sleepShare, prevShares = [], strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
   const notes = [];
   const good = groups.filter(g => g.state === 'ready' && g.pain < 2).map(g => g.label);
   const tired = groups.filter(g => g.state === 'tired').map(g => g.label);
@@ -459,7 +458,6 @@ export function recommend(x) {
     if (sleepShare < 0.6 || prevShares.some(s => isNum(s) && s < 0.75)) reasons.push('zu wenig Schlaf');
     else notes.push('Kurze Nacht: heute früher ins Bett.');
   }
-  if (ratioHigh) reasons.push('deutlich mehr Belastung als gewohnt');
   if (reasons.length) lower();
   const why = reasons.length ? ` Grund: ${reasons.join(' und ')}.` : '';
 
@@ -677,7 +675,7 @@ export function season({ races = [], targets = {}, cal, today, time = null }) {
 // ---------- Alles zusammen ----------
 export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, aiBudget: null }; // aiBudget: Grenze für KI-Kosten im Monat in US-Dollar, null = keine
 
-export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, bikes = [], rides: chosenBikes = {}, style = '', now, tz }) {
+export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, bikes = [], rides: chosenBikes = {}, style = '', draft = null, now, tz }) {
   const today = localDate(now, tz);
   // Belastung und Analyse zählen nach den Pulszonen im Profil, sobald die Originaldatei gelesen ist.
   const z = zones(profile?.perf), acts = ownZones(watchActs, pulse, z);
@@ -725,7 +723,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
 
   const recommendation = recommend({
     check, rec, groups, strained, sleepShare: share(today), prevShares: [share(addDays(today, -1)), share(addDays(today, -2))],
-    ratioHigh: high, strengthToday: strengthDates.has(today),
+    strengthToday: strengthDates.has(today),
     hoursSinceStrength: strength.length ? (now - strength[0].end) / 3600000 : null,
     daysSinceStrength: daysSince, recentPain, week: week.strength,
   });
@@ -755,12 +753,14 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     const d = days[date];
     return hasSleep(d) && !isPartialNight(d, baseline(days, date, checks)) ? { sleep: d.sleep.total, hrv: d.hrv ?? null, rhr: d.rhr ?? null } : null;
   };
-  // Belastungssteuerung: Das Anzeichen „mehr Belastung“ zählt hier nicht, die letzten Tage stecken schon in der Grenze.
-  const signs = badSigns({ days, checks, today, share, ratioHigh: high }), estimate = estimator({ acts, hr, cal, today });
-  const openToday = new Set((cal.flatMap(w => w.days).find(d => d.date === today)?.planned || []).filter(p => !p.off).map(p => p.id));
-  const steer = guide({ trimpOf, today, firstDate, level: levelOf(signs.filter(s => s.key !== 'load'), check), race: races.some(r => r.date === today), open: plans.filter(p => openToday.has(p.id)), acts, estimate });
+  // Belastungssteuerung: Grenze für heute und Rahmen für die nächsten Tage.
+  const signs = badSigns({ days, checks, today, share }), estimate = estimator({ acts, hr, cal, today });
+  const openIds = new Set(cal.flatMap(w => w.days).filter(d => d.date >= today).flatMap(d => d.planned).filter(p => !p.off).map(p => p.id)), open = plans.filter(p => openIds.has(p.id));
+  const everyday = d => stepsTrimp(days[d]?.steps), sick = [1, 2].some(i => checks[addDays(today, -i)]?.sick);
+  const steer = guide({ trimpOf, everyday, today, firstDate, level: levelOf(signs, check), race: races.some(r => r.date === today), open: open.filter(p => p.date === today), plans: open, races, acts, estimate, sick });
   return {
     today,
+    ...(draft ? { draftLoad: draftLoad({ ...draft, trimpOf, everyday, today, firstDate, acts, estimate, races }) } : {}),
     adapt: adaptPlan({
       load: { ...steer.calc, why: steer.out.why }, estimate, signs, check, recommendation, plans, week: cal.find(w => w.monday === monday),
       today, time: profile?.time, races, zones: z, painLabels: Object.fromEntries(Object.entries(PAIN).map(([k, p]) => [k, p.label])),
