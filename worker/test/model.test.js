@@ -503,9 +503,16 @@ test('Tagesgrenze', () => {
   const lim = (f, more = {}) => L.dayLimit({ trimpOf: loads(f), ...from, ...more }), one = lim(() => 1), last6 = LOADSUM - WEEK[1];
   eq(r(one.trimp), r(Math.min(1.2 * LOADSUM - last6, 308))); eq(one.why, 'day'); eq(lim(w => (w === -1 ? 1.4 : 1)).why, 'week');
   const light = lim(() => 1, { level: 2 }); eq(light.why, 'light'); assert.ok(Math.abs(light.trimp - LOADSUM / 14) < 3); assert.deepEqual([lim(() => 1, { level: 3 }).trimp, lim(() => 1, { level: 4 }).trimp, lim(() => 1, { level: 4 }).why], [40, 0, 'stop']); eq(lim(() => 1, { level: 1 }).trimp, one.trimp);
-  assert.deepEqual(lim(() => 1, { sick: true }), { trimp: 90, why: 'sick' }); eq(lim(w => (w === -1 ? 4 : 1)).trimp, 40); // nie unter den Alltag
+  { const x = lim(() => 1, { sick: true }); assert.deepEqual([x.trimp, x.why], [90, 'sick']); } eq(lim(w => (w === -1 ? 4 : 1)).trimp, 40); // nie unter den Alltag
   assert.deepEqual(lim(() => 1, { firstDate: M.addDays(T, -20) }), { trimp: null, why: 'data', wait: 8 }); eq(L.dayLimit({ trimpOf: () => 5, ...from }).why, 'little'); eq(L.dayLimit({ trimpOf: () => 0, today: T }).why, 'data');
   eq(L.dayLimit({ trimpOf: d => (d === T ? 900 : loads(() => 1)(d)), ...from }).trimp, one.trimp); // heute verschiebt die Grenze nicht
+});
+test('Bereich für heute nach der Erholung', () => {
+  const f = (color, w = () => 1, more = {}) => { const x = L.dayLimit({ trimpOf: loads(w), ...from, color, ...more }); return { cap: r(x.trimp), why: x.why, lo: x.range && r(x.range.lo), hi: x.range && r(x.range.hi) }; };
+  assert.deepEqual(f('green'), { cap: 308, why: 'day', lo: 130, hi: 308 }); assert.deepEqual(f('yellow'), { cap: 308, why: 'day', lo: 70, hi: 190 }); // Gelb senkt nur den Bereich, nicht die Grenze
+  assert.deepEqual(f('red'), { cap: 70, why: 'red', lo: 0, hi: 70 }); eq(f(null).lo, null); eq(f('green', () => 1, { level: 3 }).hi, 40); eq(f('green', () => 1, { level: 3 }).lo, 0);
+  const back = f('green', (w, i) => (w === -1 ? 0 : 1)); assert.deepEqual([back.why, back.lo, back.hi], ['return', 0, back.cap]); // gut erholt nach einer Pause heißt nicht volle Belastung
+  const g = (n, color) => L.guide({ trimpOf: loads(() => 1), ...from, level: 0, race: false, color, acts: {}, open: [{ id: 'a', date: T, sport: 'ride', dur: n * 60 }], estimate: p => p.dur / 30 }).out; assert.deepEqual([g(30, 'yellow').above, g(80, 'yellow').above, g(80, 'yellow').state, g(80, 'green').above], [false, true, 'ok', false]);
 });
 const rideStep = (part, seconds, zone, repeat = 1, rest = 0, meters = 0) => ({ part, sport: 'ride', repeat, seconds, meters, zone, rest, text: '' });
 test('Geplante Belastung schätzen', () => {
@@ -541,6 +548,7 @@ test('Vorschau und Vorschläge für die nächsten Tage', () => {
   };
   const usual = [z2('mi', 1, 55), z2('do', 2, 75), z2('fr', 3, 30), z2('sa', 4, 140), z2('so', 5, 95)]; let x = go(usual);
   assert.deepEqual([x.g.week.state, x.g.week.status, x.g.week.back, x.g.week.frame, x.a.week], ['ok', 'ok', null, 120, []]); assert.ok(Math.abs(x.g.week.plan - 100) < 3); eq(x.g.week.done, 20);
+  const bare = go([], { f: w => (w === -1 ? 2 : 1) }); assert.deepEqual([bare.g.week.status, bare.a.week], ['ok', []]); // ohne Plan gibt es nichts zu ändern
   // Zu viel: ein Vorschlag, die größte Einheit, danach passt die Woche
   const more = usual.map(p => (p.id === 'sa' ? z2('sa', 4, 330) : p)); x = go(more); eq(x.g.week.state, 'over'); eq(x.g.week.status, 'much'); eq(x.a.week.length, 1); const u = x.a.week[0]; assert.deepEqual([u.id, u.cause, u.options[0].action], ['sa', 'week', 'cut']); assert.match(u.reasons[0], /In den 7 Tagen bis Samstag kämen etwa 1\d\d % deiner üblichen Woche zusammen, dein Rahmen liegt bei 120 %/);
   x = go(more.map(p => (p.id === 'sa' ? { ...p, ...u.options[0].unit } : p))); assert.ok(x.g.week.state !== 'over'); eq(x.a.week.length, 0);

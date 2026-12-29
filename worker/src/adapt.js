@@ -184,7 +184,7 @@ function overload({ mine, units, load, planned, estimate, add, move }) {
 }
 const LOAD_WHY = {
   week: 'Mit den letzten 6 Tagen käme deutlich mehr zusammen als in deinen üblichen Wochen', return: 'Nach deiner Trainingspause steigt die Grenze Woche für Woche wieder an', sick: 'Du warst gerade noch krank gemeldet, deshalb gilt die Grenze für lockere 45 Minuten', day: 'Es wäre deutlich mehr als an deinem härtesten Tag der letzten 30 Tage',
-  light: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute niedriger', rest: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute sehr niedrig',
+  light: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute niedriger', red: 'Deine Erholung ist heute rot, deshalb gilt die Grenze für einen leichteren Trainingstag', rest: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute sehr niedrig',
 };
 
 // Ändert eine gespeicherte Einheit. Das Original bleibt unter „orig“, bis der Nutzer zurückgeht.

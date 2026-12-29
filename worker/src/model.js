@@ -757,7 +757,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   const signs = badSigns({ days, checks, today, share }), estimate = estimator({ acts, hr, cal, today });
   const openIds = new Set(cal.flatMap(w => w.days).filter(d => d.date >= today).flatMap(d => d.planned).filter(p => !p.off).map(p => p.id)), open = plans.filter(p => openIds.has(p.id));
   const everyday = d => stepsTrimp(days[d]?.steps), sick = [1, 2].some(i => checks[addDays(today, -i)]?.sick);
-  const steer = guide({ trimpOf, everyday, today, firstDate, level: levelOf(signs, check), race: races.some(r => r.date === today), open: open.filter(p => p.date === today), plans: open, races, acts, estimate, sick });
+  const steer = guide({ trimpOf, everyday, today, firstDate, level: levelOf(signs, check), race: races.some(r => r.date === today), open: open.filter(p => p.date === today), plans: open, races, acts, estimate, sick, color: rec.color });
   return {
     today,
     ...(draft ? { draftLoad: draftLoad({ ...draft, trimpOf, everyday, today, firstDate, acts, estimate, races }) } : {}),

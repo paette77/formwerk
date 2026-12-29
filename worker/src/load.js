@@ -11,10 +11,11 @@ export const LIMITS = {
   sick: 90, // die ersten zwei Tage nach einer Krankmeldung, etwa 45 Minuten locker
   day: 1.1, // höchstens so viel wie der härteste Tag der letzten 30 Tage
   light: 0.5, // zwei Anzeichen: Anteil eines üblichen Trainingstags
-  floor: 40, // TRIMP, etwa 20 Minuten locker und Alltag: darunter sinkt die Grenze nur bei Krankheit und starken Schmerzen
+  floor: 40, // je Tag, siebenmal so viel auch als kleinster Rahmen einer Woche. TRIMP, etwa 20 Minuten locker und Alltag: darunter sinkt die Grenze nur bei Krankheit und starken Schmerzen
   slack: 1.1, // erst darüber gibt es einen Vorschlag, die Schätzung ist nicht genauer
   run: 1.1, // Lauf länger als der längste der letzten 30 Tage
 };
+const part = (a, q) => { const s = [...a].sort((x, y) => x - y), i = (s.length - 1) * q, l = Math.floor(i); return s[l] + (s[Math.min(l + 1, s.length - 1)] - s[l]) * (i - l); }; // Anteil q der Werte liegt darunter
 const RATE = { swim: 2, ride: 2, run: 2.5, multi: 2.5, strength: 1.5, other: 1.5 }; // TRIMP je Minute ohne eigene Werte
 const median = a => { const s = [...a].sort((x, y) => x - y), h = s.length >> 1; return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2; };
 const five = sec => Math.max(300, Math.round(sec / 300) * 300);
@@ -49,14 +50,14 @@ export function weekFrame({ trimpOf, everyday, today, firstDate, date = today })
   const rest = lastBreak({ trimpOf, everyday, today, firstDate });
   if (rest) {
     const ref = usualWeek({ trimpOf, end: rest.before, firstDate, least: 2 }), plan = stepsAfter(rest.days), k = Math.floor(diffDays(date, rest.back) / 7);
-    if (ref > 0 && k < plan.length) return { trimp: ref * plan[k], ref, why: 'return', week: k + 1, weeks: plan.length, days: rest.days };
+    if (ref > 0 && k < plan.length) return { trimp: Math.max(7 * LIMITS.floor, ref * plan[k]), ref, why: 'return', week: k + 1, weeks: plan.length, days: rest.days };
   }
   const ref = usualWeek({ trimpOf, end: addDays(mondayOf(today), -1), firstDate });
-  return ref > 4 * LIMITS.floor ? { trimp: LIMITS.week * ref, ref, why: 'week' } : null;
+  return ref > 4 * LIMITS.floor ? { trimp: Math.max(7 * LIMITS.floor, LIMITS.week * ref), ref, why: 'week' } : null;
 }
 
 // Höchste Belastung für heute aus den Tagen davor. Heute selbst zählt nicht mit, damit die Grenze beim Training nicht wandert.
-export function dayLimit({ trimpOf, everyday, today, firstDate, level = 0, sick = false }) {
+export function dayLimit({ trimpOf, everyday, today, firstDate, level = 0, sick = false, color = null }) {
   if (level === 4) return { trimp: 0, why: 'stop' };
   const have = firstDate ? Math.max(0, diffDays(today, firstDate)) : 0;
   if (have < LIMITS.days) return { trimp: null, why: 'data', wait: LIMITS.days - have };
@@ -69,8 +70,18 @@ export function dayLimit({ trimpOf, everyday, today, firstDate, level = 0, sick 
   if (sick) rules.push(['sick', LIMITS.sick]);
   if (level === 2 && train.length) rules.push(['light', LIMITS.light * sum(train) / train.length]);
   if (level === 3) rules.push(['rest', LIMITS.floor]);
+  if (color === 'red' && train.length >= 4) rules.push(['red', part(train, 0.25)]); // nur so viel wie an deinen leichteren Trainingstagen
   const [why, value] = rules.sort((a, b) => a[1] - b[1])[0];
-  return { trimp: Math.max(LIMITS.floor, value), why };
+  const cap = Math.max(LIMITS.floor, value);
+  return { trimp: cap, why, range: rangeOf({ cap, train, color, back: frame.why === 'return' }) };
+}
+// Bereich für heute (seit 1.21) aus der Erholung und den eigenen Trainingstagen, ohne den Plan zu kennen. Nie ein Soll.
+// Grün: vom mittleren Trainingstag bis zur Grenze. Gelb: die mittlere Hälfte der Trainingstage. Rot: bis zur Grenze, die dann niedrig ist.
+function rangeOf({ cap, train, color, back }) {
+  if (!color) return null;
+  const few = back || train.length < 4, hi = color === 'yellow' && !few ? Math.max(LIMITS.floor, Math.min(cap, part(train, 0.75))) : cap;
+  const lo = few || color === 'red' ? 0 : part(train, color === 'green' ? 0.5 : 0.25);
+  return { lo: lo < hi * 0.9 ? lo : 0, hi, color };
 }
 
 // Intensiver Tag: mindestens 10 Minuten ab Zone 4 oder 20 Minuten ab Zone 3 (Annahme). sec: Sekunden je Zone 1 bis 5.
@@ -95,7 +106,7 @@ export function outlook({ trimpOf, everyday = () => 0, today, firstDate, plans, 
     const frame = weekFrame({ trimpOf, everyday, today, firstDate, date: d }); if (!frame) return null;
     days.push({ date: d, sum: sum(span(load, d)), frame, hard: hard(d), pair: hard(d) && hard(addDays(d, -1)), race: races.some(r => r.date === d) });
   }
-  return { days, units, open, sunday, load };
+  return { days, units, open, sunday, load, planned: d => Object.keys(open).some(x => x <= d && open[x].some(p => units[p.id])) };
 }
 // Schätzt die Belastung einer geplanten Einheit: Minuten mal Zone, wie bei einer trainierten.
 // Je Sportart lernt die Schätzung aus den eigenen Einheiten: Tempo, Belastung je Minute und wie Geplantes im Schnitt ausfiel.
@@ -167,8 +178,8 @@ export function longRun({ plans, acts, today }) {
 export const longRuns = ({ plans, ...o }) => plans.map(p => longRun({ ...o, plans: [p] })).filter(Boolean);
 
 const over = d => d.sum > d.frame.trimp * LIMITS.slack;
-// Der Tag, an dem der Rahmen am weitesten überschritten wird. Wettkampftage zählen nicht.
-export const worstDay = ahead => ahead.days.filter(d => over(d) && !d.race).sort((a, b) => b.sum / b.frame.trimp - a.sum / a.frame.trimp)[0] || null;
+// Der Tag, an dem der Rahmen am weitesten überschritten wird. Wettkampftage zählen nicht, und ohne geplante Einheit bis dahin gibt es nichts zu ändern.
+export const worstDay = ahead => ahead.days.filter(d => over(d) && !d.race && ahead.planned(d.date)).sort((a, b) => b.sum / b.frame.trimp - a.sum / a.frame.trimp)[0] || null;
 
 // Für die App: alles in Prozent der üblichen Woche.
 function weekView({ ahead, trimpOf, today, level }) {
@@ -196,16 +207,18 @@ const DAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samsta
 export const far = (r, v) => (r.by === 'dist' ? `${(v / 1000).toFixed(1).replace('.', ',')} km` : `${Math.round(v / 60)} Minuten`);
 
 // Alles zur Belastung von heute und den nächsten Tagen. open: heute geplante, noch offene Einheiten.
-export function guide({ trimpOf, everyday, today, firstDate, level, race, open, plans = open, races = [], acts, estimate, sick = false }) {
-  const limit = race ? { trimp: null, why: 'race' } : dayLimit({ trimpOf, everyday, today, firstDate, level, sick });
+export function guide({ trimpOf, everyday, today, firstDate, level, race, open, plans = open, races = [], acts, estimate, sick = false, color = null }) {
+  const limit = race ? { trimp: null, why: 'race' } : dayLimit({ trimpOf, everyday, today, firstDate, level, sick, color });
   const done = trimpOf(today), list = open.map(p => ({ id: p.id, trimp: estimate(p) })), plan = list.reduce((n, x) => n + (x.trimp || 0), 0), all = done + plan, cap = limit.trimp;
   const ahead = outlook({ trimpOf, everyday, today, firstDate, plans, acts, estimate, races });
+  const range = limit.range && { lo: Math.round(loadScore(limit.range.lo)), hi: Math.round(loadScore(limit.range.hi)), color }, score = v => Math.round(loadScore(v));
   const easy = t => Math.max(0, Math.round(t / 2 / 5) * 5); // Minuten in Zone 2
   return {
     // Für die Vorschläge im Server, geht nicht an die App.
     calc: { cap, done, units: Object.fromEntries(list.map(x => [x.id, x.trimp])), run: race ? null : longRun({ plans: open, acts, today }), ahead: ahead && { ...ahead, runs: longRuns({ plans: plans.filter(p => p.date > today && ahead.open[p.date]), acts, today }) } },
     out: {
       limit: cap === null ? null : Math.round(loadScore(cap)), why: limit.why, ...(limit.wait ? { wait: limit.wait } : {}),
+      range: range || null, above: !!range && all <= cap && score(all) > range.hi,
       plan: list.length ? Math.round(loadScore(all)) : null, unknown: list.filter(x => x.trimp === null).length,
       state: cap === null ? null : all <= cap ? 'ok' : all <= cap * LIMITS.slack ? 'close' : 'over',
       left: cap === null ? null : easy(cap - done), over: cap === null ? 0 : easy(all - cap), overDone: cap !== null && done > cap * LIMITS.slack,
