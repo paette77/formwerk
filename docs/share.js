@@ -1,6 +1,5 @@
 // Bild einer Einheit zum Teilen, zum Beispiel für Instagram. Entsteht nur auf dem Gerät, nichts davon geht an den Server.
 // Strecke: nur, was der Server liefert, also ohne Start, Ziel und private Orte. Puls ist anfangs aus.
-import { FIGURE, figure } from './figures.js';
 let X = null;
 export const init = ctx => { X = ctx; };
 
@@ -27,17 +26,6 @@ export function fitRoute(parts, x, y, w, h) {
   const min = a => a.reduce((m, n) => Math.min(m, n), Infinity), max = a => a.reduce((m, n) => Math.max(m, n), -Infinity), x0 = min(xs), y0 = min(ys), dx = max(xs) - x0, dy = max(ys) - y0;
   const s = Math.min(w / (dx || 1e-6), h / (dy || 1e-6)), ox = x + (w - dx * s) / 2, oy = y + (h - dy * s) / 2;
   return parts.filter(p => p.length > 1).map(p => p.map(q => [ox + (q.lon * k - x0) * s, oy + (-q.lat - y0) * s]));
-}
-
-// Erst deckend auf einer eigenen Fläche, dann zart aufs Bild: So sieht man keine Überlappungen.
-function watermark(c, sport, W, H, story) {
-  const list = FIGURE[sport]; if (!list) return;
-  const layer = document.createElement('canvas'); layer.width = W; layer.height = H; const g = layer.getContext('2d');
-  list.forEach((f, i) => {
-    const two = list.length > 1, [w, h] = f.size, s = Math.min((two ? 0.7 : 1.02) * W / w, (two ? 0.36 : 0.62) * H / h) * (f.k || 1), x = two ? (i ? W - w * s - 10 : -20) : W - w * s + (f.k ? -40 : 30), y = (two ? H * (i ? 0.65 : 0.36) : H * ((story ? 0.46 : 0.45) + (f.down || 0))) - h * s / 2;
-    g.setTransform(s, 0, 0, s, x, y); figure(g, f);
-  });
-  c.globalAlpha = 0.13; c.drawImage(layer, 0, 0); c.globalAlpha = 1;
 }
 
 const image = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => no(new Error('Dieses Foto lässt sich nicht öffnen. Nimm bitte ein anderes.')); i.src = src; });
@@ -67,7 +55,6 @@ async function draw() {
       const g = c.createLinearGradient(0, 0, W * 0.4, H); g.addColorStop(0, '#14264f'); g.addColorStop(0.55, '#0a1330'); g.addColorStop(1, '#050913'); c.fillStyle = g; c.fillRect(0, 0, W, H);
       const l = c.createRadialGradient(W * 0.85, H * 0.12, 0, W * 0.85, H * 0.12, W * 0.9); l.addColorStop(0, 'rgba(46,123,255,.38)'); l.addColorStop(1, 'rgba(46,123,255,0)'); c.fillStyle = l; c.fillRect(0, 0, W, H);
     }
-    if (mine.on.has('figure') && mine.look === 'dark') watermark(c, mine.sport, W, H, mine.format === 'story');
   }
   if (clear || mine.look === 'photo') { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 18; }
   // Ränder: In einer Story liegen oben und unten Bedienelemente von Instagram.
@@ -82,7 +69,7 @@ async function draw() {
   const cols = [0, 1, 2, 3, 2][list.length] || 3, rows = Math.ceil(list.length / cols), rowH = cols === 3 ? 150 : 176, w = (W - 2 * M) / cols; let size = 84;
   for (const v of list) do font(800, size); while (c.measureText(v.text).width > w - 28 && (size -= 2) > 36); // alle Werte gleich groß
   let sy = end - lh - 60 - rows * rowH;
-  const shown = mine.on.has('figure') && mine.look === 'dark' || mine.look === 'photo' && mine.photo; if (!parts.length && list.length && !shown) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke und Sportler in die Mitte
+  if (!parts.length && list.length) sy = Math.min(sy, y + Math.max(40, (sy - y) / 2)); // ohne Strecke in die Mitte
   list.forEach((v, i) => {
     const x = M + (i % cols) * w, ty = sy + Math.floor(i / cols) * rowH; font(800, size);
     c.fillText(v.text, x, ty + 58 + size * 0.86); font(600, 34); c.globalAlpha = 0.8; c.fillText(v.name, x, ty + 42); c.globalAlpha = 1;
@@ -105,8 +92,8 @@ export async function open(t) {
   const { $, esc, openSheet } = X; openSheet('Bild teilen', '<p class="soft small">Bild wird vorbereitet …</p>'); P = null;
   const wait = $('#sheet .panel').lastElementChild, d = t.d || await t.load().catch(() => null); if (!wait.isConnected) return; // inzwischen geschlossen
   const vals = values({ ...t, d }, X), has = !!d?.route?.flat().length, ends = X.S.data.status.privacy?.ends;
-  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(FIGURE[t.sport] ? ['figure'] : []), ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
-  const chips = [['title', 'Titel'], ...(FIGURE[t.sport] ? [['figure', 'Sportler']] : []), ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
+  P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
+  const chips = [['title', 'Titel'], ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
   openSheet('Bild teilen', `<div id="share" class="stack"><canvas id="share-img" role="img" aria-label="Vorschau: ${esc(t.name)}${vals.length ? ', ' + vals.map(v => `${v.name} ${esc(v.text)}`).join(', ') : ''}"></canvas>
     ${seg('look', 'Hintergrund', 'dark', [['dark', 'Dunkel'], ['photo', 'Foto'], ['clear', 'Ohne']])}
     <label class="stack" data-sh="photo" hidden><span class="small">Foto auswählen</span><input class="plainfield" type="file" accept="image/*"></label>
