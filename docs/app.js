@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.22.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.23.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -271,7 +271,7 @@ function rings() {
   const estimate = ['notWorn', 'notDetected'].includes(r.missing) || r.partial;
   return card(`<div class="stack"><div class="gauges">
     ${gauge({ act: 'data-act="why"', label: 'Erholung', value: has ? r.score : '–', pct: has ? r.score : r.status === 'building' ? r.nights / 5 * 100 : 0, color: r.color || 'plain', sub: state, aria: `Erholung ${has ? `${r.score} von 100` : r.title}. Warum?` })}
-    ${gauge({ act: 'data-tab="sleep"', label: 'Schlaf', value: slept === null ? '–' : `<span>${slept}<small>%</small></span>`, pct: slept || 0, color: tone, sub: n?.own ? 'eigene Angabe' : say, aria: `Schlaf ${slept === null ? say : `${slept} Prozent deines Bedarfs, ${dur(n.sec)} Stunden, ${say}${n.own ? ', eigene Angabe' : ''}`}. Mehr zum Schlaf` })}
+    ${gauge({ act: 'data-act="sleep"', label: 'Schlaf', value: slept === null ? '–' : `<span>${slept}<small>%</small></span>`, pct: slept || 0, color: tone, sub: n?.own ? 'eigene Angabe' : say, aria: `Schlaf ${slept === null ? say : `${slept} Prozent deines Bedarfs, ${dur(n.sec)} Stunden, ${say}${n.own ? ', eigene Angabe' : ''}`}. Mehr zum Schlaf` })}
     ${gauge({ act: 'data-act="load"', label: 'Belastung', value: num(l.today), pct: l.today || 0, color: 'plain', sub: loadSub, mark: span ? null : cap || null, band: span, plan: g?.plan ?? null, aria: `Belastung heute ${num(l.today)}${span ? `, Bereich ${span.lo ? `${num(span.lo)} ` : ''}bis ${num(span.hi)}` : ''}${cap === null ? '' : `, höchstens ${num(cap)}`}. Mehr dazu` })}
   </div>${has ? '' : `<p><b>${esc(r.title)}</b></p>`}${pills ? `<p>${pills}</p>` : ''}${r.text ? `<p class="soft small">${esc(r.text)}</p>` : ''}${estimate ? '<button class="link start" data-act="check">Schlaf selbst angeben</button>' : ''}
   ${fits || weekLine(g?.week) ? `<p class="small line-top">${[fits, weekLine(g?.week)].filter(Boolean).join(' ')}</p>` : ''}</div>`, 'wide');
@@ -311,7 +311,7 @@ function tiles() {
   const { sleep, vitals, weight: w } = S.data;
   const t = (to, label, value, unit, sub, key) => `<button class="card tile" ${to}><span class="soft small">${label}</span><strong>${value}${value === '–' ? '' : `<small>${unit}</small>`}</strong><span class="soft small">${sub}</span>${spark(key)}</button>`;
   const usual = v => (v ? `üblich ${v}` : 'noch keine Basis');
-  return `<div class="tiles">${t('data-tab="sleep"', 'Schlaf', dur(sleep.total), 'h', `Bedarf ${dur(sleep.need)} h`, 'sleep')}${t('data-area="recovery"', 'HRV', num(vitals.hrv.value), 'ms', usual(vitals.hrv.base), 'hrv')}
+  return `<div class="tiles">${t('data-act="sleep"', 'Schlaf', dur(sleep.total), 'h', `Bedarf ${dur(sleep.need)} h`, 'sleep')}${t('data-area="recovery"', 'HRV', num(vitals.hrv.value), 'ms', usual(vitals.hrv.base), 'hrv')}
     ${t('data-area="recovery"', 'Ruhepuls', num(vitals.rhr.value), '', usual(vitals.rhr.base), 'rhr')}${t('data-act="weight"', 'Gewicht', w.latest ? num(w.latest.kg, 1) : '–', 'kg', w.latest?.date === S.data.today ? 'heute, ändern' : w.latest ? `${dayText(w.latest.date)}, eintragen` : 'eintragen', 'weight')}</div>`;
 }
 // Diese und letzte Woche nebeneinander zum Wischen. In der Reihe steht rechts „Diese Woche“ (direction: rtl), deshalb ist sie ohne Zutun zuerst zu sehen.
@@ -1149,22 +1149,6 @@ const views = {
     };
     return head('Analyse', stand()) + banner() + `<div class="seg four wide" role="group" aria-label="Bereich">${Object.entries(AREAS).map(([k, l]) => `<button data-stats="${k}" aria-pressed="${area === k}">${l}</button>`).join('')}</div>` + show[area]();
   },
-  sleep() {
-    const s = S.data.sleep, b = s.bedtime;
-    const why = { notSynced: 'Die letzte Nacht ist noch nicht da. Öffne kurz Garmin Connect.', notWorn: 'Die Uhr wurde nachts nicht getragen.', notDetected: 'Die Uhr hat keinen Schlaf erkannt.' }[s.missing];
-    const parts = [['Tief', s.deep, '--deep'], ['Leicht', s.light, '--light'], ['REM', s.rem, '--rem'], ['Wach', s.awake, '--awake']].filter(p => p[1] > 0);
-    const zone = s.local ? 'UTC' : tz();
-    const night = s.total ? card(`<div class="stack"><div class="row"><h2>Letzte Nacht</h2>${s.score ? `<span class="pill">Garmin-Wert ${num(s.score)}</span>` : ''}</div>
-      <div><p class="big">${dur(s.total)} h</p>${s.start && s.end ? `<p class="soft small">${clock(s.start, zone)} bis ${clock(s.end, zone)} Uhr</p>` : ''}</div>
-      ${s.partial ? '<p class="banner">Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.</p>' : ''}
-      ${parts.length ? `<div class="phases" aria-hidden="true">${parts.map(p => `<i style="flex:${p[1]};background:var(${p[2]})"></i>`).join('')}</div>${parts.map(p => `<div class="row"><span><i class="key" style="background:var(${p[2]})"></i>${p[0]}</span><span class="soft">${dur(p[1])} h</span></div>`).join('')}` : ''}</div>`)
-      : card(`<div class="stack"><h2>Letzte Nacht</h2><p class="soft">${why || 'Noch keine Nacht gemessen.'}</p>${['notWorn', 'notDetected'].includes(s.missing) ? '<button class="btn" data-act="check">Schlaf selbst angeben</button>' : ''}</div>`);
-    const diff = s.total ? s.total - s.need : null;
-    return head('Schlaf', stand()) + banner() + night
-      + card(`<div class="stack"><div class="row"><h2>Dein Bedarf</h2><span>${dur(s.need)} h</span></div>${s.total ? `${bar(s.share)}<p class="soft small">${diff >= -300 ? 'Bedarf erreicht.' : `${dur(-diff)} h zu wenig.`}</p>` : ''}</div>`)
-      + card(b ? `<p class="soft small">Heute ins Bett bis</p><p class="big">${b.bed} Uhr</p><p class="soft small">Du wachst ${b.weekend ? 'am Wochenende' : 'an Werktagen'} meist um ${b.wake} Uhr auf.</p>` : '<h2>Heute ins Bett bis</h2><p class="soft small">Diese Empfehlung gibt es ab 5 gemessenen Nächten.</p>')
-      + chart(CHARTS[3]);
-  },
   more() {
     const g = S.data.settings, st = S.data.status, theme = mem.get('theme') || 'dark';
     const step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
@@ -1215,7 +1199,7 @@ const views = {
       + `<p class="soft small" style="text-align:center">TRI[A]HOLIC365 Coach ${VERSION}, Server ${esc(st.version)}</p>`;
   },
 };
-const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stats', 'Analyse', 'chart'], ['sleep', 'Schlaf', 'moon'], ['more', 'Mehr', 'more']];
+const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stats', 'Analyse', 'chart'], ['more', 'Mehr', 'more']];
 
 function startView() {
   if (OWN) return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
@@ -1486,6 +1470,22 @@ const actions = {
     const curve = v.length > 1 ? `<svg class="spark" style="width:100%;height:60px" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true">${pieces(v, i => 2 + i * 296 / (v.length - 1), n => 57 - n * 0.54)}</svg>` : '';
     openSheet('Warum?', `${r.text || !parts ? `<p>${esc(r.text || r.title)}</p>` : ''}${parts ? `<p class="soft small">Der stärkste Einfluss steht oben.</p>${parts}` : ''}
       ${b.high !== null || curve ? `<div class="item"><div class="row"><h3>Body Battery</h3><span class="soft small">hoch ${num(b.high)}, tief ${num(b.low)}</span></div>${curve}<p class="soft small">Nur zur Info. Sie zählt nicht zur Erholung.</p></div>` : ''}`);
+  },
+  // Alles zum Schlaf, seit 1.23 als Fenster statt als eigener Punkt in der Leiste.
+  sleep() {
+    const s = S.data.sleep, b = s.bedtime, item = html => `<div class="item">${html}</div>`;
+    const why = { notSynced: 'Die letzte Nacht ist noch nicht da. Öffne kurz Garmin Connect.', notWorn: 'Die Uhr wurde nachts nicht getragen.', notDetected: 'Die Uhr hat keinen Schlaf erkannt.' }[s.missing];
+    const parts = [['Tief', s.deep, '--deep'], ['Leicht', s.light, '--light'], ['REM', s.rem, '--rem'], ['Wach', s.awake, '--awake']].filter(p => p[1] > 0);
+    const zone = s.local ? 'UTC' : tz(), diff = s.total ? s.total - s.need : null;
+    const night = s.total ? `<div class="stack"><div class="row"><h3>Letzte Nacht</h3>${s.score ? `<span class="pill">Garmin-Wert ${num(s.score)}</span>` : ''}</div>
+      <div><p class="big">${dur(s.total)} h</p>${s.start && s.end ? `<p class="soft small">${clock(s.start, zone)} bis ${clock(s.end, zone)} Uhr</p>` : ''}</div>
+      ${s.partial ? '<p class="banner">Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.</p>' : ''}
+      ${parts.length ? `<div class="phases" aria-hidden="true">${parts.map(p => `<i style="flex:${p[1]};background:var(${p[2]})"></i>`).join('')}</div>${parts.map(p => `<div class="row"><span><i class="key" style="background:var(${p[2]})"></i>${p[0]}</span><span class="soft">${dur(p[1])} h</span></div>`).join('')}` : ''}</div>`
+      : `<div class="stack"><h3>Letzte Nacht</h3><p class="soft">${why || 'Noch keine Nacht gemessen.'}</p>${['notWorn', 'notDetected'].includes(s.missing) ? '<button class="btn" data-act="check">Schlaf selbst angeben</button>' : ''}</div>`;
+    openSheet('Schlaf', item(night)
+      + item(`<div class="row"><h3>Dein Bedarf</h3><span>${dur(s.need)} h</span></div>${s.total ? `${bar(s.share)}<p class="soft small">${diff >= -300 ? 'Bedarf erreicht.' : `${dur(-diff)} h zu wenig.`}</p>` : ''}`)
+      + item(b ? `<div class="row"><h3>Heute ins Bett bis</h3><b>${b.bed} Uhr</b></div><p class="soft small">Du wachst ${b.weekend ? 'am Wochenende' : 'an Werktagen'} meist um ${b.wake} Uhr auf.</p>` : '<h3>Heute ins Bett bis</h3><p class="soft small">Diese Empfehlung gibt es ab 5 gemessenen Nächten.</p>')
+      + chart(CHARTS[3]));
   },
   load() {
     const l = S.data.load, g = l.guide, row = (label, value, sub = '') => `<div class="item"><div class="row"><span>${label}</span><b>${value}</b></div>${sub ? `<p class="soft small">${sub}</p>` : ''}</div>`;

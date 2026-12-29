@@ -110,7 +110,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   if (!mine()) continue;
   const s = await normal(), page = await open(s, { width, theme }), tag = `${width}-${theme}`;
   await page.goto(HOME); await settle(page);
-  for (const tab of ['home', 'cal', 'stats', 'sleep', 'more']) {
+  for (const tab of ['home', 'cal', 'stats', 'more']) {
     await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`);
     if (tab === 'stats') await step(`${tag}: jede Zeile der Woche hat einen Balken`, async () => { assert.ok(await page.locator('[data-pages] .item').count() > 3); assert.equal(await page.locator('[data-pages] .item:not(:has(.bar))').count(), 0); });
     if (tab === 'stats') for (const k of ['endurance', 'strength', 'recovery']) {
@@ -123,7 +123,8 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   await page.click('#tabs [data-tab=home]');
   await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .band').count(), 1); await has(page, /Bereich (bis )?\d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
   await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
-  await step(`${tag}: Ring Schlaf in Prozent`, async () => assert.match(await page.innerText('.gauge[data-tab=sleep]'), /^\d+\s*%/)); await page.click('.gauge[data-tab=sleep]'); await step(`${tag}: Ring Schlaf führt zum Schlaf`, () => has(page, /Dein Bedarf/)); await go(page, 'home');
+  await step(`${tag}: Ring Schlaf in Prozent`, async () => assert.match(await page.innerText('.gauge[data-act=sleep]'), /^\d+\s*%/)); await step(`${tag}: Schlaf nicht mehr in der Leiste`, async () => assert.deepEqual(await page.locator('#tabs [data-tab] span').allInnerTexts(), ['Übersicht', 'Kalender', 'Analyse', 'Mehr']));
+  for (const from of ['.gauge', '.tile']) { await page.click(`${from}[data-act=sleep]`); await page.waitForTimeout(320); await step(`${tag}: Fenster Schlaf über ${from}`, async () => { assert.match(await page.innerText('#sheet'), /Schlaf[^]*Letzte Nacht[^]*Tief[^]*Dein Bedarf[^]*Heute ins Bett bis/); assert.equal(await page.locator('#sheet [data-chart=sleep]').count(), 1); }); if (from === '.gauge') await inspect(page, `${tag}-fenster-schlaf`); await page.click('#sheet [data-act=close]'); }
   await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
   for (const [act, n] of [['why', 'warum'], ['load', 'belastung'], ['check', 'check'], ['weight', 'gewicht']]) {
     await page.locator(`#main [data-act=${act}]`).first().click(); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster-${n}`); await page.click('#sheet [data-act=close]');
@@ -141,7 +142,7 @@ for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
   await page.click('[data-week="1"]');
   await step('Woche zurück', async () => { await has(page, /Summe der Woche/); assert.ok(await page.locator('.unit').count() > 0); });
   await inspect(page, `${tag}-cal-davor`);
-  for (const tab of ['home', 'stats', 'sleep', 'more']) { await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`); }
+  for (const tab of ['home', 'stats', 'more']) { await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`); }
   await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
   await page.context().close();
 }
@@ -474,7 +475,7 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   const page = await open(await normal(opts), { width: 375, theme });
   await page.goto(HOME); await settle(page);
   await step(name, () => has(page, expected)); await inspect(page, `zustand-${name}-${theme}`);
-  await go(page, 'sleep'); await inspect(page, `zustand-${name}-${theme}-schlaf`);
+  await go(page, 'home'); await page.click('.gauge[data-act=sleep]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-schlaf`); await page.click('#sheet [data-act=close]');
   if (name === 'schluessel-abgelaufen') { await page.click('[data-act=keyhelp]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-hilfe`); }
   await page.context().close();
 }

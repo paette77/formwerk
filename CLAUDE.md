@@ -134,7 +134,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Schwachstellen sind Gesundheitsangaben und freiwillig. Immer der Hinweis „keine Behandlung“.
   - Offen für Stufe 2: Fortschritt, Athletik-Tests.
 - Aufteilung (seit 1.15, vom Nutzer so gewählt): Übersicht = Morgen-Check, drei Ringe (Erholung, Schlaf, Belastung), Vorschlag, Heute geplant, Jetzt trainieren, Kacheln (Schlaf, HRV, Ruhepuls, Gewicht), Wettkampf. Analyse = „Woche | Ausdauer | Kraft | Erholung“ (`S.stats`), mit dem Wochenrückblick unter „Woche“.
-  - Ring Schlaf (seit 1.20, `sleepRing` in `model.js`, vom Nutzer so gewünscht): letzte Nacht in Prozent des Bedarfs, ab 95 % grün, ab 80 % gelb. Er ersetzt den Ring Muskeln: Bei täglichem Training stand der fast immer auf Rot. Muskelgruppen nur noch unter Analyse, Bereich Kraft, nicht wieder in die Übersicht nehmen.
+  - Ring Schlaf (seit 1.20, `sleepRing` in `model.js`, vom Nutzer so gewünscht): letzte Nacht in Prozent des Bedarfs, ab 95 % grün, ab 80 % gelb. Ring und Kachel öffnen seit 1.23 das Fenster „Schlaf“ (`actions.sleep`), in der Leiste steht Schlaf nicht mehr: Übersicht, Kalender, Analyse, Mehr, der fünfte Platz ist frei. Er ersetzt den Ring Muskeln: Bei täglichem Training stand der fast immer auf Rot. Muskelgruppen nur noch unter Analyse, Bereich Kraft, nicht wieder in die Übersicht nehmen.
   - Kraft-Pause wegen müder Muskeln (seit 1.20): nur durch Krafttraining (App oder Uhr) und Morgen-Check (`strained`), nie durch Ausdauertraining.
   - Ring Belastung: 0 bis 100, Bogen außen = Bereich für heute, ohne Erholungswert Strich = Grenze, blass = mit offenem Plan.
   - Lange Einheiten: je eine Kurve für Rad und Laufen, höchstens 12 Einheiten je Sportart (`longOnes`), darunter dieselben Werte als Liste.
