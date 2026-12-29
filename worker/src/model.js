@@ -182,7 +182,7 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
   }
   out.provisional = base.nights < 14;
   if (m.score !== null) {
-    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: [m.partial && 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.', m.onlyHrv && 'Von deinen Nachtwerten ist nur die HRV auffällig. Das allein macht die Erholung nicht rot.'].filter(Boolean).join(' ') };
+    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: [m.partial && 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.', m.onlyHrv && 'Von deinen Nachtwerten ist nur die HRV auffällig. Das allein macht den Wert vom Morgen nicht rot.'].filter(Boolean).join(' ') };
   }
   if (!out.missing) return { ...out, status: 'insufficient', title: 'Zu wenig gemessen', text: 'Für heute fehlen HRV und Ruhepuls.' };
   if (out.missing === 'notSynced') return { ...out, status: 'waiting', title: 'Warte auf die Nacht', text: 'Öffne kurz Garmin Connect, damit die Uhr ihre Daten überträgt.' };
@@ -204,6 +204,15 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
     ...out, status: 'estimated', estimated: true, score, color: colorOf(score), title: 'Geschätzt',
     text: `${why} Der Wert ist aus den letzten Tagen${est ? ' und deiner Schlafangabe' : ''} geschätzt.`,
   };
+}
+
+// Erholung im Laufe des Tages (seit 1.26, Annahme): der Wert vom Morgen, verringert im selben Verhältnis wie die Body Battery seit ihrem Tageshoch.
+// Nur für den Ring. Grenze, Bereich, Vorschläge und Verlauf rechnen weiter mit dem Wert vom Morgen, sonst zählte das Training von heute doppelt.
+export function recoveryNow(rec, day) {
+  const high = Math.max(day?.bbHigh || 0, day?.bbNow || 0);
+  if (rec.status !== 'ok' || !isNum(day?.bbNow) || !high) return null;
+  const score = round(rec.score * day.bbNow / high);
+  return { score, color: colorOf(score), battery: day.bbNow, high, at: day.syncedUntil ?? null };
 }
 
 // ---------- Belastung ----------
@@ -765,7 +774,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
       load: { ...steer.calc, why: steer.out.why }, estimate, signs, check, recommendation, plans, week: cal.find(w => w.monday === monday),
       today, time: profile?.time, races, zones: z, painLabels: Object.fromEntries(Object.entries(PAIN).map(([k, p]) => [k, p.label])),
     }),
-    recovery: rec,
+    recovery: { ...rec, now: recoveryNow(rec, day) },
     recommendation,
     muscles: groups,
     sleep: {

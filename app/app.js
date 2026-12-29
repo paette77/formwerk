@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.25.4'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.26.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -261,7 +261,7 @@ const checkCard = () => (checkOpen()
   : '');
 const checkLine = () => (checkOpen() ? '' : card(`<div class="row"><p class="names"><span class="soft">Morgen-Check:</span> ${esc(checkText(S.data.checkin))}</p><button class="link" data-act="check">Ändern</button></div>`));
 
-// Drei Ringe: Erholung (voll = gut), Schlaf (voll = Bedarf erreicht), Belastung mit dem Bereich für heute als Bogen außen (sonst ein Strich an der Grenze) und blass dazu der offene Plan.
+// Drei Ringe: Erholung (voll = gut, sinkt mit der Body Battery, blass = Wert vom Morgen), Schlaf (voll = Bedarf erreicht), Belastung mit dem Bereich für heute als Bogen außen (sonst ein Strich an der Grenze) und blass dazu der offene Plan.
 const SLEPT = { enough: ['genug', 'green'], short: ['etwas kurz', 'yellow'], low: ['zu kurz', 'red'] };
 function gauge({ act, label, value, pct, color, sub, mark = null, band = null, plan = null, aria }) {
   const C = 2 * Math.PI * 43, arc = (v, cls) => (v > 0 ? `<circle class="${cls}" cx="50" cy="50" r="43" stroke-dasharray="${(C * Math.min(100, v) / 100).toFixed(1)} ${C.toFixed(1)}"/>` : '');
@@ -270,13 +270,13 @@ function gauge({ act, label, value, pct, color, sub, mark = null, band = null, p
 function rings() {
   const r = S.data.recovery, l = S.data.load, g = l.guide, n = S.data.sleep.ring, slept = n?.pct ?? null, has = r.score !== null, [say, tone] = SLEPT[n?.state] || [r.partial ? 'unvollständig' : 'keine Daten', 'plain'];
   const pills = [r.provisional && has ? 'vorläufig' : '', r.estimated ? 'geschätzt' : ''].filter(Boolean).map(p => `<span class="pill">${p}</span>`).join(' ');
-  const state = has ? { green: 'gut erholt', yellow: 'teilweise erholt', red: 'wenig erholt' }[r.color] : r.status === 'building' ? 'im Aufbau' : 'keine Daten';
+  const cur = r.now || r, state = has && r.now && cur.score < r.score ? `morgens ${r.score}` : has ? { green: 'gut erholt', yellow: 'teilweise erholt', red: 'wenig erholt' }[r.color] : r.status === 'building' ? 'im Aufbau' : 'keine Daten';
   const cap = g?.limit ?? null, span = cap ? g.range || null : null, loadSub = cap === null ? (g?.why === 'race' ? 'Wettkampftag' : 'heute') : cap === 0 ? 'heute Pause' : span ? `Bereich <span class="nowrap">${span.lo ? `${num(span.lo)}–` : 'bis '}${num(span.hi)}</span>` : `höchstens ${num(cap)}`;
   const fits = !g || cap === null || g.plan === null || S.data.today !== isoToday() ? (g?.overDone ? 'Du liegst heute über deiner Grenze. Mach es morgen lieber ruhig.' : '')
-    : { ok: g.above ? 'Dein Plan für heute liegt über deinem Bereich, aber noch unter deiner Grenze.' : 'Dein Plan für heute passt zu deiner Erholung.', close: 'Dein Plan für heute reicht knapp an deine Grenze heran.', over: 'Dein Plan für heute liegt über deiner Grenze.' }[g.state];
+    : { ok: g.above ? 'Dein Plan für heute liegt über deinem Bereich, aber noch unter deiner Grenze.' : `Dein Plan für heute passt zu deiner Erholung${r.now ? ' von heute Morgen' : ''}.`, close: 'Dein Plan für heute reicht knapp an deine Grenze heran.', over: 'Dein Plan für heute liegt über deiner Grenze.' }[g.state];
   const estimate = ['notWorn', 'notDetected'].includes(r.missing) || r.partial;
   return card(`<div class="stack"><div class="gauges">
-    ${gauge({ act: 'data-act="why"', label: 'Erholung', value: has ? r.score : '–', pct: has ? r.score : r.status === 'building' ? r.nights / 5 * 100 : 0, color: r.color || 'plain', sub: state, aria: `Erholung ${has ? `${r.score} von 100` : r.title}. Warum?` })}
+    ${gauge({ act: 'data-act="why"', label: 'Erholung', value: has ? cur.score : '–', pct: has ? cur.score : r.status === 'building' ? r.nights / 5 * 100 : 0, color: cur.color || 'plain', plan: has && r.now ? r.score : null, sub: state, aria: `Erholung ${has ? `${r.now ? 'jetzt ' : ''}${cur.score} von 100${r.now ? `, heute Morgen ${r.score}` : ''}` : r.title}. Warum?` })}
     ${gauge({ act: 'data-act="sleep"', label: 'Schlaf', value: slept === null ? '–' : `<span>${slept}<small>%</small></span>`, pct: slept || 0, color: tone, sub: n?.own ? 'eigene Angabe' : say, aria: `Schlaf ${slept === null ? say : `${slept} Prozent deines Bedarfs, ${dur(n.sec)} Stunden, ${say}${n.own ? ', eigene Angabe' : ''}`}. Mehr zum Schlaf` })}
     ${gauge({ act: 'data-act="load"', label: 'Belastung', value: num(l.today), pct: l.today || 0, color: 'plain', sub: loadSub, mark: span ? null : cap || null, band: span, plan: g?.plan ?? null, aria: `Belastung heute ${num(l.today)}${span ? `, Bereich ${span.lo ? `${num(span.lo)} ` : ''}bis ${num(span.hi)}` : ''}${cap === null ? '' : `, höchstens ${num(cap)}`}. Mehr dazu` })}
   </div>${has ? '' : `<p><b>${esc(r.title)}</b></p>`}${pills ? `<p>${pills}</p>` : ''}${r.text ? `<p class="soft small">${esc(r.text)}</p>` : ''}${estimate ? '<button class="link start" data-act="check">Schlaf selbst angeben</button>' : ''}
@@ -1165,7 +1165,7 @@ const views = {
       + card(`<div class="stack"><h2>Meine Räder</h2><p class="soft small names">${(S.data.bikes || []).map(b => esc(b.name)).join(', ') || 'Noch keine angelegt.'}</p><button class="btn" data-act="bikes">Räder verwalten</button></div>`)
       + card(`<div class="stack"><h2>Darstellung</h2><div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${theme === k}">${l}</button>`).join('')}</div></div>`)
       + card(`<details><summary>So wird gerechnet</summary><div class="text soft">
-        <h3>Erholung</h3><p>Deine HRV zählt zur Hälfte, Ruhepuls und Schlaf je zu einem Viertel. Verglichen wird immer mit deinen eigenen letzten 30 Tagen, nie mit anderen Menschen. Ab 67 ist der Wert grün, unter 34 rot.</p>
+        <h3>Erholung</h3><p>Deine HRV zählt zur Hälfte, Ruhepuls und Schlaf je zu einem Viertel. Verglichen wird immer mit deinen eigenen letzten 30 Tagen, nie mit anderen Menschen. Ab 67 ist der Wert grün, unter 34 rot.</p><p>Im Laufe des Tages sinkt der Ring mit der Body Battery deiner Uhr, also durch Training, Stress und Alltag. Ein Beispiel: Morgens steht er bei 90 und die Body Battery bei 80. Fällt sie auf 40, zeigt der Ring 45. Blass dahinter siehst du den Wert vom Morgen. Das ist eine Schätzung. Abends ist ein niedriger Wert normal. Belastungsbereich und Vorschläge rechnen mit dem Wert vom Morgen.</p>
         <h3>HRV</h3><p>So stark schwankt die Zeit zwischen zwei Herzschlägen im Schlaf. Höher als bei dir üblich heißt meist: gut erholt.</p>
         <h3>Belastung</h3><p>Minuten zählen mehr, je höher dein Puls war. Bei Schwimmen, Rad und Laufen gelten die Zonen aus deinem Profil, sonst und ohne lesbare Aufzeichnung die der Uhr. Dazu kommen Schritte über 3000.</p>
         <h3>Belastungssteuerung</h3><p>Sie richtet sich danach, wie müde oder erholt dein Körper ist: nach dem Erholungswert (HRV, Ruhepuls, Schlaf), deinem Morgen-Check und Krankmeldungen. Wie viel du zuletzt trainiert hast, senkt die Grenze nicht. Den Maßstab geben deine Trainingstage der letzten vier Wochen, einen Plan braucht es nicht.</p>
@@ -1476,8 +1476,9 @@ const actions = {
     const parts = r.parts.map(p => `<div class="item"><div class="row"><h3>${esc(p.label)}</h3><span class="soft small">${p.points} Punkte, zählt ${p.weight} %</span></div>${bar(p.points)}<p class="small">${esc(p.text)}</p></div>`).join('');
     const v = b.curve.map(p => p[1]);
     const curve = v.length > 1 ? `<svg class="spark" style="width:100%;height:60px" viewBox="0 0 300 60" preserveAspectRatio="none" aria-hidden="true">${pieces(v, i => 2 + i * 296 / (v.length - 1), n => 57 - n * 0.54)}</svg>` : '';
-    openSheet('Warum?', `${r.text || !parts ? `<p>${esc(r.text || r.title)}</p>` : ''}${parts ? `<p class="soft small">Der stärkste Einfluss steht oben.</p>${parts}` : ''}
-      ${b.high !== null || curve ? `<div class="item"><div class="row"><h3>Body Battery</h3><span class="soft small">hoch ${num(b.high)}, tief ${num(b.low)}</span></div>${curve}<p class="soft small">Nur zur Info. Sie zählt nicht zur Erholung.</p></div>` : ''}`);
+    const c = r.now, now = c ? `<div class="item"><div class="row"><h3>Jetzt</h3><span class="soft small">${c.at ? `Stand ${clock(c.at)} Uhr` : 'geschätzt'}</span></div><p class="small">Heute Morgen lag deine Erholung bei <b>${r.score}</b>, jetzt bei etwa <b>${c.score}</b>. Deine Body Battery steht bei ${num(c.battery)}, ihr höchster Wert heute war ${num(c.high)}. Die Erholung sinkt im selben Verhältnis. Das ist eine Schätzung.</p><p class="soft small">Training, Stress und Alltag senken den Wert, Ruhe kann ihn wieder heben. Dein Bereich für die Belastung und die Vorschläge richten sich weiter nach dem Wert von heute Morgen. Für den neuesten Stand muss die Uhr mit Garmin Connect übertragen haben.</p></div>` : '';
+    openSheet('Warum?', `${now}${r.text || !parts ? `<p>${esc(r.text || r.title)}</p>` : ''}${parts ? `${c ? `<h3>Dein Wert von heute Morgen: ${r.score}</h3>` : ''}<p class="soft small">Der stärkste Einfluss steht oben.</p>${parts}` : ''}
+      ${b.high !== null || curve ? `<div class="item"><div class="row"><h3>Body Battery</h3><span class="soft small">hoch ${num(b.high)}, tief ${num(b.low)}</span></div>${curve}<p class="soft small">${c ? 'Sie senkt den Ring im Laufe des Tages. In den Wert vom Morgen zählt sie nicht.' : 'Nur zur Info. Sie zählt gerade nicht zur Erholung.'}</p></div>` : ''}`);
   },
   // Alles zum Schlaf, seit 1.23 als Fenster statt als eigener Punkt in der Leiste.
   sleep() {

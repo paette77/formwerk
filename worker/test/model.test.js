@@ -122,6 +122,13 @@ test('Schlafbedarf begrenzt', () => {
 const groups = M.muscleGroups(M.muscleFatigue({ tz: TZ, now: 0 }), null);
 const R = o => M.recommend({ rec: { color: 'green' }, groups, sleepShare: 1, daysSinceStrength: 3, hoursSinceStrength: 72, week: { done: 0, goal: 2 }, ...o });
 const yellow = { color: 'yellow' }, red = { color: 'red' };
+test('Ring Erholung sinkt mit der Body Battery', () => {
+  const r = { status: 'ok', score: 90 }, f = (day, x = r) => M.recoveryNow(x, day);
+  assert.deepEqual(f({ bbHigh: 80, bbNow: 40, syncedUntil: 5 }), { score: 45, color: 'yellow', battery: 40, high: 80, at: 5 });
+  assert.equal(f({ bbHigh: 80, bbNow: 80 }).score, 90); assert.equal(f({ bbHigh: 80, bbNow: 85 }).score, 90); assert.equal(f({ bbHigh: 80, bbNow: 20 }).color, 'red');
+  for (const day of [undefined, {}, { bbHigh: 80 }, { bbHigh: 80, bbNow: null }]) assert.equal(f(day), null);
+  for (const status of ['estimated', 'waiting', 'building']) assert.equal(f({ bbHigh: 80, bbNow: 40 }, { status, score: 60 }), null);
+});
 test('Ring Schlaf', () => {
   const base = M.baseline(history(), T), f = (day, est) => { const x = M.sleepRing({ day, base, est }); return [x.pct, x.state, x.own]; };
   assert.deepEqual([8, 7.6, 7.5, 6.4, 6.3, 9].map(h => f(night(60, 52, h))), [[100, 'enough', false], [95, 'enough', false], [94, 'short', false], [80, 'short', false], [79, 'low', false], [113, 'enough', false]]);

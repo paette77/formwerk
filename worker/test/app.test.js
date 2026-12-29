@@ -123,6 +123,8 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   await page.click('#tabs [data-tab=home]');
   await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .band').count(), 1); await has(page, /Bereich (bis )?\d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
   await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
+  await step(`${tag}: Ring Erholung sinkt am Tag`, async () => { const g = page.locator('.gauge[data-act=why]'), [cur, , morning] = (await g.innerText()).split(/\n+/); assert.ok(Number(cur) < Number(morning.replace('morgens ', '')), await g.innerText()); assert.equal(await g.locator('.soon').count(), 1); });
+  await page.click('.gauge[data-act=why]'); await page.waitForTimeout(320); await step(`${tag}: Fenster Erholung`, async () => assert.match(await page.innerText('#sheet'), /Jetzt[^]*Heute Morgen lag deine Erholung bei \d+, jetzt bei etwa \d+[^]*Schätzung[^]*Dein Wert von heute Morgen: \d+[^]*zählt \d+ %/)); await inspect(page, `${tag}-fenster-erholung`); await page.click('#sheet [data-act=close]');
   await step(`${tag}: Ring Schlaf in Prozent`, async () => assert.match(await page.innerText('.gauge[data-act=sleep]'), /^\d+\s*%/)); await step(`${tag}: Schlaf nicht mehr in der Leiste`, async () => assert.deepEqual(await page.locator('#tabs [data-tab] span').allInnerTexts(), ['Übersicht', 'Kalender', 'Analyse', 'Mehr']));
   for (const from of ['.gauge', '.tile']) { await page.click(`${from}[data-act=sleep]`); await page.waitForTimeout(320); await step(`${tag}: Fenster Schlaf über ${from}`, async () => { assert.match(await page.innerText('#sheet'), /Schlaf[^]*Letzte Nacht[^]*Tief[^]*Dein Bedarf[^]*Heute ins Bett bis/); assert.equal(await page.locator('#sheet [data-chart=sleep]').count(), 1); }); if (from === '.gauge') await inspect(page, `${tag}-fenster-schlaf`); await page.click('#sheet [data-act=close]'); }
   await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
@@ -462,8 +464,8 @@ const states = {
   'nacht-fehlt': [{ garmin: { skip, day: noSync } }, /Warte auf die Nacht/],
   geschaetzt: [{ garmin: { skip } }, /geschätzt/],
   teilnacht: [{ garmin: { day: (d, i) => (i ? {} : { sleep: { sleepTimeSeconds: 12000 }, daily: { stress: { avgLevel: 20, uncategorizedDurationInMillis: 9000000 } } }) } }, /nur einen Teil der Nacht/],
-  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /teilweise erholt[^]*nur die HRV auffällig/],
-  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /wenig erholt/],
+  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /morgens \d+[^]*nur die HRV auffällig/],
+  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /morgens [12]?\d\n/],
   'schluessel-abgelaufen': [{ garmin: { fail: { '/token': 401 } } }, /abgelaufen oder ungültig/],
   'schluessel-fehlt': [{ env: { GARMIN_API_KEY: '' } }, /fehlt der Garmin-Schlüssel/],
   gebremst: [{ garmin: { fail: { '/hrv-service': 429 } } }, /Garmin bremst/],
@@ -628,7 +630,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await s.storage.put('p:gross', { id: 'gross', created: 1, date: T, sport: 'ride', name: 'Lange Ausfahrt <b>', note: '', dist: 0, dur: 21600, steps: [st('warmup', 900, 1), st('main', 19800, 2), st('cooldown', 900, 1)] });
   const plan = async () => Object.values((await s.get('/v1/export')).data.plans).find(p => p.id === 'gross');
   await page.goto(HOME); await settle(page); await go(page, 'home');
-  await step(`${tag}: zu viel`, async () => { await has(page, /Dein Plan für heute liegt über deiner Grenze[^]*Heute etwas weniger[^]*über deiner Grenze wie \d:\d\d h lockeres Training[^]*Kürzer:[^]*Wie geplant/); assert.equal(await page.locator('.dial .band').count(), 1); assert.equal(await page.locator('.dial .soon').count(), 1); assert.equal(await page.locator('#main b b').count(), 0); }); await inspect(page, `${tag}-vorschlag`);
+  await step(`${tag}: zu viel`, async () => { await has(page, /Dein Plan für heute liegt über deiner Grenze[^]*Heute etwas weniger[^]*über deiner Grenze wie \d:\d\d h lockeres Training[^]*Kürzer:[^]*Wie geplant/); assert.equal(await page.locator('.dial .band').count(), 1); assert.equal(await page.locator('.gauge[data-act=load] .soon').count(), 1); assert.equal(await page.locator('#main b b').count(), 0); }); await inspect(page, `${tag}-vorschlag`);
   await page.click('.gauge[data-act=load]'); await page.waitForTimeout(320); await step(`${tag}: Fenster`, async () => assert.match(await page.innerText('#sheet'), /Bisher[^]*Bereich für heute[^]*Grenze für heute[^]*Mit deinem Plan, geschätzt[^]*zu viel wie[^]*Bis zur Grenze[^]*Orientierung[^]*nicht sicher vor Verletzungen/)); await inspect(page, `${tag}-fenster`); await page.click('#sheet [data-act=close]');
   await page.click('[data-adapt=keep]'); await step(`${tag}: wie geplant`, () => page.waitForFunction(() => /Du trainierst wie geplant/.test(document.querySelector('#main').innerText))); await page.click('[data-adapt=undo]'); await page.waitForSelector('[data-adapt=cut]');
   await page.click('[data-adapt=cut]'); await page.waitForSelector('#main [data-adapt]', { state: 'detached' });
@@ -690,7 +692,7 @@ if (mine()) {
   await step('Verbinden mit falschem Passwort', async () => { await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); assert.equal(await page.inputValue('[name=url]'), 'server.test/'); });
   await inspect(page, 'start-fehler');
   await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
-  await step('Verbunden', () => has(page, /gut erholt|teilweise erholt|wenig erholt/));
+  await step('Verbunden', () => has(page, /morgens \d+/));
 
   await step('Kein Alles-gut-Knopf', async () => assert.equal(await page.locator('[data-act=allgood]').count(), 0));
   await page.click('#main [data-act=check]'); await page.waitForTimeout(320); await inspect(page, 'check-leer'); await page.click('#check .btn.main');
@@ -821,7 +823,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 56); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 92); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -857,7 +859,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 56); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 92); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
