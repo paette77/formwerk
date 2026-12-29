@@ -1,7 +1,7 @@
 // Plan an die Erholung anpassen (seit 1.8). Reine Funktionen: Sie machen nur Vorschläge, übernommen wird erst nach Bestätigung.
 // Alle Grenzen hier sind Annahmen, siehe CLAUDE.md, „Anpassung an die Erholung“.
 import { dayRules, withTargets } from './session.js';
-import { far, fitInto, hardPlan, LIMITS, shorter, worstDay } from './load.js';
+import { far, fitInto, LIMITS } from './load.js';
 
 export const LEVEL = { ok: 0, hint: 1, light: 2, rest: 3, stop: 4 };
 const LONG = { swim: 75, ride: 120, run: 75, multi: 120 }; // Minuten, ab denen eine Einheit als lang gilt
@@ -121,43 +121,12 @@ export function adaptPlan({ signs, check, recommendation, plans, week, today, ti
     const hit = (PAIN_SPORTS[spot] || []).filter(s => sports.has(s)).map(s => SPORT[s]);
     if (hit.length) notes.push(`Schmerzen (${painLabels[spot]}): ${hit.join(' und ')} belastet diese Stelle. Hör auf, wenn es stärker wird.`);
   }
-  const r = load?.run, dress = unit => withTargets(unit, zones);
-  if (r && level < LEVEL.rest) {
-    const out = units.find(x => x.id === r.id), u = mine.find(x => x.id === r.id), unit = u && level < LEVEL.light && !units.some(x => x.options.length || x.kept) && u.adapt?.kind !== 'keep' ? runCut(u, r) : null;
-    if (unit) Object.assign(out, { level: LEVEL.light, cause: 'load', options: [{ action: 'cut', unit: dress(unit) }], reasons: [runText(r)] });
-    else if (u?.adapt?.kind !== 'keep') notes.push(`${runText(r)}. Lange Läufe steigerst du besser in kleinen Schritten.`);
-  }
-  return { level, signs: signs.map(s => s.key), reasons, units, notes, week: load?.ahead ? aheadPlan({ ahead: load.ahead, plans, today, level, busy: units.some(x => x.options.length), reasons, estimate, dress, races }) : [] };
+  const r = load?.run;
+  if (r && level < LEVEL.rest) notes.push(`${runText(r)}. Lange Läufe steigerst du besser in kleinen Schritten.`);
+  return { level, signs: signs.map(s => s.key), reasons, units, notes };
 }
 
 const runText = r => `Der geplante Lauf ist mit ${far(r, r.plan)} mehr als 10 % länger als dein längster der letzten 30 Tage (${far(r, r.longest)})`;
-const runCut = (u, r) => (u.sport === 'run' ? [1, 0.95, 0.9, 0.85].map(k => shorter(u, k * LIMITS.run * r.longest / r.plan)).find(x => x[r.by] && x[r.by] <= LIMITS.run * r.longest) || null : null);
-
-// Die nächsten Tage (seit 1.21): Passt der Plan nicht in den Rahmen der Woche, ein Vorschlag für die größte offene Einheit.
-// Viel Belastung und zugleich wenig erholt: Intensives an den nächsten zwei Tagen lockerer. Nie zu Wettkampftagen, nie nach „Wie geplant“.
-function aheadPlan({ ahead, plans, today, level, busy, reasons, estimate, dress, races }) {
-  const open = plans.filter(p => p.date > today && ahead.open[p.date]?.some(x => x.id === p.id) && !races.some(r => r.date === p.date)).sort((a, b) => a.date.localeCompare(b.date));
-  if (level >= LEVEL.stop || open.some(p => p.adapt?.kind === 'keep')) return [];
-  const worst = worstDay(ahead), size = p => ahead.units[p.id] || 0, one = (u, options, why) => ({ id: u.id, date: u.date, level: LEVEL.light, cause: 'week', kept: false, options, reasons: why });
-  if (worst && level >= LEVEL.light) {
-    const soon = open.filter(p => p.date <= addTwo(today) && hardPlan(p)).map(u => one(u, [{ action: 'light', unit: dress(easier(u)) }], ['In dieser Woche kommt viel Belastung zusammen', ...reasons])).filter(x => x.options[0].unit);
-    if (soon.length) return soon;
-  }
-  if (busy) return []; // erst über heute entscheiden, danach rechnet der Server neu
-  const u = worst && open.filter(p => p.date <= worst.date && size(p)).sort((a, b) => size(b) - size(a))[0];
-  if (u) {
-    const room = size(u) - (worst.sum - worst.frame.trimp), put = (action, unit) => (unit ? [{ action, unit: dress(unit) }] : []), f = worst.frame;
-    const options = u.sport === 'strength' ? put('light', easier(u)) : [...put('cut', fitInto(u, room, estimate)), ...(kindOf(u) === 'hard' ? put('light', fitInto(easier(u) || u, room, estimate, true)) : [])];
-    if (!options.length) { const x = veryShort(u); options.push(...(x && x.dur < u.dur ? put('short', x) : []), { action: 'rest' }); }
-    const pct = v => Math.round(v / f.ref * 100);
-    return [one(u, options, [f.why === 'return' ? `Nach deiner Pause von ${f.days} Tagen steigerst du besser schrittweise: Geplant sind etwa ${pct(worst.sum)} % deiner üblichen Woche davor, dein Rahmen liegt bei ${pct(f.trimp)} %` : `In den 7 Tagen bis ${dayName(worst.date)} kämen etwa ${pct(worst.sum)} % deiner üblichen Woche zusammen, dein Rahmen liegt bei ${pct(f.trimp)} %`])];
-  }
-  for (const r of ahead.runs || []) { const p = open.find(x => x.id === r.id), unit = p && runCut(p, r); if (unit) return [one(p, [{ action: 'cut', unit: dress(unit) }], [runText(r)])]; }
-  return [];
-}
-const dayName = date => new Date(date + 'T12:00:00Z').toLocaleDateString('de-DE', { weekday: 'long', timeZone: 'UTC' });
-const addTwo = date => new Date(Date.parse(date + 'T12:00:00Z') + 2 * 86400000).toISOString().slice(0, 10);
-
 // Die leichtere Fassung passt möglichst auch in den Platz bis zur Grenze.
 const roomy = (unit, room, estimate) => (unit && room !== null && unit.dur ? fitInto(unit, room, estimate, true) || unit : unit);
 
@@ -183,7 +152,7 @@ function overload({ mine, units, load, planned, estimate, add, move }) {
   Object.assign(out, { level: LEVEL.light, cause: 'load', options, reasons: [`Der Plan für heute liegt etwa so viel über deiner Grenze wie ${over < 90 ? `${over} Minuten` : `${Math.floor(over / 60)}:${String(over % 60).padStart(2, '0')} h`} lockeres Training`, ...(LOAD_WHY[load.why] ? [LOAD_WHY[load.why]] : [])] });
 }
 const LOAD_WHY = {
-  week: 'Mit den letzten 6 Tagen käme deutlich mehr zusammen als in deinen üblichen Wochen', return: 'Nach deiner Trainingspause steigt die Grenze Woche für Woche wieder an', sick: 'Du warst gerade noch krank gemeldet, deshalb gilt die Grenze für lockere 45 Minuten', day: 'Es wäre deutlich mehr als an deinem härtesten Tag der letzten 30 Tage',
+  sick: 'Du warst gerade noch krank gemeldet, deshalb gilt die Grenze für lockere 45 Minuten', day: 'Es wäre deutlich mehr als an deinem härtesten Tag der letzten 30 Tage',
   light: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute niedriger', red: 'Deine Erholung ist heute rot, deshalb gilt die Grenze für einen leichteren Trainingstag', rest: 'Wegen der Anzeichen für schlechte Erholung ist die Grenze heute sehr niedrig',
 };
 

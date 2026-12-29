@@ -16,7 +16,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.21.0';
+const VERSION = '1.22.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -680,7 +680,7 @@ export class Store {
       if (plan.date < today) throw new BadRequest('Vergangene Einheiten lassen sich nicht zurücksetzen.');
       next = restore(plan, today);
     } else {
-      const { units, week } = (await this.summary()).adapt, u = [...units, ...week].find(x => x.id === id);
+      const u = (await this.summary()).adapt.units.find(x => x.id === id);
       const found = b.action === 'keep' && u?.options.length ? { action: 'keep' } : u?.options.find(o => o.action === b.action);
       if (!found) throw new BadRequest('Dieser Vorschlag gilt nicht mehr. Bitte lade neu.');
       const option = found.unit ? { ...found, unit: { ...found.unit, ...(found.unit.steps ? { steps: cleanSteps(found.unit.steps, found.unit.sport) } : {}) } } : found;

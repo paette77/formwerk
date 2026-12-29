@@ -247,12 +247,10 @@ await test('Belastungssteuerung', async () => {
   const x = await s.get('/v1/export'); assert.ok(!x.text.includes('"guide"'));
   eq((await setup({ garmin: { nights: 10, acts: [] } }).get('/v1/summary')).data.load.guide.why, 'data');
 });
-await test('Belastung der nächsten Tage', async () => {
-  const acts = Array.from({ length: 40 }, (_, i) => activity(i + 1, addDays(T, -1 - i), '06:00', 'running', 50, { distance: 8000 })), s = setup({ garmin: { acts } }), day = addDays(T, 2);
-  await s.get('/v1/summary'); await s.storage.put('p:y', { id: 'y', created: 1, date: day, sport: 'ride', name: 'Riesig', note: '', dur: 28800, dist: 0 });
-  let d = (await s.get('/v1/summary')).data; assert.deepEqual([d.load.guide.week.state, d.adapt.week[0].id, d.adapt.units.length], ['over', 'y', 0]); eq(d.draftLoad, undefined);
-  d = (await s.post('/v1/adapt', { id: 'y', action: 'cut' })).data.summary; const p = s.storage.map.get('p:y'); assert.deepEqual([p.date, p.orig.dur, p.adapt.kind, d.adapt.week.length], [day, 28800, 'cut', 0]); assert.ok(p.dur < 28800);
-  await s.post('/v1/adapt', { id: 'y', action: 'undo' }); d = (await s.post('/v1/adapt', { id: 'y', action: 'keep' })).data.summary; eq(d.adapt.week.length, 0); eq(s.storage.map.get('p:y').dur, 28800);
+await test('Volle Woche ändert Grenze und Plan nicht', async () => {
+  const acts = Array.from({ length: 40 }, (_, i) => activity(i + 1, addDays(T, -1 - i), '06:00', 'running', i < 6 ? 110 : 50, { distance: 8000 })), s = setup({ garmin: { acts } });
+  await s.get('/v1/summary'); await s.storage.put('p:y', { id: 'y', created: 1, date: addDays(T, 2), sport: 'ride', name: 'Riesig', note: '', dur: 64800, dist: 0 });
+  const d = (await s.get('/v1/summary')).data; assert.deepEqual([d.load.guide.why, d.load.guide.week.state, d.adapt.units.length, d.adapt.week, d.draftLoad], ['day', 'over', 0, undefined, undefined]); eq((await s.post('/v1/adapt', { id: 'y', action: 'cut' })).status, 400);
 });
 await test('Anstrengung und Befinden vom Garmin-Gerät', async () => {
   const s = setup({ garmin: { acts: [activity(1, T, '06:00', 'running', 60), activity(2, addDays(T, -1), '06:00', 'running', 60)], files: { 1: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 }), { rpe: 80, feel: 25 }), 2: fitZip(loop({ sec: 3600, speed: () => 3, hr: () => 135 })) } } });

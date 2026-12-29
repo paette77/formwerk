@@ -1,4 +1,4 @@
-// Belastungssteuerung (seit 1.15, überarbeitet in 1.21): persönliche Grenze für heute, Rahmen für die Woche, Wiedereinstieg nach Pausen. Reine Funktionen.
+// Belastungssteuerung (seit 1.15): Grenze und Bereich für heute nach der Ermüdung des Körpers (seit 1.22). Woche und Wiedereinstieg nur als Vergleich. Reine Funktionen.
 // Alle Grenzen sind Annahmen, siehe CLAUDE.md, „Belastungssteuerung“. Sie machen nur Vorschläge und nie einen zu mehr Training. Nichts davon geht an die KI.
 import { addDays, diffDays, loadScore, mondayOf, sportOf, trimp } from './model.js';
 import { stepTotals } from './session.js';
@@ -56,31 +56,28 @@ export function weekFrame({ trimpOf, everyday, today, firstDate, date = today })
   return ref > 4 * LIMITS.floor ? { trimp: Math.max(7 * LIMITS.floor, LIMITS.week * ref), ref, why: 'week' } : null;
 }
 
-// Höchste Belastung für heute aus den Tagen davor. Heute selbst zählt nicht mit, damit die Grenze beim Training nicht wandert.
-export function dayLimit({ trimpOf, everyday, today, firstDate, level = 0, sick = false, color = null }) {
+// Höchste Belastung für heute. Seit 1.22 bestimmt nur der Körper: Farbe der Erholung, Anzeichen und Krankmeldung.
+// Die eigenen Trainingstage geben nur den Maßstab, die Menge der letzten Tage senkt nichts. Heute selbst zählt nicht mit.
+export function dayLimit({ trimpOf, today, firstDate, level = 0, sick = false, color = null }) {
   if (level === 4) return { trimp: 0, why: 'stop' };
   const have = firstDate ? Math.max(0, diffDays(today, firstDate)) : 0;
   if (have < LIMITS.days) return { trimp: null, why: 'data', wait: LIMITS.days - have };
-  const frame = weekFrame({ trimpOf, everyday, today, firstDate });
-  if (!frame) return { trimp: null, why: 'little' };
-  const past = span(trimpOf, addDays(today, -1), 30), train = past.slice(0, 28).filter(x => x > LIMITS.floor);
-  const rules = [['week', frame.trimp - sum(past.slice(0, 6))]];
-  if (frame.why === 'return') rules[0][0] = 'return', rules.push(['return', frame.trimp / 3]); // nach einer Pause höchstens ein Drittel an einem Tag
-  else rules.push(['day', LIMITS.day * Math.max(...past)]);
+  const past = span(trimpOf, addDays(today, -1), 30), train = past.slice(0, 28).filter(x => x > LIMITS.floor), enough = train.length >= 4, rules = [];
+  if (enough) rules.push(['day', LIMITS.day * Math.max(...past)]);
   if (sick) rules.push(['sick', LIMITS.sick]);
-  if (level === 2 && train.length) rules.push(['light', LIMITS.light * sum(train) / train.length]);
+  if (level === 2 && enough) rules.push(['light', LIMITS.light * sum(train) / train.length]);
   if (level === 3) rules.push(['rest', LIMITS.floor]);
-  if (color === 'red' && train.length >= 4) rules.push(['red', part(train, 0.25)]); // nur so viel wie an deinen leichteren Trainingstagen
-  const [why, value] = rules.sort((a, b) => a[1] - b[1])[0];
-  const cap = Math.max(LIMITS.floor, value);
-  return { trimp: cap, why, range: rangeOf({ cap, train, color, back: frame.why === 'return' }) };
+  if (color === 'red' && enough) rules.push(['red', part(train, 0.25)]); // nur so viel wie an deinen leichteren Trainingstagen
+  if (!rules.length) return { trimp: null, why: 'little' };
+  const [why, value] = rules.sort((a, b) => a[1] - b[1])[0], cap = Math.max(LIMITS.floor, value);
+  return { trimp: cap, why, range: enough ? rangeOf({ cap, train, color }) : null };
 }
 // Bereich für heute (seit 1.21) aus der Erholung und den eigenen Trainingstagen, ohne den Plan zu kennen. Nie ein Soll.
 // Grün: vom mittleren Trainingstag bis zur Grenze. Gelb: die mittlere Hälfte der Trainingstage. Rot: bis zur Grenze, die dann niedrig ist.
-function rangeOf({ cap, train, color, back }) {
+function rangeOf({ cap, train, color }) {
   if (!color) return null;
-  const few = back || train.length < 4, hi = color === 'yellow' && !few ? Math.max(LIMITS.floor, Math.min(cap, part(train, 0.75))) : cap;
-  const lo = few || color === 'red' ? 0 : part(train, color === 'green' ? 0.5 : 0.25);
+  const hi = color === 'yellow' ? Math.max(LIMITS.floor, Math.min(cap, part(train, 0.75))) : cap;
+  const lo = color === 'red' ? 0 : part(train, color === 'green' ? 0.5 : 0.25);
   return { lo: lo < hi * 0.9 ? lo : 0, hi, color };
 }
 
@@ -179,15 +176,14 @@ export const longRuns = ({ plans, ...o }) => plans.map(p => longRun({ ...o, plan
 
 const over = d => d.sum > d.frame.trimp * LIMITS.slack;
 // Der Tag, an dem der Rahmen am weitesten überschritten wird. Wettkampftage zählen nicht, und ohne geplante Einheit bis dahin gibt es nichts zu ändern.
-export const worstDay = ahead => ahead.days.filter(d => over(d) && !d.race && ahead.planned(d.date)).sort((a, b) => b.sum / b.frame.trimp - a.sum / a.frame.trimp)[0] || null;
+const worstDay = ahead => ahead.days.filter(d => over(d) && !d.race && ahead.planned(d.date)).sort((a, b) => b.sum / b.frame.trimp - a.sum / a.frame.trimp)[0] || null;
 
-// Für die App: alles in Prozent der üblichen Woche.
-function weekView({ ahead, trimpOf, today, level }) {
+// Für die App, nur zur Information: alles in Prozent der üblichen Woche. Ändert weder Grenze noch Vorschläge.
+function weekView({ ahead, trimpOf, today }) {
   const last = ahead.days.find(d => d.date === ahead.sunday), { frame } = last, pct = v => Math.round(v / frame.ref * 100);
-  const done = sum(span(trimpOf, today, diffDays(today, mondayOf(today)) + 1)), much = !!worstDay(ahead), tired = level >= 2;
+  const done = sum(span(trimpOf, today, diffDays(today, mondayOf(today)) + 1));
   return {
     done: pct(done), plan: pct(last.sum), frame: pct(frame.trimp), state: over(last) ? 'over' : last.sum > frame.trimp ? 'close' : 'ok',
-    status: much && tired ? 'both' : much ? 'much' : tired ? 'tired' : 'ok', later: much && !over(last),
     back: frame.why === 'return' ? { days: frame.days, week: frame.week, weeks: frame.weeks } : null,
     pairs: ahead.days.filter(d => d.pair && !d.race).map(d => d.date),
   };
@@ -208,21 +204,21 @@ export const far = (r, v) => (r.by === 'dist' ? `${(v / 1000).toFixed(1).replace
 
 // Alles zur Belastung von heute und den nächsten Tagen. open: heute geplante, noch offene Einheiten.
 export function guide({ trimpOf, everyday, today, firstDate, level, race, open, plans = open, races = [], acts, estimate, sick = false, color = null }) {
-  const limit = race ? { trimp: null, why: 'race' } : dayLimit({ trimpOf, everyday, today, firstDate, level, sick, color });
+  const limit = race ? { trimp: null, why: 'race' } : dayLimit({ trimpOf, today, firstDate, level, sick, color });
   const done = trimpOf(today), list = open.map(p => ({ id: p.id, trimp: estimate(p) })), plan = list.reduce((n, x) => n + (x.trimp || 0), 0), all = done + plan, cap = limit.trimp;
   const ahead = outlook({ trimpOf, everyday, today, firstDate, plans, acts, estimate, races });
   const range = limit.range && { lo: Math.round(loadScore(limit.range.lo)), hi: Math.round(loadScore(limit.range.hi)), color }, score = v => Math.round(loadScore(v));
   const easy = t => Math.max(0, Math.round(t / 2 / 5) * 5); // Minuten in Zone 2
   return {
     // Für die Vorschläge im Server, geht nicht an die App.
-    calc: { cap, done, units: Object.fromEntries(list.map(x => [x.id, x.trimp])), run: race ? null : longRun({ plans: open, acts, today }), ahead: ahead && { ...ahead, runs: longRuns({ plans: plans.filter(p => p.date > today && ahead.open[p.date]), acts, today }) } },
+    calc: { cap, done, units: Object.fromEntries(list.map(x => [x.id, x.trimp])), run: race ? null : longRun({ plans: open, acts, today }) },
     out: {
       limit: cap === null ? null : Math.round(loadScore(cap)), why: limit.why, ...(limit.wait ? { wait: limit.wait } : {}),
       range: range || null, above: !!range && all <= cap && score(all) > range.hi,
       plan: list.length ? Math.round(loadScore(all)) : null, unknown: list.filter(x => x.trimp === null).length,
       state: cap === null ? null : all <= cap ? 'ok' : all <= cap * LIMITS.slack ? 'close' : 'over',
       left: cap === null ? null : easy(cap - done), over: cap === null ? 0 : easy(all - cap), overDone: cap !== null && done > cap * LIMITS.slack,
-      week: ahead && weekView({ ahead, trimpOf, today, level }),
+      week: ahead && weekView({ ahead, trimpOf, today }),
     },
   };
 }
