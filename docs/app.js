@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.23.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.24.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -115,6 +115,12 @@ async function loadBuilder() {
     if (!E) { m.init({ S, $, ERR, esc, api, card, toast, submit, render: () => render(), openSheet, closeSheet, forms, decimal, findPlan, allDays, isoToday, savePlan, SPORTS, ZONES, PART, UNIT, span, km, dur, amount, percent, info, lines, detail, hasDetail, sportName, distLabel }); E = m; }
     return E;
   } catch { throw new Error('Der Baukasten lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+// Bild einer Einheit zum Teilen (share.js), lädt erst beim ersten Öffnen und geht danach auch ohne Netz.
+let I = null;
+async function loadShare() {
+  if (I) return I;
+  try { const m = await import('./share.js'); m.init({ S, $, esc, num, openSheet, toast, dayText, km, longTime, shortSpeed, LOGO }); return (I = m); } catch { throw new Error('Das Teilen lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 const trainCard = () => card(`<div class="stack"><h2>Jetzt trainieren</h2><div class="go"><button data-kraft="session"><i>${icon('lift')}</i>Kraft&shy;einheit</button><button data-kraft="quick"><i>${icon('bolt')}</i>Quick Session</button></div><p class="soft small">Quick Session: Dehnen, Mobility, Rumpf oder kurze Kraft, ab 5 Minuten.</p>${K ? K.setupHint() : ''}</div>`);
 const unsent = () => !!(mem.get('kraft_offen') || mem.get('kraft_setup'));
@@ -605,7 +611,7 @@ function doneSheet({ u, date }) {
   const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
   openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
     ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
-    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div>${sport === 'ride' ? bikeBox(u) : ''}${pairBox(u)}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div><button type="button" class="btn" data-act="share">Bild teilen</button>${sport === 'ride' ? bikeBox(u) : ''}${pairBox(u)}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
       <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
       <fieldset><legend>Wie ging es dir?</legend><div class="chips">${FEELS.slice(1).map((l, i) => `<label class="chip"><input type="radio" name="feel" value="${i + 1}" ${u.feel === i + 1 ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${u.device?.rpe || u.device?.feel ? `<p class="soft small">${u.device?.rpe && u.device?.feel ? 'Beide Angaben kommen' : u.device?.rpe ? 'Die Anstrengung kommt' : 'Das Befinden kommt'} von deinem Garmin-Gerät. Speicherst du hier etwas anderes, gilt deine Angabe.</p>` : ''}
@@ -669,10 +675,11 @@ const RISE = pct => (pct < 3 ? 'Dein Puls blieb stabil.' : pct <= 8 ? 'Dein Puls
 const speedText = (sport, v) => (!(v > 0.2) ? '–' : sport === 'run' ? `${mss(Math.round(1000 / v))} min/km` : sport === 'swim' ? `${mss(Math.round(100 / v))} min/100 m` : `${num(v * 3.6, 1)} km/h`);
 const shortSpeed = (sport, v) => (sport === 'ride' ? `${num(v * 3.6, 1)} km/h` : mss(Math.round((sport === 'swim' ? 100 : 1000) / v)));
 const longTime = sec => (sec >= 3600 ? `${Math.floor(sec / 3600)}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}` : mss(sec));
+const readUnit = ({ u, date }) => api('GET', `/v1/unit?id=${encodeURIComponent(u.id)}&date=${date}${u.plan ? `&plan=${encodeURIComponent(u.plan.id)}` : ''}`);
 async function loadDetail() {
-  const mine = track, { u, date } = mine, here = () => track === mine && $('#detail');
+  const mine = track, here = () => track === mine && $('#detail');
   try {
-    const d = await api('GET', `/v1/unit?id=${encodeURIComponent(u.id)}&date=${date}${u.plan ? `&plan=${encodeURIComponent(u.plan.id)}` : ''}`);
+    const d = await readUnit(mine);
     if (!here()) return; // inzwischen geschlossen
     Object.assign(track, d, { d });
     const has = k => d.route.flat().some(q => q[k] !== null);
@@ -1454,6 +1461,7 @@ const PRIVACY = `<div class="text">
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung oder zu hoher Belastung eine leichtere Einheit vorzuschlagen. Dafür rechnet er jeden Tag eine persönliche Belastungsgrenze aus, sie wird nicht gespeichert. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster etwas zu Beschwerden oder Ergänzungen zum Krafttraining und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
+  <h3>Bild teilen</h3><p>Das Bild einer Einheit und ein Foto dafür verarbeitet nur dein Gerät, sie werden nicht hochgeladen und nicht gespeichert. Erst wenn du es teilst, bekommt die gewählte App das Bild, zum Beispiel Instagram (Meta). Dort gelten deren Regeln. Puls und Kalorien sind anfangs nicht auf dem Bild, Start, Ziel und private Orte fehlen so wie in deiner Strecke.</p>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst, auch die Trainingsbibliothek. Krafteinheiten, geplante Einheiten, Wochenziele und deine Angaben zu Anstrengung, Befinden und gefahrenem Rad werden nach 400 Tagen von selbst gelöscht, Verläufe und Strecken nach etwa vier Monaten. Anstrengung und Befinden von Garmin bleiben, bis du alles löschst. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
@@ -1534,6 +1542,10 @@ const actions = {
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
   resultdel: async b => { if (await submit(b, sheetErr(), () => putProfile({ results: S.data.profile.results.filter((_, i) => i !== +b.dataset.nr) }, 'Gelöscht'))) closeSheet(); },
   seasonview: () => { S.tab = 'cal'; S.calMode = 'season'; render(); scrollTo(0, 0); },
+  share() {
+    const t = track, { u, date, sport, d } = t, file = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
+    loadShare().then(m => m.open({ u, date, sport, d, name: u.plan?.name || u.name || SPORTS[sport], load: async () => (file ? readUnit(t) : null) }), e => toast(e.message));
+  },
   privacy: () => openSheet('Datenschutz', PRIVACY),
   keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt der App, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
   refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
