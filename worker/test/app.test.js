@@ -125,8 +125,8 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
   await page.click('#tabs [data-tab=home]');
   await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .band').count(), 1); await has(page, /Bereich (bis )?\d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
   await step(`${tag}: Reihenfolge`, () => has(page, /Morgen-Check[^]*Erholung\s+[^]*Jetzt trainieren[^]*Schlaf[^]*HRV[^]*Ruhepuls[^]*Gewicht/));
-  await step(`${tag}: Ring Erholung sinkt am Tag`, async () => { const g = page.locator('.gauge[data-act=why]'), [cur, , morning] = (await g.innerText()).split(/\n+/); assert.ok(Number(cur) < Number(morning.replace('morgens ', '')), await g.innerText()); assert.equal(await g.locator('.soon').count(), 1); });
-  await page.click('.gauge[data-act=why]'); await page.waitForTimeout(320); await step(`${tag}: Fenster Erholung`, async () => assert.match(await page.innerText('#sheet'), /Jetzt[^]*Heute Morgen lag deine Erholung bei \d+, jetzt bei etwa \d+[^]*Schätzung[^]*Dein Wert von heute Morgen: \d+[^]*zählt \d+ %/)); await inspect(page, `${tag}-fenster-erholung`); await page.click('#sheet [data-act=close]');
+  await step(`${tag}: Ring Erholung bleibt ohne Training beim Morgenwert`, async () => { const g = page.locator('.gauge[data-act=why]'); assert.doesNotMatch(await g.innerText(), /morgens/); assert.equal(await g.locator('.soon').count(), 0); });
+  await page.click('.gauge[data-act=why]'); await page.waitForTimeout(320); await step(`${tag}: Fenster Erholung`, async () => assert.match(await page.innerText('#sheet'), /^(?![^]*Nach deinem Training)[^]*zählt \d+ %/)); await inspect(page, `${tag}-fenster-erholung`); await page.click('#sheet [data-act=close]');
   await step(`${tag}: Ring Schlaf in Prozent`, async () => assert.match(await page.innerText('.gauge[data-act=sleep]'), /^\d+\s*%/)); await step(`${tag}: Schlaf nicht mehr in der Leiste`, async () => assert.deepEqual(await page.locator('#tabs [data-tab] span').allInnerTexts(), ['Übersicht', 'Kalender', 'Analyse', 'Mehr']));
   for (const from of ['.gauge', '.tile']) { await page.click(`${from}[data-act=sleep]`); await page.waitForTimeout(320); await step(`${tag}: Fenster Schlaf über ${from}`, async () => { assert.match(await page.innerText('#sheet'), /Schlaf[^]*Letzte Nacht[^]*Tief[^]*Dein Ziel[^]*8:00 h[^]*Schnitt der letzten 7 Nächte[^]*Heute ins Bett bis/); assert.equal(await page.locator('#sheet [data-chart=sleep]').count(), 1); }); if (from === '.gauge') await inspect(page, `${tag}-fenster-schlaf`); await page.click('#sheet [data-act=close]'); }
   await page.click('.tile[data-area=recovery]'); await step(`${tag}: Kachel führt zur Erholung`, async () => assert.equal(await page.locator('[data-chart=hrv]').count(), 1)); await go(page, 'home');
@@ -494,8 +494,8 @@ const states = {
   'nacht-fehlt': [{ garmin: { skip, day: noSync } }, /Warte auf die Nacht/],
   geschaetzt: [{ garmin: { skip } }, /geschätzt/],
   teilnacht: [{ garmin: { day: (d, i) => (i ? {} : { sleep: { sleepTimeSeconds: 12000 }, daily: { stress: { avgLevel: 20, uncategorizedDurationInMillis: 9000000 } } }) } }, /nur einen Teil der Nacht/],
-  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /morgens \d+[^]*nur die HRV auffällig/],
-  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /morgens [12]?\d\n/],
+  'nur-hrv': [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 30 }, sleep: { sleepTimeSeconds: 0 } }) } }, /Erholung\n+teilweise erholt[^]*nur die HRV auffällig/],
+  rot: [{ garmin: { day: (d, i) => (i ? {} : { hrv: { lastNightAvg: 41 }, sleep: { sleepTimeSeconds: 16000 }, daily: { heartRate: { restingValue: 60 } } }) } }, /\n[12]?\d\n+Erholung\n+wenig erholt/],
   'schluessel-abgelaufen': [{ garmin: { fail: { '/token': 401 } } }, /abgelaufen oder ungültig/],
   'schluessel-fehlt': [{ env: { GARMIN_API_KEY: '' } }, /fehlt der Garmin-Schlüssel/],
   gebremst: [{ garmin: { fail: { '/hrv-service': 429 } } }, /Garmin bremst/],
@@ -510,6 +510,13 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await go(page, 'home'); await page.click('.gauge[data-act=sleep]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-schlaf`); await page.click('#sheet [data-act=close]');
   if (name === 'schluessel-abgelaufen') { await page.click('[data-act=keyhelp]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-hilfe`); }
   await page.context().close();
+}
+
+// Ring Erholung nach dem Training
+for (const [width, theme] of [[375, 'dark'], [320, 'light']]) if (mine()) {
+  const page = await open(await normal({ garmin: { acts: [activity(1, T, '05:00', 'running', 60, { distance: 10000 })] } }), { width, theme }); await page.goto(HOME); await settle(page); await go(page, 'home');
+  await step(`Ring nach Training ${width}`, async () => { const g = page.locator('.gauge[data-act=why]'), m = /(\d+)[^]*morgens (\d+)/.exec(await g.innerText()); assert.ok(m && +m[1] < +m[2], await g.innerText()); assert.equal(await g.locator('.soon').count(), 1); });
+  await inspect(page, `ring-training-${width}`); await page.click('.gauge[data-act=why]'); await page.waitForTimeout(320); await step(`Warum nach Training ${width}`, async () => assert.match(await page.innerText('#sheet'), /Nach deinem Training[^]*Heute Morgen lag deine Erholung bei \d+[^]*zieht die App \d+ % ab[^]*Sie zählt nicht zur Erholung/)); await inspect(page, `ring-warum-${width}`); await page.context().close();
 }
 
 // Teilnacht im Fenster „Schlaf“: ohne eigene Angabe kein Vergleich mit dem Ziel, mit Angabe zählt sie. Dazu: heute nicht steigern gilt auch fürs Gewicht.
@@ -710,7 +717,7 @@ if (mine()) {
   await step('Verbinden mit falschem Passwort', async () => { await page.waitForFunction(() => document.querySelector('#connect .error').textContent); await has(page, /Passwort stimmt nicht/); assert.equal(await page.inputValue('[name=url]'), 'server.test/'); });
   await inspect(page, 'start-fehler');
   await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
-  await step('Verbunden', () => has(page, /morgens \d+/));
+  await step('Verbunden', () => has(page, /\d+\n+Erholung\n+(gut|teilweise|wenig) erholt/));
 
   await step('Kein Alles-gut-Knopf', async () => assert.equal(await page.locator('[data-act=allgood]').count(), 0));
   await page.click('#main [data-act=check]'); await page.waitForTimeout(320); await inspect(page, 'check-leer'); await page.click('#check .btn.main');

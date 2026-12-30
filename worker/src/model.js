@@ -206,13 +206,14 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
   };
 }
 
-// Erholung im Laufe des Tages (seit 1.26, Annahme): der Wert vom Morgen, verringert im selben Verhältnis wie die Body Battery seit ihrem Tageshoch.
+// Erholung nach dem Training (seit 1.34, vom Nutzer so gewünscht): Es gilt der Wert vom Morgen, nur gemachtes Training senkt ihn. Bis 1.33 folgte der Ring der Body Battery.
+// Abzug in Prozent: TRAINING_CUT mal Belastung des heutigen Trainings (Skala 0 bis 100, ohne Schritte). Annahme, höchstens 40 %.
 // Nur für den Ring. Grenze, Bereich, Vorschläge und Verlauf rechnen weiter mit dem Wert vom Morgen, sonst zählte das Training von heute doppelt.
-export function recoveryNow(rec, day) {
-  const high = Math.max(day?.bbHigh || 0, day?.bbNow || 0);
-  if (rec.status !== 'ok' || !isNum(day?.bbNow) || !high) return null;
-  const score = round(rec.score * day.bbNow / high);
-  return { score, color: colorOf(score), battery: day.bbNow, high, at: day.syncedUntil ?? null };
+const TRAINING_CUT = 0.4;
+export function recoveryNow(rec, trained) {
+  if (!isNum(rec.score) || !(trained > 0)) return null;
+  const load = round(loadScore(trained)), minus = round(load * TRAINING_CUT), score = round(rec.score * (1 - minus / 100));
+  return score < rec.score ? { score, color: colorOf(score), load, minus } : null;
 }
 
 // ---------- Belastung ----------
@@ -795,7 +796,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
       load: { ...steer.calc, why: steer.out.why }, estimate, signs, check, recommendation, plans, week: cal.find(w => w.monday === monday),
       today, time: profile?.time, races, zones: z, painLabels: Object.fromEntries(Object.entries(PAIN).map(([k, p]) => [k, p.label])),
     }),
-    recovery: { ...rec, now: recoveryNow(rec, day) },
+    recovery: { ...rec, now: recoveryNow(rec, dayTrimp(today, { ...ctx, days: {} })) },
     recommendation,
     muscles: groups,
     sleep: {

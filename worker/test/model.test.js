@@ -136,12 +136,12 @@ test('Kraft-Empfehlung folgt den Anzeichen und dem Wettkampf', () => {
   const of = prio => M.buildSummary({ races: [{ id: 'r', name: 'x', date: M.addDays(T, 2), type: 'sprint', prio }], now: M.localToUtc(T, '09:00', TZ), tz: TZ }).recommendation.title;
   eq(of('A'), 'Pause vor dem Wettkampf'); eq(of('B'), 'Pause vor dem Wettkampf'); assert.notEqual(of('C'), 'Pause vor dem Wettkampf');
 });
-test('Ring Erholung sinkt mit der Body Battery', () => {
-  const r = { status: 'ok', score: 90 }, f = (day, x = r) => M.recoveryNow(x, day);
-  assert.deepEqual(f({ bbHigh: 80, bbNow: 40, syncedUntil: 5 }), { score: 45, color: 'yellow', battery: 40, high: 80, at: 5 });
-  assert.equal(f({ bbHigh: 80, bbNow: 80 }).score, 90); assert.equal(f({ bbHigh: 80, bbNow: 85 }).score, 90); assert.equal(f({ bbHigh: 80, bbNow: 20 }).color, 'red');
-  for (const day of [undefined, {}, { bbHigh: 80 }, { bbHigh: 80, bbNow: null }]) assert.equal(f(day), null);
-  for (const status of ['estimated', 'waiting', 'building']) assert.equal(f({ bbHigh: 80, bbNow: 40 }, { status, score: 60 }), null);
+test('Ring Erholung: Morgenwert, nur Training senkt ihn', () => {
+  const r = { status: 'ok', score: 80 }, f = (t, x = r) => M.recoveryNow(x, t), of = l => -220 * Math.log(1 - l / 100);
+  assert.deepEqual(f(of(50)), { score: 64, color: 'yellow', load: 50, minus: 20 }); eq(f(0), null); eq(f(50, { score: null }), null); eq(f(1e5).score, 48); eq(f(of(50), { status: 'estimated', score: 60 }).score, 48);
+  let last = 100; for (const l of [10, 30, 60, 90]) { const n = f(of(l)).score; assert.ok(n < last); last = n; }
+  const d = history(); d[T] = night(60, 52, 7, 80, { steps: 25000, bbHigh: 80, bbNow: 10 }); const run = acts => M.buildSummary({ days: d, acts, now: M.localToUtc(T, '20:00', TZ), tz: TZ }).recovery;
+  eq(run({}).now, null); const x = run({ [T]: [{ id: '1', date: T, time: '10:00', type: 'running', dur: 3600, zones: [600, 3000, 0, 0, 0] }] }); assert.ok(x.now.score < x.score); eq(x.score, run({}).score); // Schritte und Body Battery zählen nicht
 });
 test('Ring Schlaf', () => {
   const base = M.baseline(history(), T), f = (day, est) => { const x = M.sleepRing({ day, base, est }); return [x.pct, x.state, x.own]; };
