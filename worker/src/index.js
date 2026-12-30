@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, PAST_OLD, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchOlder, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -19,7 +19,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.31.0';
+const VERSION = '1.32.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -111,7 +111,7 @@ function cleanCheck(b, date) {
     feel: scales ? (scales.energy <= 2 ? 1 : scales.energy === 5 ? 3 : 2) : Math.round(numIn(b.feel, 1, 3) ?? 2),
     alc: b.alc === true, stress: scales ? scales.calm <= 2 : b.stress === true, sick: health === 'sick',
     sleepEst: h === null ? null : { h, q: ['schlecht', 'okay', 'gut'].includes(q) ? q : 'okay' },
-    health, note: text(b.note, 300), yesterday: YESTERDAY.filter(k => list(b.yesterday, 20).includes(k)), ...(scales ? { scales } : {}),
+    health, note: text(b.note, 300), yesterday: (b.past === 2 ? YESTERDAY : PAST_OLD).filter(k => list(b.yesterday, 20).includes(k)), ...(b.past === 2 ? { past: 2 } : {}), ...(scales ? { scales } : {}),
   };
 }
 function cleanPlan(b, today) {

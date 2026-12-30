@@ -204,6 +204,7 @@ await test('Morgen-Check mit fünf Fragen', async () => {
   assert.deepEqual(c.yesterday, []); const past = (await s.post('/v1/checkin', { scales: FIVE, yesterday: ['nap', 'late', 'late', 'fremd', 5], alc: true })).data;
   assert.deepEqual([past.checkin.yesterday, past.checkin.alc], [['late', 'nap'], true]); eq(past.summary.adapt.level, 0); // ändert den Plan nie
   assert.deepEqual((await s.post('/v1/checkin', { scales: FIVE, yesterday: 'late' })).data.checkin.yesterday, []);
+  const neu = (await s.post('/v1/checkin', { scales: FIVE, past: 2, yesterday: ['boots', 'late', 'coffee'] })).data.checkin; assert.deepEqual([neu.past, neu.yesterday], [2, ['coffee', 'boots']]); eq(past.checkin.past, undefined);
   eq(summary.history.at(-1).check, 19); eq(summary.history.at(-2).check, null);
   for (const scales of [{ energy: 3 }, { ...FIVE, sleep: 0 }, { ...FIVE, sleep: 2.5 }, { ...FIVE, drive: '' }]) eq((await s.post('/v1/checkin', { scales })).status, 400);
   // Alte Einträge und alte App bleiben gültig
@@ -480,10 +481,10 @@ await test('Schwimmen: Bahnen, Serien und Zonen nach der CSS', async () => {
 await test('KI erfährt nichts von Morgen-Check und Anpassung', async () => {
   const s = setup(), ai = fakeAI(s); await s.get('/v1/summary');
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 20, ride: 40, run: 30, strength: 10 } });
-  await s.post('/v1/checkin', { scales: FIVE, health: 'sick', note: 'NOTIZ', yesterday: ['late', 'travel'] }); await s.post('/v1/plan', { date: T, sport: 'run', dur: 3600, name: 'EIGEN' });
+  await s.post('/v1/checkin', { scales: FIVE, health: 'sick', note: 'NOTIZ', past: 2, yesterday: ['trip', 'boots'] }); await s.post('/v1/plan', { date: T, sport: 'run', dur: 3600, name: 'EIGEN' });
   const id = [...s.storage.map.keys()].find(k => k.startsWith('p:')).slice(2); eq((await s.post('/v1/adapt', { id, action: 'rest' })).status, 200);
   eq((await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6 })).status, 200);
-  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['krank', 'NOTIZ', 'EIGEN', 'reasons', 'orig', 'scales', 'yesterday', 'travel', 'ausgesetzt']) assert.ok(!sent.includes(t), t);
+  const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['krank', 'NOTIZ', 'EIGEN', 'reasons', 'orig', 'scales', 'yesterday', 'trip', 'boots', 'ausgesetzt']) assert.ok(!sent.includes(t), t);
   assert.ok(/bereits_geplant[^[]*\[\]/.test(sent));
 });
 await test('Gewicht und Ziele', async () => {

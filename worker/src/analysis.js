@@ -1,6 +1,6 @@
 // Trainingsanalyse: geplant gegen trainiert, locker und intensiv, Tempo und Watt bei gleichem Puls, Gewohnheiten.
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Die Analyse ändert nie den Plan und geht nie an die KI.
-import { addDays, diffDays, mondayOf, sportOf } from './model.js';
+import { addDays, diffDays, localToUtc, mondayOf, sportOf } from './model.js';
 import { intensity } from './session.js';
 import { paceZones, swimSeconds } from './swim.js';
 
@@ -143,20 +143,40 @@ export function progress({ acts, rest, races = [], today, weeks = 12 }) {
   });
 }
 
+// Erst ab zehn Nächten je Seite, weil die HRV stark schwankt (Annahme).
+const LEAST = 10;
+function sides(key, yes, no) {
+  const out = { key, n: yes.length, without: no.length, sleep: null, hrv: null };
+  const pair = f => { const a = yes.map(n => n[f]).filter(v => v > 0), b = no.map(n => n[f]).filter(v => v > 0); return a.length >= LEAST && b.length >= LEAST ? [mean(a), mean(b)] : null; };
+  const s = pair('sleep'), h = pair('hrv');
+  if (s) out.sleep = Math.round((s[0] - s[1]) / 60);
+  if (h) out.hrv = Math.round((h[0] / h[1] - 1) * 100);
+  return out;
+}
 // Schlaf und HRV nach Tagen mit und ohne eine Angabe zu gestern. Zeigt Zusammenhänge, keine Ursachen.
 // night(date) liefert { sleep: Sekunden, hrv } oder null.
 export function habits({ checks, keys, night }) {
   const list = Object.entries(checks).map(([date, c]) => ({ c, n: night(date) })).filter(x => x.n);
   return ['alc', ...keys].map(key => {
-    // Ältere Morgen-Checks kennen nur Alkohol: Für die übrigen Punkte zählen sie nicht als „ohne“.
-    const known = list.filter(x => key === 'alc' || Array.isArray(x.c.yesterday)), has = x => (key === 'alc' ? !!x.c.alc : x.c.yesterday.includes(key));
-    const yes = known.filter(has), no = known.filter(x => !has(x)), out = { key, n: yes.length, without: no.length, sleep: null, hrv: null };
-    const pair = f => { const a = yes.map(x => x.n[f]).filter(v => v > 0), b = no.map(x => x.n[f]).filter(v => v > 0); return a.length >= 5 && b.length >= 5 ? [mean(a), mean(b)] : null; };
-    const s = pair('sleep'), h = pair('hrv');
-    if (s) out.sleep = Math.round((s[0] - s[1]) / 60);
-    if (h) out.hrv = Math.round((h[0] / h[1] - 1) * 100);
-    return out;
+    // Wer nicht gefragt wurde, zählt nicht als „ohne“: erst nur Alkohol, dann die alte Liste mit Mittagsschlaf, seit 1.32 die neue (past: 2).
+    const known = list.filter(x => key === 'alc' || (key === 'nap' ? Array.isArray(x.c.yesterday) : x.c.past === 2)), has = x => (key === 'alc' ? !!x.c.alc : x.c.yesterday.includes(key));
+    return sides(key, known.filter(has).map(x => x.n), known.filter(x => !has(x)).map(x => x.n));
   }).filter(x => x.n > 0);
+}
+
+// Dasselbe für hartes Training spät am Tag, nur aus Daten der Uhr: mindestens 10 Minuten über „locker“, Ende höchstens 4 Stunden vor dem Einschlafen (Annahmen).
+export function lateHard({ days, acts, night, tz }) {
+  const yes = [], no = [];
+  for (const [date, d] of Object.entries(days)) {
+    const n = night(date), { start, local } = d.sleep || {}; if (!n || !start) continue;
+    const late = [...(acts[addDays(date, -1)] || []), ...(acts[date] || [])].filter(a => {
+      if (!/^\d\d:\d\d/.test(a.time || '')) return false;
+      const from = local ? Date.parse(`${a.date}T${a.time.slice(0, 5)}:00Z`) : localToUtc(a.date, a.time.slice(0, 5), tz), gap = start - from - a.dur * 1000;
+      return from < start && gap <= 4 * 3600000;
+    }).map(a => split(a));
+    if (late.some(x => x && x.hard >= 600)) yes.push(n); else if (!late.some(x => !x)) no.push(n); // ohne Puls unbekannt
+  }
+  return yes.length ? sides('lateHard', yes, no) : null;
 }
 
 // Lange, gleichmäßige Einheiten der letzten Wochen mit dem Pulsanstieg in der zweiten Hälfte, neueste zuerst, höchstens n je Sportart. Hügelige Läufe bleiben weg.

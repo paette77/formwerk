@@ -3,7 +3,7 @@ import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
 import { adaptPlan, levelOf } from './adapt.js';
 import { draftLoad, estimator, guide } from './load.js';
-import { addChecks, analysisHints, balance, habits, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
+import { addChecks, analysisHints, balance, habits, lateHard, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
 import { review } from './review.js';
 
 // ---------- Datum und Zeit ----------
@@ -316,8 +316,10 @@ export function formCurve(trimpOf, today, firstDate, show = 90) {
 // ---------- Morgen-Check und Anzeichen für schlechte Erholung ----------
 // Fünf Fragen von 1 (schlecht) bis 5 (gut), zusammen 5 bis 25 Punkte. Ältere Einträge haben nur „feel“.
 export const SCALES = ['energy', 'sleep', 'muscles', 'calm', 'drive'];
-// Angaben zu gestern. Sie erklären nur und zählen nie als Anzeichen. Alkohol steht aus älteren Versionen in „alc“.
-export const YESTERDAY = ['late', 'caffeine', 'food', 'drink', 'work', 'travel', 'relax', 'nap'];
+// Angaben zu gestern und zur Nacht. Sie erklären nur und zählen nie als Anzeichen. Alkohol steht aus älteren Versionen in „alc“.
+// Bis 1.31 galt PAST_OLD. Andere Bedeutung heißt anderer Schlüssel, alte Einträge bleiben, werden aber nicht mehr verglichen.
+export const PAST_OLD = ['late', 'caffeine', 'food', 'drink', 'work', 'travel', 'relax', 'nap'];
+export const YESTERDAY = ['coffee', 'meal', 'longday', 'trip', 'nap', 'boots', 'hot', 'woken'];
 export const checkScore = c => (c?.scales ? SCALES.reduce((n, k) => n + c.scales[k], 0) : null);
 
 const SIGN_Z = -0.5; // Annahme: halbe übliche Schwankung
@@ -798,7 +800,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     review: review({ cal, weeks, season: plan, races, gaps, style, goals, today, days, strengthDates, nights: night }),
     analysis: {
       weeks, hints: analysisHints({ cal, weeks, season: plan, races, gaps, style, today }), zoneGap: gaps,
-      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY, night }), long: longOnes({ acts, pulse, today }),
+      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY.filter(k => k !== 'woken'), night }), lateHard: lateHard({ days, acts, night, tz }), long: longOnes({ acts, pulse, today }),
     },
   };
 }

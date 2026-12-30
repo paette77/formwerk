@@ -455,15 +455,23 @@ test('Formverlauf bei gleichem Puls', () => {
   eq(Y.progress({ acts: { x: l }, rest: 50, today: T, races: l.map(a => ({ date: a.date })) }).length, 0);
   const ride = run(l.map((a, i) => ({ ...a, type: 'road_biking', watts: i < 3 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.now, ride.before, ride.trend], ['ride', 170, 180, 'worse']);
 });
-test('Gewohnheiten erst ab je fünf Nächten', () => {
+test('Gewohnheiten erst ab je zehn Nächten', () => {
   const run = (yes, no, old = 0) => {
     const checks = {}; let i = 0; const add = c => { checks[M.addDays(T, -i++)] = c; };
-    for (let k = 0; k < yes; k++) add({ alc: true, yesterday: ['late'] }); for (let k = 0; k < no; k++) add({ alc: false, yesterday: [] }); for (let k = 0; k < old; k++) add({ alc: false });
-    return Y.habits({ checks, keys: ['late', 'nap'], night: d => (checks[d].alc ? { sleep: 24000, hrv: 45 } : { sleep: 27000, hrv: 50 }) });
+    for (let k = 0; k < yes; k++) add({ alc: true, past: 2, yesterday: ['meal'] }); for (let k = 0; k < no; k++) add({ alc: false, past: 2, yesterday: [] }); for (let k = 0; k < old; k++) add({ alc: false, yesterday: ['late'] });
+    return Y.habits({ checks, keys: ['meal', 'nap'], night: d => (checks[d].alc ? { sleep: 24000, hrv: 45 } : { sleep: 27000, hrv: 50 }) });
   };
-  assert.deepEqual(run(5, 5), [{ key: 'alc', n: 5, without: 5, sleep: -50, hrv: -10 }, { key: 'late', n: 5, without: 5, sleep: -50, hrv: -10 }]);
-  eq(run(4, 9)[0].sleep, null); assert.deepEqual(run(5, 0, 5).map(h => [h.key, h.without, h.sleep]), [['alc', 5, -50], ['late', 0, null]]); assert.deepEqual(run(0, 9), []);
+  assert.deepEqual(run(10, 10), [{ key: 'alc', n: 10, without: 10, sleep: -50, hrv: -10 }, { key: 'meal', n: 10, without: 10, sleep: -50, hrv: -10 }]);
+  eq(run(9, 19)[0].sleep, null); assert.deepEqual(run(10, 0, 10).map(h => [h.key, h.without, h.sleep]), [['alc', 10, -50], ['meal', 0, null]]); assert.deepEqual(run(0, 19), []); // alte Liste zählt nicht als „ohne“
   assert.deepEqual(Y.habits({ checks: { [T]: { alc: true } }, keys: [], night: () => null }), []);
+});
+test('Spätes hartes Training aus den Garmin-Daten', () => {
+  const days = {}, acts = {}, at = (d, h) => Date.parse(`${d}T${h}:00Z`), late = () => Y.lateHard({ days, acts, tz: TZ, night: d => ({ sleep: days[d].hard ? 24000 : 27000, hrv: 50 }) });
+  for (let i = 0; i < 20; i++) { const d = M.addDays(T, -i), y = M.addDays(d, -1), hard = i < 10; days[d] = { hard, sleep: { start: at(y, '23:00'), local: true } }; acts[y] = [{ date: y, time: hard ? '19:00' : '07:00', dur: 3600, type: 'running', zones: [1800, 900, 900, 0, 0] }]; }
+  assert.deepEqual(late(), { key: 'lateHard', n: 10, without: 10, sleep: -50, hrv: 0 });
+  const y = M.addDays(T, -1); acts[y][0].zones = [3600, 0, 0, 0, 0]; eq(late().n, 9); eq(late().without, 11); acts[y][0].zones = []; eq(late().n, 9); eq(late().without, 10); acts[y][0].time = ''; eq(late().without, 11); // locker, ohne Puls unbekannt, ohne Uhrzeit
+  days[T].sleep = { start: at(y, '22:00'), local: false }; acts[y] = [{ date: y, time: '18:30', dur: 1800, type: 'running', zones: [0, 0, 1800, 0, 0] }]; eq(late().n, 10); // Berlin: 23:00 Uhr, vier Stunden Abstand
+  eq(Y.lateHard({ days: {}, acts: {}, tz: TZ, night: () => null }), null);
 });
 const readPulse = async f => D.pulseSeconds((await readFile(f)).samples);
 await testAsync('Originaldatei: Sekunden je Puls', async () => {
