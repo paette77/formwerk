@@ -1,5 +1,5 @@
 // Athletenprofil: Eingaben prüfen, Trainingszonen und Zieltempo berechnen. Reine Funktionen.
-import { BadRequest, isObj, list, optional, text } from './input.js';
+import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 
 const HOUR = 3600;
 const whole = (v, lo, hi, label) => { const n = optional(v, lo, hi, label); return n === null ? null : Math.round(n); };
@@ -52,6 +52,7 @@ const cleaners = {
     return { name, year: whole(r.year, 1970, +today.slice(0, 4), 'Jahr'), type: Object.hasOwn(DISTANCES, r.type) ? r.type : 'other', times: cleanTimes(r.times) };
   }).sort((a, b2) => (b2.year || 0) - (a.year || 0)),
   perf: (b, today) => ({ ...Object.fromEntries(Object.entries(PERF).map(([k, [lo, hi, label]]) => [k, whole(b[k], lo, hi, label)])), date: today }),
+  areas: (b, today, old) => cleanAreas(b, old),
   body: (b, today) => ({ born: whole(b.born, 1920, +today.slice(0, 4) - 10, 'Geburtsjahr'), height: whole(b.height, 120, 230, 'Größe'), strength: STRENGTH.includes(b.strength) ? b.strength : '', gear: text(b.gear, 300) }),
 };
 // Nur die mitgeschickten Abschnitte ändern sich.
@@ -61,30 +62,99 @@ export function mergeProfile(old, b, today) {
   for (const [key, clean] of Object.entries(cleaners)) {
     if (!(key in b)) continue;
     if (key === 'results' ? !Array.isArray(b[key]) : !isObj(b[key])) throw new BadRequest('Die Daten sind nicht lesbar.');
-    out[key] = clean(b[key], today); n++;
+    out[key] = clean(b[key], today, old?.[key]); n++;
   }
   if (!n) throw new BadRequest('Es gibt nichts zu speichern.');
   return out;
 }
 
+// ---------- Eigene Trainingsbereiche (seit 1.27) ----------
+// Je Messgröße: { name, basis, rows: [{ name, from, level }] }. from ist der Beginn, beim ersten Bereich null (nach unten offen).
+// basis: thr = Prozent der Schwelle, max = Prozent des Maximalpulses, abs = feste Werte (Watt, Puls, Sekunden).
+// Prozent meint bei Pace das Tempo: mehr ist immer schneller, wie im Baukasten.
+// level (1 bis 5) ist die Stufe, mit der die App rechnet (Belastung, 80:20, KI-Plan). Sie steigt nie ab.
+const SCALE = {
+  ftp: { label: 'Rad nach Leistung', unit: 'W', lo: 20, hi: 2500 }, lthrRide: { label: 'Rad nach Puls', unit: 'bpm', lo: 40, hi: 230, hr: true },
+  runPace: { label: 'Laufen nach Pace', unit: 'min/km', lo: 100, hi: 1200, pace: true }, lthrRun: { label: 'Laufen nach Puls', unit: 'bpm', lo: 40, hi: 230, hr: true },
+  css: { label: 'Schwimmen nach Pace', unit: 'min/100 m', lo: 30, hi: 600, pace: true },
+};
+export const MAX_AREAS = 10;
+function cleanArea(b, key) {
+  const c = SCALE[key], fail = m => { throw new BadRequest(`${c.label}: ${m}`); };
+  if (!isObj(b)) fail('Die Daten sind nicht lesbar.');
+  const basis = ['thr', 'abs', ...(c.hr ? ['max'] : [])].includes(b.basis) ? b.basis : fail('Bitte wähle, worauf sich die Grenzen beziehen.');
+  if (!Array.isArray(b.rows) || b.rows.length < 2 || b.rows.length > MAX_AREAS) fail(`Bitte 2 bis ${MAX_AREAS} Bereiche anlegen.`);
+  const [lo, hi] = basis === 'abs' ? [c.lo, c.hi] : [10, 400], falls = basis === 'abs' && c.pace;
+  const rows = b.rows.map((r, i) => {
+    const name = text(r?.name, 30), level = numIn(r?.level, 1, 5), v = i ? numIn(r?.from, lo, hi) : null;
+    if (!name) fail(`Bereich ${i + 1} braucht einen Namen.`);
+    if (!Number.isInteger(level)) fail(`Bereich ${i + 1} braucht eine Einstufung.`);
+    if (i && v === null) fail(`Der Beginn von Bereich ${i + 1} ist nicht möglich.`);
+    return { name, from: v === null ? null : basis === 'abs' ? Math.round(v) : Math.round(v * 10) / 10, level };
+  });
+  rows.forEach((r, i) => {
+    if (i > 1 && !(falls ? r.from < rows[i - 1].from : r.from > rows[i - 1].from)) fail(`Bereich ${i + 1} muss ${c.pace ? 'schneller' : 'höher'} beginnen als Bereich ${i}.`);
+    if (i && r.level < rows[i - 1].level) fail(`Bereich ${i + 1} darf nicht leichter eingestuft sein als Bereich ${i}.`);
+  });
+  if (rows[0].level > 2 || rows.at(-1).level < 3) fail('Der erste Bereich muss locker sein (Stufe 1 oder 2), der letzte intensiv (Stufe 3 bis 5).');
+  return { name: text(b.name, 40), basis, rows };
+}
+// Nur die mitgeschickten Messgrößen ändern sich. null heißt: zurück zum Standard.
+function cleanAreas(b, old) {
+  const out = { ...old };
+  for (const key of Object.keys(SCALE)) if (key in b) { if (b[key] === null) delete out[key]; else out[key] = cleanArea(b[key], key); }
+  return out;
+}
+// Eigene Bereiche in Watt, Puls oder Sekunden. null, wenn die Schwelle dafür fehlt.
+function ownRows(area, key, perf) {
+  const c = SCALE[key], base = area.basis === 'abs' ? 1 : area.basis === 'max' ? perf?.hrMax : perf?.[key];
+  if (!base) return null;
+  const at = v => (area.basis === 'abs' ? v : Math.round(c.pace ? base * 100 / v : base * v / 100)), start = area.rows.map((r, i) => (i ? at(r.from) : null));
+  return area.rows.map((r, i) => ({ name: r.name, level: r.level, from: start[i], to: i + 1 < start.length ? start[i + 1] + (c.pace ? 1 : -1) : null }));
+}
+// Dieselben Bereiche als fünf Stufen, damit alles andere weiter mit fünf Zonen rechnet.
+// Kommt eine Stufe nicht vor, beginnt sie da, wo die nächste beginnt, und bekommt so nie Zeit. Fehlen die oberen, ist ihr Beginn unerreichbar.
+function toLevels(rows, pace) {
+  const never = pace ? 0 : 9999, start = [1, 2, 3, 4, 5].map(l => { const r = rows.find(x => x.level >= l); return r ? r.from : never; });
+  return NAMES.map((name, i) => ({ name, from: start[i], to: rows.findLast(r => r.level === i + 1)?.to ?? null }));
+}
+// Was eine Stufe in den eigenen Bereichen heißt: alle Bereiche mit dieser Stufe. Gibt es keinen, der nächste darunter, sonst der nächste darüber.
+export function levelRange(g, level) {
+  if (!g.own) return { from: g.rows[level - 1].from, to: g.rows[level - 1].to };
+  const rows = g.own.rows, l = rows.findLast(r => r.level <= level)?.level ?? rows[0].level, a = rows.findIndex(r => r.level === l), b = rows.findLastIndex(r => r.level === l);
+  return { from: rows[a].from, to: rows[b].to, label: a === b ? areaLabel(g, a) : `Bereich ${a + 1} bis ${b + 1}` };
+}
+export const areaLabel = (g, i) => `Bereich ${i + 1}, ${g.own.rows[i].name}`;
+// In welchem eigenen Bereich ein Wert liegt.
+export const areaOf = (g, v) => Math.max(0, g.own.rows.findLastIndex(r => r.from === null || (SCALE[g.key].pace ? v <= r.from : v >= r.from)));
+
 // ---------- Trainingszonen ----------
 // Übliche Richtwerte in Prozent der Schwelle: Leistung nach Coggan, Puls und Laufpace nach Friel. Schwimmen: Abstand zur CSS in Sekunden (Annahme).
 // Jede Zone hat from/to in der Einheit des Werts; null heißt nach dieser Seite offen.
+const ORDER = Object.keys(SCALE);
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 const rising = (limits, value) => { // Grenzen = Beginn von Zone 2 bis 5
   const start = limits.map(p => Math.round(value * p / 100));
   return NAMES.map((name, i) => ({ name, from: i ? start[i - 1] : null, to: i < start.length ? start[i] - 1 : null }));
 };
 const falling = start => NAMES.map((name, i) => ({ name, from: i ? start[i - 1] : null, to: i < start.length ? start[i] + 1 : null })); // Pace: kleiner ist schneller
-export function zones(perf) {
-  if (!perf) return [];
+// areas: eigene Bereiche aus dem Profil. Dann steht an der Gruppe zusätzlich own mit den Bereichen des Nutzers, rows sind die fünf Stufen daraus.
+export function zones(perf, areas) {
+  if (!perf && !areas) return [];
+  perf = perf || {};
   const out = [], add = (key, label, unit, rows) => out.push({ key, label, unit, rows });
   if (perf.ftp) add('ftp', 'Rad nach Leistung', 'W', rising([56, 76, 91, 106], perf.ftp));
   if (perf.lthrRide) add('lthrRide', 'Rad nach Puls', 'bpm', rising([81, 90, 94, 100], perf.lthrRide));
   if (perf.runPace) add('runPace', 'Laufen nach Pace', 'min/km', falling([129, 114, 106, 99].map(p => Math.round(perf.runPace * p / 100))));
   if (perf.lthrRun) add('lthrRun', 'Laufen nach Puls', 'bpm', rising([85, 90, 95, 100], perf.lthrRun));
   if (perf.css) add('css', 'Schwimmen nach Pace', 'min/100 m', falling([12, 6, 2, -3].map(s => perf.css + s)));
-  if (perf.hrMax && !perf.lthrRide && !perf.lthrRun) add('hrMax', 'Puls nach Maximalpuls', 'bpm', rising([60, 70, 80, 90], perf.hrMax));
+  for (const [key, c] of Object.entries(SCALE)) {
+    const rows = areas?.[key] && ownRows(areas[key], key, perf); if (!rows) continue;
+    const g = { key, label: c.label, unit: c.unit, rows: toLevels(rows, c.pace), own: { name: areas[key].name, rows } }, i = out.findIndex(x => x.key === key);
+    if (i < 0) out.push(g); else out[i] = g;
+  }
+  out.sort((a, b) => ORDER.indexOf(a.key) - ORDER.indexOf(b.key));
+  if (perf.hrMax && !out.some(g => SCALE[g.key].hr)) add('hrMax', 'Puls nach Maximalpuls', 'bpm', rising([60, 70, 80, 90], perf.hrMax));
   Object.defineProperty(out, 'base', { value: perf }); // Schwellen für eigene Prozentwerte, geht nicht mit in die Antwort an die App
   return out;
 }

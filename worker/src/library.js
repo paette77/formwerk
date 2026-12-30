@@ -7,9 +7,9 @@ export const MAX_UNITS = 300;
 
 // Inhalt aus dem Baukasten. Dauer und Distanz folgen dem Ablauf, wenn er vollständig ist, sonst gilt die eigene Angabe.
 // Ohne bekannte Sportart: null. Eine Übung kennt der Server nur mit Kennung, Namen kommen aus der Datenbank.
-export function cleanUnit(b, find) {
+export function cleanUnit(b, find, zones = null) {
   if (!isObj(b) || !SPORTS.includes(b.sport)) return null;
-  const strength = b.sport === 'strength', steps = strength || b.sport === 'other' ? [] : cleanSteps(b.steps, b.sport);
+  const strength = b.sport === 'strength', steps = strength || b.sport === 'other' ? [] : cleanSteps(b.steps, b.sport, zones);
   const exercises = strength ? cleanExercises(b.exercises, b.sport, find) : [], sum = stepTotals(steps);
   return {
     sport: b.sport, name: text(b.name, 80), note: text(b.note, 500),

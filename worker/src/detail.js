@@ -174,18 +174,18 @@ function smooth(x, keep = () => true) {
   const v = x.filter(y => y !== null && keep(y)), n = 30 / STEP; let sum = 0;
   return v.map((y, i) => { sum += y; if (i >= n) sum -= v[i - n]; return sum / Math.min(i + 1, n); });
 }
-const share = (values, rows, level) => { const sec = rows.map(() => 0); for (const [v, s] of values) sec[level(v)] += s; return rows.map((r, i) => ({ name: r.name, from: r.from ?? null, to: r.to ?? null, sec: sec[i] })); };
+const share = (values, rows, level) => { const sec = rows.map(() => 0); for (const [v, s] of values) sec[level(v)] += s; return rows.map((r, i) => ({ name: r.name, from: r.from ?? null, to: r.to ?? null, sec: sec[i], ...(r.level ? { level: r.level } : {}) })); };
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 // Zeit je Zone. Puls nach dem Profil (own), sonst nach der Uhr. Tempo nur beim Laufen und Schwimmen (pace: Sekunden je Tempo), Watt nur beim Rad.
 export function zoneTimes({ stream, sec, pace: swum, sport, zones, act }) {
-  const rows = key => zones.find(z => z.key === key)?.rows, out = {};
+  const rows = key => { const g = zones.find(z => z.key === key); return g?.own?.rows || g?.rows; }, out = {}; // eigene Bereiche zuerst (level: ihre Stufe)
   const pulse = (sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax']).map(rows).find(Boolean), hr = Object.entries(sec || {});
   const up = r => v => Math.max(0, r.findLastIndex(z => z.from === null || v >= z.from));
   if (pulse && hr.length) out.hr = { own: true, rows: share(hr.map(([v, s]) => [+v, s]), pulse, up(pulse)) };
   else if (act.zones?.some(z => z > 0)) out.hr = { own: false, rows: NAMES.map((name, i) => ({ name, from: null, to: null, sec: Math.round(act.zones[i] || 0) })) };
   const pace = sport === 'run' && rows('runPace'), power = sport === 'ride' && rows('ftp');
   if (pace && stream?.v) out.v = { rows: share(smooth(stream.v, v => v > 0.5).map(v => [Math.round(1000 / v), STEP]), pace, v => Math.max(0, pace.findLastIndex(z => z.from === null || v <= z.from))) };
-  if (sport === 'swim' && swum && rows('css')) { const t = paceZones(swum, rows('css')); out.v = { rows: rows('css').map((r, i) => ({ name: r.name, from: r.from, to: r.to, sec: Math.round(t[i]) })) }; }
+  if (sport === 'swim' && swum && rows('css')) { const t = paceZones(swum, rows('css')); out.v = { rows: rows('css').map((r, i) => ({ name: r.name, from: r.from, to: r.to, sec: Math.round(t[i]), ...(r.level ? { level: r.level } : {}) })) }; }
   if (power && stream?.w) out.w = { rows: share(smooth(stream.w).map(v => [Math.round(v), STEP]), power, up(power)) };
   return out;
 }

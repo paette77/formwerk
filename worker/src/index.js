@@ -16,7 +16,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.26.0';
+const VERSION = '1.27.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -565,7 +565,7 @@ export class Store {
     if (!act) return fail(404, 'notfound', 'Diese Einheit gibt es nicht.');
     const [file, saved, track, privacy, profile, plan] = await Promise.all([this.db.get('h:' + at), this.db.get('t:' + at), this.db.get('g:' + at), this.privacy(), this.db.get('profile'), text(q.get('plan'), 64) ? this.db.get('p:' + text(q.get('plan'), 64)) : null]);
     // Beim Neueinlesen nach einem Update gilt der alte Stand weiter, bis die Datei wieder an der Reihe war.
-    const sport = sportOf(act.type), z = zones(profile?.perf), ready = file?.v >= READABLE, read = ready ? fromStream(saved) : null;
+    const sport = sportOf(act.type), z = zones(profile?.perf, profile?.areas), ready = file?.v >= READABLE, read = ready ? fromStream(saved) : null;
     const goal = plan && withTargets(plan, z), swim = ready ? swimView(saved?.pool, goal) : null, stream = read && swim ? { ...read, v: null } : read; // im Becken zählen die Bahnen, nicht das Tempo der Uhr
     const pace = ready && file.pace || null;
     return json({
@@ -650,7 +650,7 @@ export class Store {
       // library: eine Einheit aus der Bibliothek einplanen. build: Ablauf oder Übungen aus dem Baukasten. Ohne beides bleibt der Ablauf, wie er ist.
       const from = b.library !== undefined ? await this.db.get('u:' + text(b.library, 64)) : null;
       if (b.library !== undefined && !from) throw new BadRequest('Diese Einheit gibt es in der Bibliothek nicht mehr.');
-      const built = from ? fromPlan(from) : b.build === true ? cleanUnit(b, this.finder(await this.custom())) : null;
+      const built = from ? fromPlan(from) : b.build === true ? cleanUnit(b, this.finder(await this.custom()), await this.zones()) : null;
       const plan = { ...cleanPlan(from ? { ...from, date: b.date } : b, today), ...built };
       const id = from ? '' : text(b.id, 64);
       const old = id ? await this.db.get('p:' + id) : null;
@@ -683,7 +683,7 @@ export class Store {
       const u = (await this.summary()).adapt.units.find(x => x.id === id);
       const found = b.action === 'keep' && u?.options.length ? { action: 'keep' } : u?.options.find(o => o.action === b.action);
       if (!found) throw new BadRequest('Dieser Vorschlag gilt nicht mehr. Bitte lade neu.');
-      const option = found.unit ? { ...found, unit: { ...found.unit, ...(found.unit.steps ? { steps: cleanSteps(found.unit.steps, found.unit.sport) } : {}) } } : found;
+      const option = found.unit ? { ...found, unit: { ...found.unit, ...(found.unit.steps ? { steps: cleanSteps(found.unit.steps, found.unit.sport, await this.zones()) } : {}) } } : found;
       next = applyOption(plan, option, { today, level: u.level, reasons: u.reasons, at: this.now() });
     }
     await this.db.put('p:' + id, next);
@@ -903,15 +903,16 @@ export class Store {
   }
 
   // Trainingsbibliothek (seit 1.18): Einheiten ohne Tag, selbst gebaut oder aus dem Kalender gespeichert. Zielwerte kommen erst beim Lesen dazu.
+  async zones() { const p = await this.db.get('profile'); return zones(p?.perf, p?.areas); }
   async library() {
-    const z = zones((await this.db.get('profile'))?.perf), items = Object.values(await this.listAll('u:')).sort((a, b) => b.created - a.created);
+    const z = await this.zones(), items = Object.values(await this.listAll('u:')).sort((a, b) => b.created - a.created);
     return json({ items: items.map(u => withTargets(u, z)) });
   }
   async saveLibrary(b) {
     if (b.delete !== undefined) { await this.db.delete('u:' + text(b.delete, 64)); return this.library(); }
     const plan = b.plan !== undefined ? await this.db.get('p:' + text(b.plan, 64)) : null, id = text(b.id, 64), old = id ? await this.db.get('u:' + id) : null;
     if (b.plan !== undefined ? !plan : id && !old) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
-    const unit = plan ? fromPlan(plan) : cleanUnit(b, this.finder(await this.custom()));
+    const unit = plan ? fromPlan(plan) : cleanUnit(b, this.finder(await this.custom()), await this.zones());
     if (!unit) throw new BadRequest('Bitte eine Sportart wählen.');
     if (!unit.name) { if (!plan) throw new BadRequest('Bitte einen Titel angeben.'); unit.name = 'Einheit ohne Titel'; }
     const all = Object.values(await this.listAll('u:')).filter(u => u.id !== old?.id);
@@ -952,7 +953,7 @@ export class Store {
   // Für die App: mit eigenen Werten zu jeder Zone und Hinweisen, wo der Entwurf vom Profil abweicht.
   async draftView({ own = [], units = [], phase = null, notes = [], focus = null, ...d }) {
     const share = intensity(units), load = d.state === 'ready' ? (await this.summary({ units, own, monday: d.monday })).draftLoad : [];
-    const profile = await this.db.get('profile'), z = zones(profile?.perf);
+    const profile = await this.db.get('profile'), z = zones(profile?.perf, profile?.areas);
     const dates = Array.from({ length: 7 }, (_, i) => addDays(d.monday, i)).filter(x => x >= localDate(d.at, this.tz));
     return { ...d, coach: !!focus, focus: spotNames(focus || []), units: units.map(u => withTargets(u, z)), intensity: share, hints: d.state !== 'ready' ? [] : [...notes, ...load, ...draftHints({ units, own, time: profile?.time, dates }), ...styleHints(d.style, share, phase)] };
   }
@@ -969,9 +970,9 @@ export class Store {
   // Nimmt die Antwort der KI (title, minutes, distance_m) und den Entwurf aus der App (name, dur, dist).
   // find: Übung zu einer Kennung. raw: Übungen der KI unverändert als „ex“ mitgeben.
   // Hat eine Krafteinheit Übungen, aber keine gültige, entfällt sie: Sonst würde die App stillschweigend andere wählen.
-  cleanUnits(units, dates, find = null, raw = false) {
+  cleanUnits(units, dates, find = null, raw = false, zones = null) {
     return list(units, 20).filter(u => isObj(u) && dates.includes(u.date) && UNIT_SPORTS.includes(u.sport)).map(u => {
-      const steps = cleanSteps(u.steps, u.sport), exercises = cleanExercises(u.exercises, u.sport, find || undefined);
+      const steps = cleanSteps(u.steps, u.sport, zones), exercises = cleanExercises(u.exercises, u.sport, find || undefined);
       if (u.sport === 'strength' && list(u.exercises, 20).length && !exercises.length) return null;
       const sum = u.sport === 'strength' ? {} : stepTotals(steps);
       return {
@@ -988,7 +989,7 @@ export class Store {
     const dates = this.planDays(b.monday);
     // Neue Übungen kommen nur aus dem Entwurf auf dem Server und nur mit Zustimmung (add) in die Übungsdatenbank.
     const added = ((await this.db.get('entwurf'))?.added || []).filter(e => list(b.add, 5).includes(e.id)), custom = addCustom(await this.custom(), added);
-    const units = this.cleanUnits(b.units, dates, this.finder(custom));
+    const units = this.cleanUnits(b.units, dates, this.finder(custom), false, await this.zones());
     if (!units.length) throw new BadRequest('Der Entwurf ist leer.');
     const all = Object.values(await this.listAll('p:'));
     if (all.length + units.length > 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');

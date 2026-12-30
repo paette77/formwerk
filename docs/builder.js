@@ -23,12 +23,19 @@ const allowed = sport => (sport === 'swim' ? ['min', 'm'] : ['min', 'm', 'km']);
 const UNITS = { min: 'Minuten', m: 'Meter', km: 'Kilometer' };
 const LIMIT = { min: 43200, m: 300000, km: 300000 };
 
-const fresh = (part, sport) => ({ part, sport, repeat: '1', value: '', unit: sport === 'swim' ? 'm' : 'min', zone: part === 'main' ? '2' : '1', lo: '', hi: '', rest: '', text: '', open: true });
+// Eigene Bereiche (Mehr, Trainingsbereiche): Gruppen dieser Sportart mit eigenen Bereichen. Im Feld „Intensität“ steht dann „ftp:6“ statt der Stufe.
+const SCALES = { ride: ['ftp', 'lthrRide'], run: ['runPace', 'lthrRun'], swim: ['css'] };
+const groups = sport => (SCALES[sport] || []).map(k => (F.S.data.zones || []).find(z => z.key === k)).filter(Boolean);
+const areaAt = v => { const [key, n] = v.split(':'), g = n && (F.S.data.zones || []).find(z => z.key === key), row = g?.own?.rows[n - 1]; return row ? { g, row, n: +n } : null; };
+// Gespeicherter Bereich, solange er noch zur Stufe passt. Für neue Blöcke der erste Bereich mit dieser Stufe, sonst die Stufe.
+const areaValue = s => (s.area && areaAt(s.area)?.row.level === s.zone ? s.area : String(s.zone));
+const areaFor = (sport, level) => { const g = groups(sport)[0], i = g?.own ? g.own.rows.findIndex(r => r.level >= level) : -1; return i < 0 ? String(level) : `${g.key}:${i + 1}`; };
+const fresh = (part, sport) => ({ part, sport, repeat: '1', value: '', unit: sport === 'swim' ? 'm' : 'min', zone: areaFor(sport, part === 'main' ? 2 : 1), lo: '', hi: '', rest: '', text: '', open: true });
 function fromStep(s) {
   const far = s.meters >= 1000 && s.sport !== 'swim';
   return {
     part: s.part, sport: s.sport, repeat: String(s.repeat), unit: s.meters ? (far ? 'km' : 'm') : 'min', value: s.meters ? plain(far ? s.meters / 1000 : s.meters) : showTime(s.seconds),
-    zone: s.pct ? 'pct' : String(s.zone), lo: s.pct ? String(s.pct[0]) : '', hi: s.pct && s.pct[1] !== s.pct[0] ? String(s.pct[1]) : '', rest: showTime(s.rest), text: s.text || '',
+    zone: s.pct ? 'pct' : areaValue(s), lo: s.pct ? String(s.pct[0]) : '', hi: s.pct && s.pct[1] !== s.pct[0] ? String(s.pct[1]) : '', rest: showTime(s.rest), text: s.text || '',
     also: s.meters && s.seconds ? s.seconds : 0, open: false, // Strecke mit Zeitvorgabe bleibt, bis die Länge geändert wird
   };
 }
@@ -41,7 +48,7 @@ function toStep(x) {
   if (!(raw >= 0 && raw <= LIMIT[x.unit])) return { error: x.unit === 'min' ? 'Die Dauer bitte so angeben: 4 oder 1:30.' : 'Die Strecke bitte als Zahl angeben.' };
   if (!raw && !x.text.trim()) return { error: 'Hier fehlt noch die Länge.' };
   if (!(rest >= 0 && rest <= 3600)) return { error: 'Die Pause bitte so angeben: 2 oder 0:30, höchstens eine Stunde.' };
-  const step = { part: x.part, sport: x.sport, repeat, seconds: x.unit === 'min' ? raw : x.also || 0, meters: x.unit === 'min' ? 0 : Math.round(raw), zone: x.zone === 'pct' ? 0 : +x.zone, rest, text: x.text.trim() };
+  const area = areaAt(x.zone), step = { part: x.part, sport: x.sport, repeat, seconds: x.unit === 'min' ? raw : x.also || 0, meters: x.unit === 'min' ? 0 : Math.round(raw), zone: x.zone === 'pct' ? 0 : area ? area.row.level : +x.zone, rest, text: x.text.trim(), ...(area ? { area: x.zone } : {}) };
   if (x.zone === 'pct') {
     const lo = readInt(x.lo), hi = readInt(x.hi) ?? lo;
     if (!inRange(x.sport, lo, hi)) return { error: `Den eigenen Wert bitte in ganzen Prozent angeben, von ${RANGE[x.sport].join(' bis ')}.` };
@@ -63,7 +70,7 @@ function toExercise(x) {
 function stepLine(x) {
   const { step, error } = toStep(x); if (error) return x.value ? 'Bitte prüfen' : 'Neuer Block';
   const size = step.meters ? F.km(step.sport === 'swim' || step.meters < 1000 ? 'swim' : step.sport, step.meters) : step.seconds ? F.amount(step.seconds) : step.text;
-  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step)}` : step.zone ? ` · Zone ${step.zone}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
+  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step)}` : step.zone ? ` · ${step.area ? `Bereich ${areaAt(step.area).n}` : `Zone ${step.zone}`}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
 }
 const exLine = x => { const ex = byId[x.id], { exercise: e } = toExercise(x); return ex ? `${ex.name}${e ? ` · ${e.sets} × ${e.time ? `${e.time} s` : e.count}${ex.perSide ? ' je Seite' : ''}` : ''}` : 'Neue Übung'; };
 // Summen nur zur Anzeige beim Bauen. Verbindlich rechnet der Server.
@@ -79,9 +86,10 @@ function totals() {
 // Eigene Werte zur gewählten Intensität: aus den Zonen des Servers, bei Prozent aus FTP, Schwellenpace oder CSS.
 const watts = x => {
   if (x.zone === '0') return '';
+  const area = areaAt(x.zone); if (area) return `Bei dir ${/^lthr/.test(area.g.key) ? 'Puls ' : ''}${F.span(area.g.key, area.row)}${F.UNIT[area.g.key] || ''}`;
   if (x.zone !== 'pct') {
-    const z = F.S.data.zones || [], g = ({ ride: ['ftp', 'lthrRide'], run: ['runPace', 'lthrRun'], swim: ['css'] })[x.sport]?.map(k => z.find(y => y.key === k)).find(Boolean);
-    return g ? `Bei dir ${/^lthr/.test(g.key) ? 'Puls ' : ''}${F.span(g.key, g.rows[+x.zone - 1])}${F.UNIT[g.key] || ''}` : '';
+    const z = F.S.data.zones || [], g = SCALES[x.sport]?.map(k => z.find(y => y.key === k)).find(Boolean);
+    return g?.own ? 'Eine Stufe der App. Wähle einen deiner Bereiche, wenn du es genauer willst.' : g ? `Bei dir ${/^lthr/.test(g.key) ? 'Puls ' : ''}${F.span(g.key, g.rows[+x.zone - 1])}${F.UNIT[g.key] || ''}` : '';
   }
   const ride = x.sport === 'ride', key = { ride: 'ftp', run: 'runPace', swim: 'css' }[x.sport], base = F.S.data.profile?.perf?.[key], lo = readInt(x.lo), hi = readInt(x.hi) ?? lo;
   if (!base) return `${ride ? 'Watt' : 'Das Tempo'} dazu ${ride ? 'erscheinen, sobald deine FTP' : `erscheint, sobald deine ${x.sport === 'run' ? 'Schwellenpace' : 'CSS'}`} im Profil steht.`;
@@ -96,14 +104,16 @@ const label = (text, html, cls = '') => `<label class="field ${cls}">${text}${ht
 const tools = (i, list) => `<div class="btools"><button type="button" class="btn" data-b="up" data-i="${i}" aria-label="Nach oben" ${neighbour(list, i, -1) < 0 ? 'disabled' : ''}>↑</button><button type="button" class="btn" data-b="down" data-i="${i}" aria-label="Nach unten" ${neighbour(list, i, 1) < 0 ? 'disabled' : ''}>↓</button>${list === B.steps ? `<button type="button" class="btn" data-b="copystep" data-i="${i}">Kopieren</button>` : ''}<button type="button" class="btn t-red" data-b="drop" data-i="${i}">Löschen</button></div>`;
 // Nächster Block im selben Abschnitt, -1 wenn es keinen gibt.
 function neighbour(list, i, d) { for (let k = i + d; k >= 0 && k < list.length; k += d) if (list === B.ex || list[k].part === list[i].part) return k; return -1; }
-function zoneOptions(sport) {
-  return [['0', 'Ohne Angabe'], ...F.ZONES.slice(1).map((n, i) => [String(i + 1), `Zone ${i + 1}, ${n}`]), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
+// Mit eigenen Bereichen stehen nur sie zur Wahl. Eine schon gewählte Stufe (z. B. aus dem KI-Plan) bleibt stehen.
+function zoneOptions(sport, now) {
+  const all = groups(sport), own = all.filter(g => g.own), levels = F.ZONES.slice(1).map((n, i) => [String(i + 1), `${own.length ? 'Stufe' : 'Zone'} ${i + 1}, ${n}`]);
+  return [['0', 'Ohne Angabe'], ...levels.filter(([v]) => !all[0]?.own || v === now), ...own.flatMap(g => g.own.rows.map((r, i) => [`${g.key}:${i + 1}`, `Bereich ${i + 1}, ${r.name}${/^lthr/.test(g.key) ? ' (Puls)' : ''}`])), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
 }
 function stepBox(x, i) {
   return `<details class="bstep s-${x.sport}" data-i="${i}" ${x.open ? 'open' : ''}><summary><b data-sum>${esc(stepLine(x))}</b></summary><div class="stack">
     ${B.sport === 'multi' ? label('Sportart', select('sport', STEP_SPORTS.map(s => [s, F.SPORTS[s]]), x.sport)) : ''}
     <div class="pair">${label('Länge', input('value', x.value, x.unit === 'min' ? 'text' : 'decimal', x.unit === 'min' ? '4 oder 1:30' : ''))}${label('Einheit', select('unit', allowed(x.sport).map(u => [u, UNITS[u]]), x.unit))}</div>
-    ${label('Intensität', select('zone', zoneOptions(x.sport), x.zone))}
+    ${label('Intensität', select('zone', zoneOptions(x.sport, x.zone), x.zone))}
     ${x.zone === 'pct' ? `<div class="pair">${label('Von %', input('lo', x.lo, 'numeric', x.sport === 'ride' ? 'z. B. 88' : 'z. B. 96'))}${label('Bis % (freiwillig)', input('hi', x.hi, 'numeric', x.sport === 'ride' ? 'z. B. 94' : 'z. B. 100'))}</div>` : ''}<p class="soft small" data-watt>${watts(x)}</p>
     <div class="pair">${label('Wieder&shy;holungen', input('repeat', x.repeat, 'numeric'))}<div data-rest ${readInt(x.repeat) > 1 ? '' : 'hidden'}>${label('Pause dazwischen (Min.)', input('rest', x.rest, 'text', '2 oder 0:30'))}</div></div>
     ${label('Hinweis (freiwillig)', input('text', x.text, 'text', 'z. B. hohe Trittfrequenz'))}
@@ -172,7 +182,7 @@ function setSport(sport) {
   F.$('[data-bdist]').textContent = F.distLabel(sport); draw();
 }
 function fixStep(x) {
-  if (x.zone === 'pct') { x.zone = '2'; x.lo = x.hi = ''; } // 90 % heißen in jeder Sportart etwas anderes
+  if (x.zone === 'pct' || x.zone.includes(':')) { x.zone = areaFor(x.sport, areaAt(x.zone)?.row.level || 2); x.lo = x.hi = ''; } // 90 % heißen in jeder Sportart etwas anderes
   if (!allowed(x.sport).includes(x.unit)) { const m = F.decimal(x.value) * 1000; x.value = m > 0 ? String(Math.round(m)) : ''; x.unit = 'm'; }
 }
 function edit(t) {

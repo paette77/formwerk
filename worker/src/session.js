@@ -1,6 +1,7 @@
 // Ausführliche Einheiten: Ablauf prüfen, Zonen in eigene Werte übersetzen, Entwurf mit dem Profil vergleichen. Reine Funktionen.
 import { isObj, list, numIn, text } from './input.js';
 import { cleanCoached } from './coach.js';
+import { areaLabel, areaOf, levelRange } from './profile.js';
 
 export const PARTS = ['warmup', 'main', 'cooldown'];
 export const STEP_SPORTS = ['swim', 'ride', 'run', 'strength'];
@@ -20,14 +21,24 @@ function cleanPct(v, sport) {
   const p = list(v, 2).map(x => numIn(x, OWN[sport].min, OWN[sport].max)).filter(x => x !== null).map(Math.round);
   return p.length ? [Math.min(...p), Math.max(...p)] : null;
 }
-const pctZone = (p, sport) => 1 + OWN[sport].start.filter(x => (p[0] + p[1]) / 2 >= x).length;
+// Mit eigenen Bereichen (zones) gilt deren Einstufung.
+const middle = (p, sport, zones) => { const [key, , at] = BASE[sport], g = zones?.find(z => z.key === key && z.own), v = zones?.base?.[key]; return g && v ? { g, i: areaOf(g, Math.round(at(v, (p[0] + p[1]) / 2))) } : null; };
+const pctZone = (p, sport, zones) => { const m = middle(p, sport, zones); return m ? m.g.own.rows[m.i].level : 1 + OWN[sport].start.filter(x => (p[0] + p[1]) / 2 >= x).length; };
+// Ein Schritt kann auf einen eigenen Bereich zeigen (area, seit 1.27): „ftp:6“ ist der sechste Bereich beim Rad nach Leistung. zone bleibt die Stufe dazu.
+// Gibt es den Bereich nicht mehr oder ist er anders eingestuft, gilt nur noch die Stufe.
+const AREA = /^(ftp|lthrRide|runPace|lthrRun|css):([1-9]|10)$/;
+const cleanArea = (s, zone) => (zone && AREA.test(s.area) && SCALES[s.sport]?.includes(s.area.split(':')[0]) ? { area: s.area } : {});
+function findArea(s, zones) {
+  const [key, n] = (s.area || '').split(':'), g = zones.find(z => z.key === key && z.own), i = n - 1;
+  return g?.own.rows[i]?.level === s.zone ? { g, i } : null;
+}
 
 // Ein Schritt: repeat × (seconds oder meters) in einer Zone (0 = ohne Angabe), dazwischen rest Sekunden Pause.
-export function cleanSteps(steps, sport) {
+export function cleanSteps(steps, sport, zones = null) {
   return list(steps, 30).filter(isObj).map(s => ({ ...s, sport: sport === 'multi' ? (STEP_SPORTS.includes(s.sport) ? s.sport : 'run') : sport })).map(s => ({ s, pct: cleanPct(s.pct, s.sport) })).map(({ s, pct }) => ({
     part: PARTS.includes(s.part) ? s.part : 'main', sport: s.sport,
     repeat: int(s.repeat, 1, 100, 1), seconds: int(s.seconds, 0, 43200, 0), meters: int(s.meters, 0, 300000, 0),
-    zone: pct ? pctZone(pct, s.sport) : int(s.zone, 0, 5, 0), rest: int(s.rest, 0, 3600, 0), text: text(s.text, 200), ...(pct ? { pct } : {}),
+    zone: pct ? pctZone(pct, s.sport, zones) : int(s.zone, 0, 5, 0), rest: int(s.rest, 0, 3600, 0), text: text(s.text, 200), ...(pct ? { pct } : cleanArea(s, int(s.zone, 0, 5, 0))),
   })).filter(s => s.seconds || s.meters || s.text);
 }
 // Kraftübung: reserve = so viele Wiederholungen wären noch möglich (null = ohne Angabe).
@@ -64,10 +75,14 @@ export function withTargets(unit, zones) {
   return {
     ...unit,
     steps: unit.steps.map(s => {
-      if (s.pct) return { ...s, targets: ownTarget(s, zones.base) };
+      if (s.pct) { const m = middle(s.pct, s.sport, zones); return { ...s, ...(m ? { label: areaLabel(m.g, m.i) } : {}), targets: ownTarget(s, zones.base) }; }
       let groups = (SCALES[s.sport] || []).map(find).filter(Boolean);
       if (!groups.length && ['ride', 'run'].includes(s.sport) && find('hrMax')) groups = [find('hrMax')];
-      return { ...s, targets: s.zone ? groups.map(g => ({ key: g.key, unit: g.unit, from: g.rows[s.zone - 1].from, to: g.rows[s.zone - 1].to })) : [] };
+      if (!s.zone) return { ...s, targets: [] };
+      // label: Name in den eigenen Bereichen, sonst zeigt die App „Zone 4, Schwelle“.
+      const hit = findArea(s, zones), range = g => { if (hit?.g !== g) return levelRange(g, s.zone); const r = g.own.rows[hit.i]; return { from: r.from, to: r.to, label: areaLabel(g, hit.i) }; };
+      const label = hit ? areaLabel(hit.g, hit.i) : groups[0]?.own && range(groups[0]).label;
+      return { ...s, ...(label ? { label } : {}), targets: groups.map(g => { const { from, to } = range(g); return { key: g.key, unit: g.unit, from, to }; }) };
     }),
   };
 }

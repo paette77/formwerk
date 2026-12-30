@@ -39,6 +39,16 @@ const browser = s => {
   b.login = (password = PASSWORD, headers) => b.call('POST', '/v1/login', { password }, headers);
   return b;
 };
+await test('Eigene Trainingsbereiche im Plan', async () => {
+  const s = setup(), row = (name, from, level) => ({ name, from, level }), step = x => ({ part: 'main', sport: 'ride', repeat: 1, seconds: 600, meters: 0, rest: 0, text: '', ...x });
+  const seven = { name: 'Geheimer Name', basis: 'thr', rows: [row('R', null, 1), row('G', 56, 2), row('T', 80, 3), row('S', 91, 4), row('V', 106, 5), row('A', 121, 5)] };
+  eq((await s.call('PUT', '/v1/profile', { perf: { ftp: 200 }, areas: { ftp: seven } })).status, 200); eq((await s.call('PUT', '/v1/profile', { areas: { ftp: { ...seven, rows: [] } } })).status, 400);
+  const r = await s.post('/v1/plan', { build: true, date: T, sport: 'ride', name: 'Test', steps: [step({ zone: 5, area: 'ftp:6' }), step({ zone: 5 }), step({ pct: [78, 78] }), step({ zone: 2, area: 'css:1' }), step({ zone: 2, area: 'ftp:6' })] }); eq(r.status, 200);
+  const steps = async () => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(p => p.name === 'Test').steps; let l = await steps();
+  assert.deepEqual(l.map(x => x.label), ['Bereich 6, A', 'Bereich 5 bis 6', 'Bereich 2, G', 'Bereich 2, G', 'Bereich 2, G']); eq(l[0].targets[0].from, 242); eq(l[1].targets[0].from, 212); eq(l[2].zone, 2); eq(l[3].area, undefined);
+  await s.call('PUT', '/v1/profile', { areas: { ftp: null } }); l = await steps(); eq(l[0].label, undefined); eq(l[0].targets[0].from, 212); // ohne eigene Bereiche gilt die Stufe
+  await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.ok(!JSON.stringify([...s.storage.map]).includes('Geheimer Name'));
+});
 await test('Anmeldung mit Cookie', async () => {
   const s = setup(), b = browser(s);
   eq((await b.call('GET', '/v1/ping')).status, 401);

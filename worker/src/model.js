@@ -687,7 +687,7 @@ export const DEFAULT_SETTINGS = { strengthGoal: 2, rideGoal: 3, stepGoal: 7500, 
 export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], plans = [], races = [], targets = {}, checks = {}, weights = {}, settings = {}, hr = {}, profile = null, ratings = {}, pulse = {}, bikes = [], rides: chosenBikes = {}, style = '', draft = null, now, tz }) {
   const today = localDate(now, tz);
   // Belastung und Analyse zählen nach den Pulszonen im Profil, sobald die Originaldatei gelesen ist.
-  const z = zones(profile?.perf), acts = ownZones(watchActs, pulse, z);
+  const z = zones(profile?.perf, profile?.areas), acts = ownZones(watchActs, pulse, z);
   const goals = { ...DEFAULT_SETTINGS, ...settings };
   const check = checks[today] || null;
   const rec = recovery(days, today, { checks, tz });

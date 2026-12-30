@@ -87,14 +87,14 @@ Früher lief die App unter `https://dein-github-name.github.io/formwerk/`. Dort 
 |---|---|
 | „Keine Verbindung zum Server“ | Adresse prüfen. Meist ist der Platzhalter in `worker/wrangler.jsonc` noch da oder hat ein `/` zu viel. Nach einer Änderung baut Cloudflare den Server von selbst neu. |
 | „Auf dem Server fehlt das Passwort“ | Schritt 5 wiederholen, Name genau `APP_PASSWORD`. |
-| „Garmin-Schlüssel ist abgelaufen“ | Neuen Schlüssel erstellen (Schritt 3), bei Cloudflare ersetzen (Schritt 5), dann „Mehr“ und „Garmin neu laden“. |
+| „Garmin-Schlüssel ist abgelaufen“ | Neuen Schlüssel erstellen (Schritt 3), bei Cloudflare ersetzen (Schritt 5), dann „Mehr“, „Garmin und Server“, „Garmin neu laden“. |
 | „Zu viele falsche Passwörter“ | 15 Minuten warten. Bereits angemeldete Geräte sind nicht betroffen. |
 | „Warte auf die Nacht“ | Garmin Connect kurz öffnen, bis die Uhr übertragen hat. Dann in der App nach unten ziehen. |
 | „Basis wird aufgebaut“ | Normal, bis 5 Nächte da sind. Bis 14 Nächte steht „vorläufig“ dabei. |
 
 ## KI-Trainingsplan (freiwillig, kostet Geld)
 
-Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent je Entwurf, mit Text zu Beschwerden oder Ergänzungen etwas mehr (geschätzt). Unter „Mehr“ siehst du die ungefähren Kosten des Monats und kannst eine Grenze setzen.
+Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent je Entwurf, mit Text zu Beschwerden oder Ergänzungen etwas mehr (geschätzt). Unter „Mehr“ bei „KI-Kosten“ siehst du die ungefähren Kosten des Monats und kannst eine Grenze setzen.
 
 1. Öffne **platform.claude.com** und lege ein Konto an. Es ist getrennt von einem Konto bei claude.ai.
 2. Lade unter **Billing** ein kleines Guthaben auf, zum Beispiel 5 US-Dollar. Schalte automatisches Aufladen nicht ein, dann kann nie mehr als das Guthaben weg sein.
@@ -111,5 +111,5 @@ Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 - **Löschen:** „Mehr“, dann „Alles löschen“. Das leert die Datenbank und dieses Gerät. Alle Geräte werden dabei abgemeldet. Dort verschwinden die Werte, sobald die App mit Internet geöffnet wird.
 - **Ganz aufhören:** nach dem Löschen auch den Garmin-Schlüssel bei Garmin entfernen und den Worker bei Cloudflare löschen.
 - Cloudflare kann technische Sicherungen noch bis zu 30 Tage aufbewahren.
-- **Gerät verloren:** „Mehr“, dann „Alle Geräte abmelden“. Ändere danach `APP_PASSWORD` bei Cloudflare.
+- **Gerät verloren:** „Mehr“, „Garmin und Server“, dann „Alle Geräte abmelden“. Ändere danach `APP_PASSWORD` bei Cloudflare.
 - Nutzt du noch die alte GitHub-Adresse: Andere Seiten unter demselben GitHub-Konto können dort technisch auf den Gerätespeicher der App zugreifen. Wechsle deshalb zur Server-Adresse.
