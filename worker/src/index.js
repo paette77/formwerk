@@ -16,7 +16,7 @@ import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js'
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.27.0';
+const VERSION = '1.28.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -303,7 +303,7 @@ export class Store {
     'POST /v1/sessions': (q, b) => this.saveSessions(b),
     'GET /v1/strength': async () => json({ logs: allLogs(Object.values(await this.listAll('s:')), await this.listAll('e:')) }),
     'PUT /v1/strength': async (q, b) => {
-      await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now()));
+      await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now(), this.today()));
       return json({ ok: true, summary: await this.summary() });
     },
     'GET /v1/checkin': async q => {

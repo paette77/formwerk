@@ -11,7 +11,7 @@ import { zones as profileZones } from '../src/profile.js';
 import { fitZip, poolSwim, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import * as K from '../../app/kraft/logic.js';
-import { estimateMinutes } from '../../app/kraft/plan.js';
+import { estimateMinutes, weakSpots } from '../../app/kraft/plan.js';
 import { EXERCISES, byId } from '../../app/kraft/data.js';
 import { mergeSetup } from '../src/strength.js';
 import { TAU } from '../src/model.js';
@@ -714,20 +714,32 @@ test('Kraft: Gewicht', () => {
   eq(K.parseNum('22,5'), 22.5); eq(K.parseNum('-3'), 0); eq(K.parseNum('x'), 0);
 });
 test('Kraft: Einstellungen auf Gerät und Server gleich', () => {
-  const old = { level: 2, equipment: ['kh'], weak: [], weakness: '', own: [], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 10, at: 5 } } };
-  for (const p of [{ swaps: { 'kraft:A:1': 'rdl' } }, { swaps: null }, { weights: { goblet: null } }, { level: 3, equipment: ['band'] }]) { assert.deepEqual(K.mergeSetup(old, p), mergeSetup(old, p, 100)); assert.deepEqual(K.mergeSetup(null, p), mergeSetup(null, p, 100)); }
+  const old = { level: 2, equipment: ['kh'], weak: [], weakness: '', own: [], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 10, at: 5 } }, tests: {} };
+  for (const p of [{ swaps: { 'kraft:A:1': 'rdl' } }, { swaps: null }, { weights: { goblet: null } }, { level: 3, equipment: ['band'] }, { tests: { 'plank:1969-12-31': 60 } }]) { assert.deepEqual(K.mergeSetup(old, p), mergeSetup(old, p, 100)); assert.deepEqual(K.mergeSetup(null, p), mergeSetup(null, p, 100)); }
   eq(K.mergeSetup(null, null), null); const j = K.joinPatch({ swaps: { a: 'x' }, level: 1 }, { swaps: { b: null } }); assert.deepEqual(j, { swaps: { a: 'x', b: null }, level: 1 }); eq(K.joinPatch({ swaps: { a: 'x' } }, { swaps: null }).swaps, null);
+});
+test('Kraft: Fortschritt je Übung', () => {
+  const log = (date, id, ...sets) => ({ id: date + id, date, exercises: [{ id, name: id, sets }] });
+  const logs = [log('2026-03-05', 'goblet', { reps: 8, kg: 20 }, { reps: 6, kg: 22 }), log('2026-03-01', 'goblet', { reps: 8, kg: 16 }), log('2026-03-05', 'goblet', { reps: 8, kg: 18 }), log('2026-03-08', 'goblet', { reps: 8, kg: 20 }), log('2026-03-03', 'goblet', { reps: 12, kg: null })];
+  const p = K.progress(logs, 'goblet'); eq(p.unit, 'kg'); assert.deepEqual(p.points.map(x => [x.date, x.value]), [['2026-03-01', 16], ['2026-03-05', 22], ['2026-03-08', 20]]); eq(p.best.date, '2026-03-05'); eq(p.change, 4); eq(p.last.value, 20);
+  eq(K.progress([log('2026-03-01', 'plank', { sec: 30 }, { sec: 45 })], 'plank').best.value, 45); eq(K.progress([log('2026-03-01', 'plank', { sec: 30 })], 'plank').unit, 's'); eq(K.progress([log('2026-03-01', 'pushup', { reps: 12, kg: 0 })], 'pushup').unit, 'Wdh.'); eq(K.progress(logs, 'fehlt'), null);
+  for (const v of [[16, 22], [20, 20], [0, 3], [30, 120, 125], [1, 3000]]) { const a = K.axis(v); assert.ok(a[0] <= Math.min(...v) && a.at(-1) >= Math.max(...v) && a.length >= 2 && a.length <= 6, v + ' → ' + a); }
+});
+test('Kraft: Athletik-Tests wirken wie Schwachstellen', () => {
+  const keys = tests => weakSpots(K.athlete({ setup: { weak: ['knie'], tests }, today: '2026-03-10' })).map(w => w.key);
+  assert.deepEqual(keys({}), ['knie']); assert.deepEqual(keys({ 'plank:2026-03-01': 60 }), ['knie', 'rumpf']); assert.deepEqual(keys({ 'plank:2026-03-09': 130, 'plank:2026-03-01': 60 }), ['knie']); assert.deepEqual(keys({ 'plank:2026-03-01': 120 }), ['knie']);
+  assert.deepEqual(K.joinPatch({ tests: { a: 1 } }, { tests: { a: null, b: 2 } }).tests, { a: null, b: 2 });
 });
 test('Kraft: Einheit über Mitternacht', () => {
   const now = Date.parse('2026-03-09T23:20:00Z'), s = K.toSession({ id: 'fw-x', startedAt: now - 40 * 60000, title: 'Ganzkörper A', phaseKey: 'kraft', key: 'A', results: [{ exId: 'goblet', sets: [{ reps: 6, kg: 20 }] }, { exId: 'plank', sets: [] }] }, { now, tz: TZ, rpe: 7, note: '' });
   eq(s.date, '2026-03-09'); eq(s.end - s.start, 40 * 60000); eq(s.exercises.length, 1); eq(s.rpe, 7); eq('note' in s, false); eq('quick' in s, false);
 });
 test('Kraft: Sicherungsdatei der Athletik-App', () => {
-  const file = JSON.stringify({ athletes: [{ id: 'a', name: 'Testperson', level: 2, equipment: ['koerper', 'kh', 'xx'], weakSpots: ['knie', 'zz'], sessionSetup: [{ equipment: ['band'] }, {}], swaps: { 'kraft:A:0': 'goblet', q: 'weg' }, weights: { goblet: { kg: 12, at: '2026-03-01T10:00:00Z' }, weg: { kg: 1 } },
+  const file = JSON.stringify({ athletes: [{ id: 'a', name: 'Testperson', level: 2, equipment: ['koerper', 'kh', 'xx'], weakSpots: ['knie', 'zz'], sessionSetup: [{ equipment: ['band'] }, {}], swaps: { 'kraft:A:0': 'goblet', q: 'weg' }, weights: { goblet: { kg: 12, at: '2026-03-01T10:00:00Z' }, weg: { kg: 1 } }, tests: [{ id: 1, testId: 'plank', value: 90, date: '2026-03-01' }, { id: 2, testId: 'plank', value: null, date: '2026-03-02' }, { id: 3, testId: 'weg', value: 9, date: '2026-03-02' }, { id: 4, testId: 'calf', value: 9, date: 'x' }],
     logs: [{ id: 'l 1', date: '2026-03-05T18:00:00Z', sessionKey: 'A', phase: 'kraft', durationMin: 50, rpe: 8, note: 'x', items: [{ exId: 'goblet', sets: [{ reps: 8, weight: 12 }] }, { exId: 'plank', sets: [{ time: 30 }] }, { exId: 'rdl', sets: [] }] }, { id: 2, date: 'kaputt', items: [] }, { id: 3, date: '2026-03-06T18:00:00Z', items: [] }] }] });
   const [p] = K.readBackup(file, TZ); eq(p.name, 'Testperson'); eq(p.sessions.length, 1); const l = p.sessions[0];
   eq(l.id, 'ath-l1'); eq(l.date, '2026-03-05'); eq(l.rpe, 8); eq(l.exercises.length, 2); assert.deepEqual(l.exercises[0].sets, [{ reps: 8, kg: 12, sec: null }]); eq(l.exercises[1].sets[0].sec, 30); eq(K.readBackup(file, TZ)[0].sessions[0].id, l.id);
-  assert.deepEqual(p.setup, { level: 2, equipment: ['kh'], weak: ['knie'], weakness: '', own: [['band'], null], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 12, at: Date.parse('2026-03-01T10:00:00Z') } } });
+  assert.deepEqual(p.setup, { level: 2, equipment: ['kh'], weak: ['knie'], weakness: '', own: [['band'], null], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 12, at: Date.parse('2026-03-01T10:00:00Z') } }, tests: { 'plank:2026-03-01': 90 } });
   assert.throws(() => K.readBackup('x', TZ), /nicht lesbar/); assert.throws(() => K.readBackup('{}', TZ), /keine Sicherungsdatei/); assert.throws(() => K.readBackup('{"athletes":[]}', TZ), /niemand/);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

@@ -323,9 +323,13 @@ await test('Krafttraining in der App', async () => {
   const put = b => s.call('PUT', '/v1/strength', b);
   let r = await put({ level: 2, equipment: ['gym', 'quatsch', 'band'], weak: ['knie', 'x'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet', 'böse': 'goblet', 'kraft:A:1': '<b>' }, weights: { goblet: { kg: 20 }, row_kh: { kg: 900 } }, fremd: 1 });
   eq(r.status, 200); const st = r.data.summary.strength.setup;
-  assert.deepEqual(st, { level: 2, equipment: ['band', 'gym'], weak: ['knie'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 20, at: s.clock.now } } });
+  assert.deepEqual(st, { level: 2, equipment: ['band', 'gym'], weak: ['knie'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 20, at: s.clock.now } }, tests: {} });
   r = await put({ swaps: { 'kraft:A:mw0': 'wgs' }, weights: { goblet: null } }); assert.deepEqual(r.data.summary.strength.setup.swaps, { 'kraft:A:0': 'goblet', 'kraft:A:mw0': 'wgs' }); assert.deepEqual(r.data.summary.strength.setup.weights, {}); eq(r.data.summary.strength.setup.level, 2);
   assert.deepEqual((await put({ swaps: null })).data.summary.strength.setup.swaps, {}); eq((await put({ level: 9 })).status, 400);
+  // Athletik-Tests: nur bekannte Tests, echte Tage bis heute, höchstens 400 Tage alt, nach Datum
+  r = await put({ tests: { [`plank:${T}`]: 95.4, [`plank:${y}`]: 80, [`plank:${addDays(T, 1)}`]: 99, [`plank:${addDays(T, -401)}`]: 70, 'plank:2026-02-31': 5, [`fremd:${T}`]: 5, [`calf:${T}`]: -1, [`pushup:${T}`]: 0 } });
+  assert.deepEqual(r.data.summary.strength.setup.tests, { [`plank:${y}`]: 80, [`plank:${T}`]: 95, [`pushup:${T}`]: 0 }); eq(r.data.summary.strength.setup.level, 2);
+  r = await put({ tests: { [`plank:${y}`]: null } }); assert.deepEqual(r.data.summary.strength.setup.tests, { [`plank:${T}`]: 95, [`pushup:${T}`]: 0 }); assert.deepEqual((await s.get('/v1/export')).data.strength.tests, { [`plank:${T}`]: 95, [`pushup:${T}`]: 0 });
   // Einheit mit Anstrengung, Notiz und Platz im Plan. Dieselbe Einheit von der Uhr zählt nicht doppelt.
   const own = session('fw-1', y, { rpe: 7, note: 'ging gut', plan: { phase: 'kraft', key: 'A' }, exercises: [{ id: 'goblet', name: 'Goblet Squat', muscles: { primary: ['quads'], secondary: ['abs'] }, sets: [{ reps: 6, kg: 22 }, { reps: 6, kg: 22 }] }] });
   r = await s.post('/v1/sessions', { sessions: [own, session('morgen', addDays(T, 1))], summary: true }); eq(r.data.saved, 1); assert.deepEqual(r.data.rejected, ['morgen']);

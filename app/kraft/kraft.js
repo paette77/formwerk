@@ -1,9 +1,9 @@
 // Krafttraining: Karten für Übersicht, Kalender, Analyse und „Mehr“, Übungen, Trainingsbegleiter, Einstellungen, Übernahme aus der Athletik-App.
-import { byId, CATEGORIES, EQUIPMENT, EVIDENCE_LEVELS, EXERCISES, LEVELS, SOURCES, WEAK_SPOTS } from './data.js';
-import { actDose, blockLabel, buildQuick, estimateMinutes, ownEquipment, prescribe, QUICK_TYPES, QUICK_WHEN, quickDose, quickMinutes, slotAlternatives, weakMatches } from './plan.js';
+import { byId, CATEGORIES, EQUIPMENT, EVIDENCE_LEVELS, EXERCISES, LEVELS, SOURCES, TESTS, WEAK_SPOTS } from './data.js';
+import { actDose, blockLabel, buildQuick, estimateMinutes, ownEquipment, prescribe, QUICK_TYPES, QUICK_WHEN, quickDose, quickMinutes, slotAlternatives, weakMatches, weakSpots } from './plan.js';
 import { mountAnim } from './anim.js';
 import { muscleMapHtml } from './musclemap.js';
-import { assign, athlete, dateOf, doneKeys, isOpen, joinPatch, kg, mondayOf, mergeSetup, parseNum, planned, readBackup, toSession, useCustom, weekOf, WEIGHTED } from './logic.js';
+import { assign, athlete, axis, dateOf, doneKeys, isOpen, joinPatch, kg, mondayOf, mergeSetup, parseNum, planned, progress, readBackup, testList, toSession, useCustom, weekOf, WEIGHTED } from './logic.js';
 
 let F; // Hilfen aus app.js
 const OPEN = 'kraft_offen', PATCH = 'kraft_setup', RUN = 'kraft_lauf', QUICK = 'kraft_quick', KEEP = 48 * 3600e3;
@@ -26,6 +26,7 @@ function lastOf(exId) {
   return best;
 }
 const me = () => athlete({ setup: setup(), season: F.S.data.season, today: F.isoToday(), perWeek: F.S.data.settings?.strengthGoal, experience: F.S.data.profile?.body?.strength });
+const weakKeys = () => weakSpots(me()).map(w => w.key); // aus den Angaben und den Athletik-Tests
 const tipFor = it => planned(it, lastOf(it.exId), setup()?.weights);
 
 let sending = null;
@@ -97,7 +98,7 @@ export function todayStart() {
   const p = plans.find(isOpen), s = p && assigned(date).of[p.id];
   return s && !pending() ? `<p class="soft small">Kraft: ${facts(s)}</p><button class="btn main" data-k="startplan" data-id="${esc(p.id)}">Krafttraining starten</button>` : '';
 }
-export const setupHint = () => (setup() ? '' : '<p class="soft small">Sag der App einmal, welche Ausrüstung du hast. Bis dahin siehst du Übungen ohne Geräte.</p><button class="btn" data-k="setup">Ausrüstung wählen</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button>');
+export const setupHint = () => (setup()?.level ? '' : '<p class="soft small">Sag der App einmal, welche Ausrüstung du hast. Bis dahin siehst du Übungen ohne Geräte.</p><button class="btn" data-k="setup">Ausrüstung wählen</button><button class="btn" data-k="import">Aus der Athletik-App übernehmen</button>');
 
 // Spontan: nächste Einheit der Woche. Steht schon eine im Kalender, fragt die App, ob diese sie ersetzt.
 function spontaneous(key) {
@@ -128,14 +129,98 @@ export function planBox(el, p) {
 export function statsView() {
   const all = logs(), from = new Date(Date.parse(F.isoToday() + 'T12:00:00Z') - 6 * 864e5).toISOString().slice(0, 10), map = muscleMapHtml(all.filter(l => l.date >= from).flatMap(mapItems));
   return F.card(`<div class="stack"><div><h2>Trainierte Muskeln</h2><p class="soft small">Letzte 7 Tage</p></div>${map || '<p class="soft">In den letzten 7 Tagen gab es kein Krafttraining mit bekannten Übungen.</p>'}</div>`)
+    + progressCard() + testCard()
     + F.card(`<div class="stack"><h2>Letzte Einheiten</h2>${all.length ? `<div class="exlist">${all.slice(0, 5).map(logRow).join('')}</div><button class="btn" data-k="history">Alle Einheiten</button>` : '<p class="soft">Noch keine Krafteinheit. Starte eine in der Übersicht oder übernimm deine bisherigen unter „Mehr“ aus der Athletik-App.</p>'}</div>`);
 }
 const logRow = l => `<button class="exrow" data-k="log" data-id="${esc(l.id)}"><span>${esc(l.name || 'Kraft')}</span><span class="soft small">${F.dayText(l.date, { day: 'numeric', month: 'short', year: 'numeric' })}</span></button>`;
 
+// ---------- Fortschritt und Athletik-Tests ----------
+const longDay = d => F.dayText(d, { day: 'numeric', month: 'short', year: 'numeric' });
+const amountOf = (v, unit) => `${short(v)} ${unit}`, signed = (v, unit) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${amountOf(Math.abs(v), unit)}`;
+const PLOT = { w: 340, h: 150, l: 38, r: 12, t: 10, b: 128 };
+let plot = null; // Punkte des gezeigten Diagramms: { points, unit, x }
+// Eine Linie, waagerecht nach Datum. Ein Tipp zeigt den nächsten Punkt in der Zeile darüber, alle Werte stehen darunter als Liste.
+function chart(points, unit, label, ref = null) {
+  if (points.length < 2) return '';
+  const at = p => Date.parse(p.date), a = at(points[0]), span = at(points.at(-1)) - a, ticks = axis([...points.map(p => p.value), ...(ref === null ? [] : [ref])]), lo = ticks[0], hi = ticks.at(-1);
+  const x = i => PLOT.l + 8 + (at(points[i]) - a) / span * (PLOT.w - PLOT.l - PLOT.r - 16), y = v => PLOT.b - (v - lo) / (hi - lo) * (PLOT.b - PLOT.t), end = points.length - 1, line = (v, cls) => `<line class="${cls}" x1="${PLOT.l}" x2="${PLOT.w - PLOT.r}" y1="${y(v)}" y2="${y(v)}"/>`;
+  plot = { points, unit, x };
+  return `<div class="chart"><p class="soft small" data-kread>${readout(points[end], unit)}</p><svg class="longs s-strength" viewBox="0 0 ${PLOT.w} ${PLOT.h}" data-kchart role="img" aria-label="${esc(label)}, ${points.length} Werte, zuletzt ${amountOf(points[end].value, unit)}">
+    ${ticks.map(t => `${line(t, 'grid')}<text x="${PLOT.l - 6}" y="${y(t) + 4}" text-anchor="end">${num(t)}</text>`).join('')}${ref === null ? '' : line(ref, 'ref')}
+    <path class="line" d="${points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.value).toFixed(1)}`).join('')}"/>${points.map((p, i) => `<circle class="pt${i === end ? ' on' : ''}" cx="${x(i).toFixed(1)}" cy="${y(p.value).toFixed(1)}" r="${i === end ? 6 : 4}"/>`).join('')}
+    <text x="${PLOT.l}" y="${PLOT.h - 4}">${longDay(points[0].date)}</text><text x="${PLOT.w - PLOT.r}" y="${PLOT.h - 4}" text-anchor="end">${longDay(points[end].date)}</text></svg>${ref === null ? '' : `<p class="soft small">Gestrichelt: Richtwert ${amountOf(ref, unit)}</p>`}</div>`;
+}
+const readout = (p, unit) => `${longDay(p.date)}: <b>${amountOf(p.value, unit)}</b>`;
+function probe(e) {
+  const svg = e.target.closest('[data-kchart]'), box = svg.getBoundingClientRect(), want = (e.clientX - box.left) / box.width * PLOT.w;
+  const best = plot.points.reduce((b, _, i) => (Math.abs(plot.x(i) - want) < Math.abs(plot.x(b) - want) ? i : b), 0);
+  svg.querySelectorAll('.pt').forEach((c, i) => { c.classList.toggle('on', i === best); c.setAttribute('r', i === best ? 6 : 4); });
+  F.$('#sheet [data-kread]').innerHTML = readout(plot.points[best], plot.unit);
+}
+// Dehnen und Mobility haben keinen Fortschritt in Zahlen.
+const counts = id => byId[id]?.cat !== 'mobility';
+function progressCard() {
+  server();
+  const ids = [...new Set([...queue().flatMap(s => s.exercises.map(e => e.id)), ...Object.keys(server().last)])].filter(id => byId[id] && counts(id)), heavy = l => (l.sets.some(s => s.kg) ? 1 : 0);
+  const list = ids.map(id => [id, lastOf(id)]).sort(([, a], [, b]) => b.at - a.at || heavy(b) - heavy(a)).slice(0, 5);
+  return F.card(`<div class="stack"><div><h2>Fortschritt je Übung</h2><p class="soft small">${list.length ? 'Zuletzt trainiert. Tippe auf eine Übung für den Verlauf.' : 'Hier siehst du nach der ersten Krafteinheit, wie du dich steigerst.'}</p></div>${list.length ? `<div class="exlist">${list.map(([id, l]) => `<button class="exrow" data-k="prog" data-id="${esc(id)}"><span>${esc(byId[id].name)}</span><span class="soft small">${sets(l.sets)}</span></button>`).join('')}</div><button class="btn" data-k="proglist">Alle trainierten Übungen</button>` : ''}</div>`);
+}
+// Alle Einheiten vom Server. Ohne Netz bleiben die zuletzt geladenen.
+async function allLogs() {
+  let off = false;
+  try { history = (await F.api('GET', '/v1/strength')).logs; } catch { off = true; }
+  const seen = new Set(), list = [...queue(), ...(off ? logs() : []), ...(history || [])].filter(l => !seen.has(l.id) && seen.add(l.id));
+  return { list, hint: off ? '<p class="soft small">Ohne Verbindung siehst du nur die letzten Einheiten.</p>' : '' };
+}
+async function progressList() {
+  F.openSheet('Fortschritt je Übung', '<div id="kprog" class="stack"><p class="soft">Wird geladen …</p></div>');
+  const el = F.$('#kprog'), { list, hint } = await allLogs(); if (!el.isConnected) return;
+  const names = new Map(list.flatMap(l => l.exercises.map(e => [e.id, byId[e.id]?.name || e.name])));
+  const rows = [...names].filter(([id]) => counts(id)).map(([id, name]) => ({ id, name, p: progress(list, id) })).filter(r => r.p).sort((a, b) => b.p.points.length - a.p.points.length || String(a.name).localeCompare(String(b.name), 'de'));
+  el.innerHTML = `${hint}${rows.length ? `<p class="soft small">Der letzte Wert, darunter die Veränderung seit dem ersten Mal.</p><div class="exlist">${rows.map(({ id, name, p }) => `<button class="exrow" data-k="prog" data-from="list" data-id="${esc(id)}"><span>${esc(name)}<br><span class="soft small">${count(p.points.length, 'Tag', 'Tage')} trainiert</span></span><span class="right">${amountOf(p.last.value, p.unit)}${p.points.length > 1 ? `<br><span class="soft small">${signed(p.change, p.unit)}</span>` : ''}</span></button>`).join('')}</div>` : '<p class="soft">Noch keine Übung mit Werten.</p>'}`;
+}
+const WHAT = { kg: 'Gezeigt wird dein schwerstes Gewicht je Tag.', sec: 'Gezeigt wird deine längste Zeit je Tag.', reps: 'Gezeigt werden deine meisten Wiederholungen in einem Satz je Tag.' };
+async function progressSheet(id, from = '') {
+  const back = from ? `<button class="link back" data-k="progback" data-from="${from}">‹ Zurück</button>` : '';
+  F.openSheet(esc(byId[id]?.name || 'Fortschritt'), `${back}<div id="kprog" class="stack"><p class="soft">Wird geladen …</p></div>`);
+  const el = F.$('#kprog'), { list, hint } = await allLogs(); if (!el.isConnected) return;
+  const p = progress(list, id); if (!p) { el.innerHTML = `${hint}<p class="soft">Zu dieser Übung gibt es noch keine Werte.</p>`; return; }
+  const name = byId[id]?.name || list.flatMap(l => l.exercises).find(e => e.id === id).name; F.$('#st').textContent = name;
+  el.innerHTML = `${hint}<div class="row"><span>Bestwert</span><b>${amountOf(p.best.value, p.unit)}</b></div>${p.points.length > 1 ? `<div class="row"><span>Seit dem ersten Mal</span><b>${signed(p.change, p.unit)}</b></div>` : ''}
+    ${chart(p.points, p.unit, name) || '<p class="soft small">Ab dem zweiten Training siehst du hier eine Kurve.</p>'}<p class="soft small">${WHAT[p.key]}</p>
+    <div class="exlist"><h3>Alle Werte</h3>${[...p.points].reverse().map(x => `<div class="exrow"><span>${longDay(x.date)}</span><span class="soft">${sets(x.sets)}</span></div>`).join('')}</div>`;
+}
+
+const RETEST = 42; // Tage. Die Athletik-App empfiehlt, die Tests alle 4 bis 6 Wochen zu wiederholen.
+const daysAgo = d => Math.round((Date.parse(F.isoToday()) - Date.parse(d)) / 864e5);
+const testsOf = id => testList(setup()?.tests).filter(t => t.testId === id);
+const lastTests = () => TESTS.map(t => ({ t, last: testsOf(t.id).at(-1) }));
+function testState() {
+  const have = lastTests().filter(x => x.last), low = have.filter(x => x.last.value < x.t.ref).length;
+  return have.length ? `${have.length} von ${TESTS.length} gemacht${low ? `, ${low} unter dem Richtwert` : ''}` : 'Noch nicht gemacht';
+}
+function testCard() {
+  const dates = lastTests().filter(x => x.last).map(x => x.last.date).sort(), old = dates.length && daysAgo(dates[0]) >= RETEST;
+  return F.card(`<div class="stack"><div><h2>Athletik-Tests</h2><p class="soft small">${testState()}${old ? '. Dein ältester Wert ist über sechs Wochen alt, ein neuer Test lohnt sich' : ''}.</p></div>${dates.length ? '' : '<p>Sieben kurze Tests zeigen, wo du stark bist und wo du nachlegen kannst.</p>'}<button class="btn" data-k="tests">Tests öffnen</button></div>`);
+}
+const HINT = '<p class="soft small">Die Richtwerte sind grobe Orientierung für Ausdauersportler, keine Norm und keine Diagnose. Teste nur ausgeruht, aufgewärmt und ohne Schmerzen.</p>';
+function testsSheet() {
+  F.openSheet('Athletik-Tests', `<p class="soft">Wiederhole die Tests alle 4 bis 6 Wochen.</p><div class="exlist">${lastTests().map(({ t, last }) => `<button class="exrow" data-k="test" data-id="${t.id}"><span>${esc(t.short)}<br><span class="soft small">Richtwert ab ${amountOf(t.ref, t.unit)}${last ? ` · ${longDay(last.date)}` : ''}</span></span><span class="right">${last ? `${amountOf(last.value, t.unit)}<br><span class="small ${last.value >= t.ref ? 't-green' : 't-yellow'}">${last.value >= t.ref ? '✓ erreicht' : 'darunter'}</span>` : '<span class="soft small">Eintragen</span>'}</span></button>`).join('')}</div>${HINT}`);
+}
+const TEST_PIC = { plank: 'plank', side_plank: 'side_plank', calf: 'calf_sl', sl_squat: 'pistol_box', pushup: 'pushup' };
+function testSheet(id) {
+  const t = TESTS.find(x => x.id === id), list = testsOf(id), last = list.at(-1), spots = esc(t.weak.map(k => WEAK_SPOTS[k]).join(', '));
+  F.openSheet(esc(t.name), `<button class="link back" data-k="tests">‹ Alle Tests</button>${TEST_PIC[id] ? `<div class="anim-box" data-ex="${TEST_PIC[id]}"></div>` : ''}<div class="text"><h3>So geht der Test</h3><p>${esc(t.how)}</p></div><div class="row"><span>Richtwert</span><b>ab ${amountOf(t.ref, t.unit)}</b></div>${last ? `<div class="row"><span>Zuletzt</span><b>${amountOf(last.value, t.unit)}</b></div>` : ''}
+    ${!last ? '' : last.value < t.ref ? `<p class="banner info">Noch unter dem Richtwert. Die App nimmt dafür passende Übungen in die Krafteinheiten auf, die sie selbst zusammenstellt: ${spots}.</p>` : '<p class="banner info">Richtwert erreicht.</p>'}${chart(list, t.unit, t.name, t.ref)}
+    <form id="ktest" novalidate class="box stack" data-id="${id}"><label class="field">${t.unit === 's' ? 'Dein Wert in Sekunden' : 'Deine Wiederholungen'}<input name="value" type="text" inputmode="numeric" autocomplete="off"></label><label class="field">Tag<input name="date" type="date" value="${F.isoToday()}" max="${F.isoToday()}"></label>${F.ERR}<button class="btn main">Eintragen</button></form>
+    ${list.length ? `<div class="exlist"><h3>Deine Werte</h3>${[...list].reverse().map(x => `<div class="exrow"><span>${longDay(x.date)}<br><b>${amountOf(x.value, t.unit)}</b></span><button type="button" class="link t-red" data-k="testdel" data-key="${id}:${x.date}">Löschen</button></div>`).join('')}</div>` : ''}${HINT}`);
+  mount(F.$('#sheet'));
+}
+
 // ---------- Mehr ----------
 export function moreCard() {
-  const set = setup(), go = (k, label, sub) => `<button class="exrow" data-k="${k}"><span>${label}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`;
-  return F.card(`<div class="stack"><h2>Krafttraining</h2><div class="exlist">${go('setup', 'Ausrüstung und Erfahrung', set ? esc(`${LEVELS[me().level]}, ${set.equipment.length ? set.equipment.map(e => EQUIPMENT[e]).join(', ') : 'ohne Geräte'}`) : 'Noch nicht eingerichtet')}${go('weak', 'Schwachstellen', set?.weak.length ? esc(set.weak.map(k => WEAK_SPOTS[k]).join(', ')) : 'Keine angegeben')}${go('library', 'Alle Übungen')}${go('import', 'Aus der Athletik-App übernehmen')}</div></div>`);
+  const set = setup(), weak = weakKeys(), go = (k, label, sub) => `<button class="exrow" data-k="${k}"><span>${label}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`;
+  return F.card(`<div class="stack"><h2>Krafttraining</h2><div class="exlist">${go('setup', 'Ausrüstung und Erfahrung', set?.level ? esc(`${LEVELS[me().level]}, ${set.equipment.length ? set.equipment.map(e => EQUIPMENT[e]).join(', ') : 'ohne Geräte'}`) : 'Noch nicht eingerichtet')}${go('weak', 'Schwachstellen', weak.length ? esc(weak.map(k => WEAK_SPOTS[k]).join(', ')) : 'Keine angegeben')}${go('tests', 'Athletik-Tests', testState())}${go('library', 'Alle Übungen')}${go('import', 'Aus der Athletik-App übernehmen')}</div></div>`);
 }
 const minutes = l => count(Math.max(1, Math.round((l.end - l.start) / 60000)), 'Minute', 'Minuten');
 
@@ -149,11 +234,11 @@ function evidence(ex) {
   return `<details><summary>Quellen</summary><div class="text"><p>Studienlage ${EVIDENCE_LEVELS[ex.evidence.g]}: ${esc(ex.evidence.note)}</p><ul>${ex.evidence.src.map(k => SOURCES[k]).filter(Boolean).map(s => `<li><a href="https://doi.org/${esc(s.doi)}" target="_blank" rel="noopener noreferrer">${esc(s.cite)}</a></li>`).join('')}</ul></div></details>`;
 }
 function exerciseSheet(it, from = {}) {
-  const ex = byId[it.exId], inPlan = from.list === 'plan', tip = inPlan ? tipFor(it) : null, last = lastOf(ex.id), weak = weakMatches(ex, me().weakSpots), heavy = inPlan && WEIGHTED.has(ex.eq) && !it.time;
+  const ex = byId[it.exId], inPlan = from.list === 'plan', tip = inPlan ? tipFor(it) : null, last = lastOf(ex.id), weak = weakMatches(ex, weakKeys()), heavy = inPlan && WEIGHTED.has(ex.eq) && !it.time;
   shown = { it, ...from };
   F.openSheet(esc(ex.name), `<button class="link back" data-k="exback">‹ Zurück</button>${picture(ex)}${it.why ? `<p class="banner info"><b>Aus der Prüfung:</b> ${esc(it.why)}</p>` : ''}
     ${from.list !== 'lib' ? `<div class="row"><span>Geplant</span><b>${amount(it)}${perSide(ex)}</b></div>` : ''}<div class="row"><span>Ausrüstung</span><b>${esc(EQUIPMENT[ex.eq])}</b></div>
-    ${last ? `<div class="row"><span>Zuletzt</span><b>${sets(last.sets)}</b></div>` : ''}
+    ${last ? `<div class="row"><span>Zuletzt</span><b>${sets(last.sets)}</b></div>${from.list === 'lib' || from.list === 'plan' ? `<button class="btn" data-k="prog" data-from="ex" data-id="${ex.id}">Fortschritt ansehen</button>` : ''}` : ''}
     <div class="text"><h3>Ausführung</h3><p>${esc(ex.cue)}</p><h3>Wozu</h3><p>${esc(ex.why)}</p>${weak.length ? `<p class="banner info">Arbeitet an deiner Schwachstelle: ${esc(weak.map(k => WEAK_SPOTS[k]).join(', '))}</p>` : ''}</div>
     ${heavy ? `<form id="kweight" class="box stack"><label class="field">Gewicht fürs nächste Mal in kg<input name="kg" type="text" inputmode="decimal" autocomplete="off" value="${tip.weight ? short(tip.weight) : ''}"></label>${tip.text ? `<p class="soft small">${esc(tip.text)}</p>` : ''}${F.ERR}<button class="btn main">Gewicht merken</button>${tip.own ? '<button type="button" class="btn" data-k="unweight">Wieder Vorschlag nutzen</button>' : ''}</form>` : ''}
     ${inPlan ? '<button class="btn" data-k="swap">Übung tauschen</button>' : ''}${from.list === 'lib' && ex.ai ? `${F.ERR}<button class="btn t-red" data-k="exdel" data-id="${ex.id}">Aus der Übungsdatenbank löschen</button>` : ''}${evidence(ex)}`);
@@ -210,7 +295,7 @@ function quickSheet(seed = quick?.quick.seed ?? Math.floor(Date.now() / 864e5) %
 // ---------- Einstellungen und Übernahme ----------
 const chip = (type, name, value, label, on) => `<label class="chip"><input type="${type}" name="${name}" value="${value}" ${on ? 'checked' : ''}>${label}</label>`;
 const equip = (name, on) => `<div class="chips">${Object.entries(EQUIPMENT).filter(([k]) => k !== 'koerper').map(([k, l]) => chip('checkbox', name, k, l.replace(' (Langhantel, Geräte)', ''), on.includes(k))).join('')}</div>`;
-const now0 = () => setup() || { equipment: [], weak: [], weakness: '', own: [], swaps: {} };
+const now0 = () => setup() || { equipment: [], weak: [], weakness: '', own: [], swaps: {}, tests: {} };
 function setupSheet() {
   const s = now0(), a = me(), n = weekOf(a, F.isoToday()).sessions;
   F.openSheet('Ausrüstung und Erfahrung', `<form id="kraftsetup" class="stack" data-part="gear"><fieldset><legend>Erfahrung</legend><div class="chips">${Object.entries(LEVELS).map(([k, l]) => chip('radio', 'level', k, l, +k === a.level)).join('')}</div></fieldset>
@@ -220,16 +305,16 @@ function setupSheet() {
     ${Object.keys(s.swaps).length ? '<button type="button" class="btn" data-k="unswap">Getauschte Übungen zurücksetzen</button>' : ''}<div class="foot">${F.ERR}<button class="btn main">Speichern</button></div></form>`);
 }
 function weakSheet() {
-  const s = now0();
+  const s = now0(), fromTests = weakKeys().filter(k => !s.weak.includes(k)).map(k => WEAK_SPOTS[k]).join(', ');
   F.openSheet('Schwachstellen', `<form id="kraftsetup" class="stack" data-part="weak">
-    <fieldset><legend>Schwachstellen</legend><p class="soft small">Dafür kommen passende Übungen dazu. Das ist eine freiwillige Gesundheitsangabe. Sie bleibt auf deinem Server und geht nicht an die KI. Aktuelle Beschwerden fragt der KI-Plan jedes Mal extra ab.</p><div class="chips">${Object.entries(WEAK_SPOTS).map(([k, l]) => chip('checkbox', 'weak', k, esc(l), s.weak.includes(k))).join('')}</div></fieldset>
+    <fieldset><legend>Schwachstellen</legend><p class="soft small">Dafür kommen passende Übungen dazu. Das ist eine freiwillige Gesundheitsangabe. Sie bleibt auf deinem Server und geht nicht an die KI. Aktuelle Beschwerden fragt der KI-Plan jedes Mal extra ab.</p><div class="chips">${Object.entries(WEAK_SPOTS).map(([k, l]) => chip('checkbox', 'weak', k, esc(l), s.weak.includes(k))).join('')}</div>${fromTests ? `<p class="soft small">Aus deinen Athletik-Tests zählen außerdem: ${esc(fromTests)}.</p>` : ''}</fieldset>
     <fieldset><legend>Schwächste Disziplin</legend><div class="chips">${[['', 'Keine'], ['schwimmen', 'Schwimmen'], ['rad', 'Rad'], ['lauf', 'Laufen']].map(([k, l]) => chip('radio', 'weakness', k, l, k === s.weakness)).join('')}</div></fieldset>
     <div class="foot">${F.ERR}<button class="btn main">Speichern</button></div></form>`);
 }
 let people = null;
 function importSheet() {
   people = null;
-  F.openSheet('Aus der Athletik-App', `<div class="text"><ol><li>Öffne deine Athletik-App und exportiere dort deine Daten als Datei.</li><li>Wähle die Datei hier aus.</li></ol><p>Übernommen werden Einheiten der letzten 400 Tage, Ausrüstung, Schwachstellen, getauschte Übungen und eingetragene Gewichte. Athletik-Tests bleiben vorerst in der Athletik-App. Dort ändert sich nichts.</p></div><label class="field">Sicherungsdatei<input class="plainfield" type="file" accept=".json,application/json" data-kfile></label><div id="kimport" class="stack"></div>${F.ERR}`);
+  F.openSheet('Aus der Athletik-App', `<div class="text"><ol><li>Öffne deine Athletik-App und exportiere dort deine Daten als Datei.</li><li>Wähle die Datei hier aus.</li></ol><p>Übernommen werden Einheiten und Athletik-Tests der letzten 400 Tage, Ausrüstung, Schwachstellen, getauschte Übungen und eingetragene Gewichte. In der Athletik-App ändert sich nichts.</p></div><label class="field">Sicherungsdatei<input class="plainfield" type="file" accept=".json,application/json" data-kfile></label><div id="kimport" class="stack"></div>${F.ERR}`);
 }
 async function readFile(input) {
   const err = F.$('#sheet .error'); err.textContent = '';
@@ -323,7 +408,7 @@ function resume() {
   wo = { ...rest, extra: rest.extra || [], timer: null, startedAt: Date.now() - (savedAt - s.startedAt) }; // Die Unterbrechung zählt nicht zur Dauer.
   openLayer();
 }
-export function reset() { if (wo) { stopTimer(); wo = null; keepAwake(false); const el = layer(); el.hidden = true; el.innerHTML = ''; F.$('#root').inert = false; document.body.classList.remove('training'); } history = null; people = null; quick = null; ctx = null; }
+export function reset() { if (wo) { stopTimer(); wo = null; keepAwake(false); const el = layer(); el.hidden = true; el.innerHTML = ''; F.$('#root').inert = false; document.body.classList.remove('training'); } history = null; plot = null; people = null; quick = null; ctx = null; }
 
 const cur = () => wo.items[wo.i], total = () => wo.items.reduce((n, it) => n + it.sets, 0), doneSets = () => wo.results.reduce((n, r) => n + r.sets.length, 0);
 function stopTimer() { clearInterval(tick); tick = null; if (wo) wo.timer = null; }
@@ -354,7 +439,7 @@ const afterRest = () => { if (cur().time) hold(); else draw(); };
 const step = (id, label, value, by) => `<div class="field"><label for="${id}">${label}</label><div class="stepper"><button type="button" data-k="step" data-for="${id}" data-by="${-by}" aria-label="${label} weniger">−</button><input id="${id}" type="text" inputmode="decimal" autocomplete="off" value="${short(value)}"><button type="button" data-k="step" data-for="${id}" data-by="${by}" aria-label="${label} mehr">+</button></div></div>`;
 const setText = x => (x.sec ? `${x.sec} s` : `${num(x.reps)}${x.kg ? ` × ${short(x.kg)}` : ''}`);
 function drawWork() {
-  const it = cur(), ex = byId[it.exId], got = wo.results[wo.i].sets, tip = tipFor(it), prev = got.at(-1), t = wo.timer, heavy = WEIGHTED.has(ex.eq), weak = weakMatches(ex, me().weakSpots);
+  const it = cur(), ex = byId[it.exId], got = wo.results[wo.i].sets, tip = tipFor(it), prev = got.at(-1), t = wo.timer, heavy = WEIGHTED.has(ex.eq), weak = weakMatches(ex, weakKeys());
   const input = wo.input || { reps: prev?.reps ?? it.reps, kg: prev?.kg ?? tip.weight ?? 0 }, resting = t?.kind === 'rest', holding = t?.kind === 'work', part = new Set(wo.items.map(x => x.part)).size > 1 ? blockLabel(it.part, wo.items).split(' · ').at(-1) : '';
   return `<div class="row"><button class="link" data-k="overview">Übung ${wo.i + 1} von ${wo.items.length}${part ? ` · ${esc(part)}` : ''}</button><button class="link" data-k="quit">Beenden</button></div>${F.bar(doneSets() / total() * 100)}
     <h1>${esc(ex.name)}</h1>${ex.ai ? picture(ex) : `<section class="card pic">${picture(ex)}</section>`}
@@ -398,10 +483,19 @@ const forms = {
     const v = f.kg.value.trim().replace(',', '.'); if (!/^\d+(\.\d+)?$/.test(v) || +v > 500) { f.querySelector('.error').textContent = 'Bitte gib ein Gewicht zwischen 0 und 500 kg ein.'; return; }
     change({ weights: { [shown.it.exId]: { kg: +v, at: Date.now() } } }); ctx.open();
   },
+  ktest(f) {
+    const id = f.dataset.id, v = f.value.value.trim().replace(',', '.'), date = f.date.value, err = f.querySelector('.error'), day = new Date(Date.parse(F.isoToday() + 'T12:00:00Z') - 400 * 864e5).toISOString().slice(0, 10);
+    if (!/^\d+(\.\d+)?$/.test(v) || +v > 3600) { err.textContent = 'Bitte gib eine Zahl zwischen 0 und 3600 ein.'; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date > F.isoToday() || date < day) { err.textContent = 'Bitte wähle einen Tag aus den letzten 400 Tagen.'; return; }
+    change({ tests: { [`${id}:${date}`]: Math.round(+v) } }); testSheet(id);
+  },
   keditset(f) { const x = wo.results[wo.i].sets[+f.dataset.n]; if (x.sec) x.sec = Math.round(parseNum(f.a.value)); else { x.reps = Math.round(parseNum(f.a.value)); if (f.b) x.kg = parseNum(f.b.value); } wo.input = null; F.closeSheet(); draw(); },
 };
 
 const act = {
+  prog: b => progressSheet(b.dataset.id, b.dataset.from), proglist: progressList, tests: testsSheet, test: b => testSheet(b.dataset.id),
+  progback: b => (b.dataset.from === 'ex' ? exerciseSheet(shown.it, shown) : progressList()),
+  testdel: b => { if (!b.dataset.sure) { b.dataset.sure = '1'; b.textContent = 'Wirklich löschen?'; return; } change({ tests: { [b.dataset.key]: null } }, 'Gelöscht'); testSheet(b.dataset.key.split(':')[0]); },
   setup: setupSheet, import: importSheet, library: () => library(), quick: () => quickSheet(), history: historySheet, resume,
   exdel: deleteExercise, weak: weakSheet, session: () => spontaneous(), choose: b => spontaneous(b.dataset.key),
   exback: () => (shown.list === 'lib' ? library(byId[shown.it.exId].cat) : shown.list === 'quick' ? quickSheet() : ctx.open()),
@@ -449,6 +543,7 @@ export function init(tools) {
     }
   });
   document.addEventListener('input', e => { if (e.target.closest('#workout .stepper')) { keepInput(); persist(); } });
+  for (const type of ['pointerdown', 'pointermove']) document.addEventListener(type, e => { if (e.target.closest?.('[data-kchart]')) probe(e); });
   // Beim Wechsel in eine andere App gibt das Gerät den Bildschirm wieder frei.
   document.addEventListener('visibilitychange', () => { if (wo && !document.hidden) { keepAwake(true); clock(); } });
 }

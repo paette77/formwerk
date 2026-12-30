@@ -68,7 +68,7 @@ h1 .brand { margin: 0 0 12px; font-size: 24px; gap: 11px; } h1 .brand-logo { hei
 label.check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; min-height: 44px; cursor: pointer; } label.check input { width: 24px; height: 24px; margin: 0; font-size: 16px; accent-color: var(--accent); }
 .line-top { border-top: 1px solid var(--line); padding-top: 10px; } .link.start { justify-content: flex-start; justify-self: start; }
 .twin > :only-child { max-width: 620px; }
-.longs { touch-action: pan-y; cursor: pointer; } .longs .line { stroke: var(--s); } .longs .pt { fill: var(--s); stroke: var(--card1); stroke-width: 1.5; } .longs .pt.on { stroke: var(--text); stroke-width: 2; } .longs .calm { fill: var(--green); opacity: .16; }
+.longs { touch-action: pan-y; cursor: pointer; } .longs .line { stroke: var(--s); } .longs .pt { fill: var(--s); stroke: var(--card1); stroke-width: 1.5; } .longs .pt.on { stroke: var(--text); stroke-width: 2; } .longs .ref { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 5 4; } .exrow .right { text-align: right; flex: none; max-width: 50%; } .longs .calm { fill: var(--green); opacity: .16; }
 .green .val { stroke: var(--green); } .yellow .val { stroke: var(--yellow); } .red .val { stroke: var(--red); }
 .t-green { color: var(--green-t); } .t-yellow { color: var(--yellow-t); } .t-red { color: var(--red-t); }
 .big { font-size: 22px; font-weight: 700; letter-spacing: -.01em; }

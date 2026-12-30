@@ -1,6 +1,6 @@
 // Krafttraining: reine Rechenregeln der App. Läuft auf dem Gerät, damit im Studio alles auch ohne Netz geht.
 // data.js, plan.js, anim.js, anims.js und musclemap.js stammen unverändert aus der Athletik-App (Bilder verkleinert).
-import { byId, EQUIPMENT, EXERCISES, WEAK_SPOTS } from './data.js';
+import { byId, EQUIPMENT, EXERCISES, TESTS, WEAK_SPOTS } from './data.js';
 import { buildWeek, estimateMinutes } from './plan.js';
 import { MUSCLES } from './anims.js';
 
@@ -19,21 +19,26 @@ export function useCustom(list = []) {
 }
 
 // ---------- Einstellungen ----------
-const EMPTY = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {} };
+const EMPTY = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {}, tests: {} };
+const MAPS = ['swaps', 'weights', 'tests'];
 const patchMap = (old, p) => { if (p === null) return {}; const o = { ...old, ...p }; for (const k in o) if (o[k] === null) delete o[k]; return o; };
 // Was noch nicht beim Server ist, gilt auf dem Gerät schon. Gleiche Regeln wie mergeSetup im Server.
 export function mergeSetup(old, patch) {
   if (!old && !patch) return null;
   const out = { ...EMPTY, ...old, ...patch };
-  for (const k of ['swaps', 'weights']) out[k] = patch && k in patch ? patchMap(old?.[k], patch[k]) : { ...old?.[k] };
+  for (const k of MAPS) out[k] = patch && k in patch ? patchMap(old?.[k], patch[k]) : { ...old?.[k] };
   return out;
 }
 // Zwei noch nicht gesendete Änderungen zu einer zusammenfassen, null (löschen) bleibt erhalten.
 export function joinPatch(a, b) {
   const out = { ...a, ...b };
-  for (const k of ['swaps', 'weights']) if (a?.[k] && b?.[k]) out[k] = { ...a[k], ...b[k] };
+  for (const k of MAPS) if (a?.[k] && b?.[k]) out[k] = { ...a[k], ...b[k] };
   return out;
 }
+
+// ---------- Athletik-Tests ----------
+// Gespeichert als „plank:2026-03-09“ → Wert. Liegt der letzte Wert unter dem Richtwert, zählt das wie eine Schwachstelle (weakSpots in plan.js).
+export const testList = (tests = {}) => Object.entries(tests).map(([k, value]) => ({ testId: k.split(':')[0], date: k.split(':')[1], value })).sort((x, y) => x.date.localeCompare(y.date));
 
 // Die Phase richtet sich nach dem nächsten Hauptwettkampf. Zwei Wochen danach ist Übergang, außer der nächste ist schon nah.
 export function raceDate(season, today) {
@@ -46,7 +51,7 @@ export function athlete({ setup, season, today, perWeek, experience }) {
   const s = { ...EMPTY, ...setup };
   return {
     level: s.level || { neu: 1, etwas: 2, viel: 3 }[experience] || 1, sessionsPerWeek: Math.max(1, Math.min(3, perWeek || 2)),
-    equipment: s.equipment, weakSpots: s.weak, weakness: s.weakness, sessionSetup: s.own.map(e => ({ equipment: e })), swaps: s.swaps, tests: [], raceDate: raceDate(season, today),
+    equipment: s.equipment, weakSpots: s.weak, weakness: s.weakness, sessionSetup: s.own.map(e => ({ equipment: e })), swaps: s.swaps, tests: testList(s.tests), raceDate: raceDate(season, today),
   };
 }
 const noon = iso => new Date(iso + 'T12:00:00');
@@ -105,6 +110,23 @@ export function planned(it, last, weights = {}) {
   return { weight: tip?.weight ?? w, text: tip?.text || '' };
 }
 
+// ---------- Fortschritt je Übung ----------
+// Ein Punkt je Tag. Mit Gewicht zählt das schwerste Gewicht, bei Übungen auf Zeit die längste Zeit, sonst die meisten Wiederholungen in einem Satz.
+export function progress(logs, exId) {
+  const rows = logs.flatMap(l => l.exercises.filter(e => e.id === exId && e.sets?.length).map(e => ({ date: l.date, sets: e.sets })));
+  const top = (r, k) => Math.max(0, ...r.sets.map(s => s[k] || 0)), key = ['kg', 'sec'].find(k => rows.some(r => top(r, k))) || 'reps', days = {};
+  for (const r of rows) { const value = top(r, key); if (value && !(days[r.date]?.value >= value)) days[r.date] = { date: r.date, value, sets: r.sets }; }
+  const points = Object.values(days).sort((x, y) => x.date.localeCompare(y.date)); if (!points.length) return null;
+  const best = points.reduce((b, p) => (p.value > b.value ? p : b));
+  return { key, unit: { kg: 'kg', sec: 's', reps: 'Wdh.' }[key], points, first: points[0], last: points.at(-1), best, change: points.at(-1).value - points[0].value };
+}
+// Runde Werte für die Achse, höchstens fünf Linien.
+export function axis(values) {
+  const lo = Math.min(...values), hi = Math.max(...values), span = Math.max(hi - lo, 4), step = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(s => span / s <= 3) || 2000;
+  const from = Math.max(0, Math.floor(lo / step) * step), to = Math.max(from + step, Math.ceil(hi / step) * step);
+  return Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step);
+}
+
 // ---------- Muskeln für den Server ----------
 // Der erste Muskel und große Muskeln zählen voll, Helfer halb. Annahme: Hüfte seitlich zählt zum Gesäß, Adduktoren zum Beinbeuger. Dehnen ermüdet nicht.
 const MAP = { quad: ['quads'], ham: ['hams'], glute: ['glutes'], gmed: ['glutes'], add: ['hams'], calf: ['calves'], abs: ['abs'], lowback: ['lowback'], chest: ['chest'], back: ['lats', 'upperback'], bic: ['biceps'], tri: ['triceps'], fore: ['forearms'] };
@@ -143,9 +165,10 @@ function importSetup(a) {
   const list = (v, all) => (Array.isArray(v) ? v.filter(x => x in all && x !== 'koerper') : []);
   const weights = {}; for (const [k, v] of Object.entries(a.weights || {})) if (byId[k] && v?.kg >= 0) weights[k] = { kg: v.kg, at: Date.parse(v.at) || 1 };
   const swaps = {}; for (const [k, v] of Object.entries(a.swaps || {})) if (byId[v]) swaps[k] = v;
+  const tests = {}; for (const t of Array.isArray(a.tests) ? a.tests : []) { const date = String(t?.date).slice(0, 10), v = t?.value; if (TESTS.some(x => x.id === t?.testId) && /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(v) && v >= 0) tests[`${t.testId}:${date}`] = Math.round(+v); }
   return {
     level: [1, 2, 3].includes(+a.level) ? +a.level : 1, equipment: list(a.equipment, EQUIPMENT), weak: list(a.weakSpots, WEAK_SPOTS), weakness: a.weakness || '',
-    own: (Array.isArray(a.sessionSetup) ? a.sessionSetup : []).slice(0, 3).map(s => (Array.isArray(s?.equipment) ? list(s.equipment, EQUIPMENT) : null)), swaps, weights,
+    own: (Array.isArray(a.sessionSetup) ? a.sessionSetup : []).slice(0, 3).map(s => (Array.isArray(s?.equipment) ? list(s.equipment, EQUIPMENT) : null)), swaps, weights, tests,
   };
 }
 function importLogs(a, tz) {
