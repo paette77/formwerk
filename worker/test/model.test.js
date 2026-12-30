@@ -136,8 +136,8 @@ test('Ring Erholung sinkt mit der Body Battery', () => {
 });
 test('Ring Schlaf', () => {
   const base = M.baseline(history(), T), f = (day, est) => { const x = M.sleepRing({ day, base, est }); return [x.pct, x.state, x.own]; };
-  assert.deepEqual([8, 7.6, 7.5, 6.4, 6.3, 9].map(h => f(night(60, 52, h))), [[100, 'enough', false], [95, 'enough', false], [94, 'short', false], [80, 'short', false], [79, 'low', false], [113, 'enough', false]]);
-  assert.deepEqual(f(undefined), [null, null, false]); assert.deepEqual(f(undefined, { h: 6, q: 'okay' }), [75, 'low', true]);
+  assert.deepEqual([8, 7.2, 7, 6, 5.9, 9].map(h => f(night(60, 52, h))), [[100, 'enough', false], [90, 'enough', false], [88, 'short', false], [75, 'short', false], [74, 'low', false], [113, 'enough', false]]);
+  assert.deepEqual(f(undefined), [null, null, false]); assert.deepEqual(f(undefined, { h: 6, q: 'okay' }), [75, 'short', true]);
   const part = night(60, 52, 4, 80, { noMeasureMin: 200 }); assert.deepEqual(f(part), [null, null, false]); assert.deepEqual(f(part, { h: 8, q: 'gut' }), [100, 'enough', true]);
   assert.deepEqual(f(night(60, 52, 8), { h: 4, q: 'gut' }), [100, 'enough', false]); // gemessen geht vor
 });
@@ -185,8 +185,11 @@ test('Sommerzeit', () => {
 test('Woche beginnt montags', () => { eq(M.mondayOf('2026-03-15'), '2026-03-09'); eq(M.mondayOf('2026-03-09'), '2026-03-09'); });
 test('Schlafenszeit', () => {
   const d = {}; for (let i = 1; i <= 14; i++) { const k = M.addDays(T, -i); d[k] = { sleep: { total: 8 * H, end: Date.parse(`${k}T${M.isWeekend(k) ? '08:30' : '06:30'}:00Z`), local: true } }; }
-  assert.deepEqual(M.bedtime(d, T, 8 * H, TZ), { bed: '22:15', wake: '06:30', weekend: false });
-  eq(M.bedtime(d, '2026-03-13', 8 * H, TZ).bed, '00:15');
+  assert.deepEqual(M.bedtime(d, T, 8 * H, TZ), { bed: '22:00', full: null, wake: '06:30', weekend: false });
+  eq(M.bedtime(d, '2026-03-13', 8 * H, TZ).bed, '00:00');
+  const at = h => { for (const k of Object.keys(d)) d[k].sleep.start = d[k].sleep.end - h * HMS; return M.bedtime(d, T, 8 * H, TZ); };
+  let b = at(6); assert.deepEqual([b.bed, b.full], ['00:00', '22:00']); b = at(8); assert.deepEqual([b.bed, b.full], ['22:00', null]); b = at(7); assert.deepEqual([b.bed, b.full], ['23:00', '22:00']); b = at(8 - 5 / 60); assert.deepEqual([b.bed, b.full], ['22:00', null]); b = at(10); eq(b.bed, '22:00'); // höchstens 30 Minuten früher als üblich
+  eq(M.sleepAverage(() => ({ sleep: 7 * H }), T).sec, 7 * H); eq(M.sleepAverage(k => (k > M.addDays(T, -3) ? { sleep: 7 * H } : null), T), null);
 });
 test('Sportarten', () => assert.deepEqual(['lap_swimming', 'open_water_swimming', 'virtual_ride', 'treadmill_running', 'strength_training', 'yoga', 'multi_sport'].map(M.sportOf), ['swim', 'swim', 'ride', 'run', 'strength', 'other', 'multi']));
 test('Kalender', () => {

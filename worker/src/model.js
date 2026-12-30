@@ -143,8 +143,8 @@ function measured(days, date, checks) {
   const vital = parts.length > 0;
   if (hasSleep(day) && !out.partial) {
     const q = sleepQuality(day.sleep), share = day.sleep.total / base.need;
-    const word = share >= 0.95 ? 'genug geschlafen' : share >= 0.8 ? 'etwas kurz' : 'zu kurz';
-    parts.push({ key: 'sleep', label: 'Schlaf', weight: hasHrv ? 25 : 50, points: sleepPoints(day.sleep.total, base.need, q), low: share < 0.8 || q < 50, text: `${hoursText(day.sleep.total)} von ${hoursText(base.need)} Bedarf, Qualität ${round(q)} – ${word}.` });
+    const word = share >= 0.95 ? 'im üblichen Rahmen' : share >= 0.8 ? 'etwas kurz' : 'zu kurz';
+    parts.push({ key: 'sleep', label: 'Schlaf', weight: hasHrv ? 25 : 50, points: sleepPoints(day.sleep.total, base.need, q), low: share < 0.8 || q < 50, text: `${hoursText(day.sleep.total)} bei ${hoursText(base.need)} Vergleichswert, Qualität ${round(q)} – ${word}.` });
   } else if (est) {
     parts.push({ key: 'sleep', label: 'Schlaf (eigene Angabe)', weight: hasHrv ? 25 : 50, points: estimatePoints(est, base.need), low: est.h * 3600 < 0.8 * base.need || est.q === 'schlecht', text: `${de(est.h)} h, Gefühl ${est.q}.` });
   }
@@ -439,13 +439,15 @@ export function muscleGroups(fatigue, check) {
 }
 
 // ---------- Ring Schlaf ----------
-// Letzte Nacht in Prozent des Bedarfs. Eine unvollständig gemessene oder fehlende Nacht zählt nur mit eigener Angabe.
-// Farben wie in der Erholung: ab 95 % genug, ab 80 % etwas kurz, darunter zu kurz (Annahme).
+// Letzte Nacht in Prozent des Schlafziels (8 Stunden, vom Nutzer festgelegt). Eine unvollständig gemessene oder fehlende Nacht zählt nur mit eigener Angabe.
+// Ab 90 % im Ziel, ab 75 % etwas kurz, darunter zu kurz (Annahme, genauer misst die Uhr nicht).
+// Erholungswert, Anzeichen und Kraft-Empfehlung rechnen weiter mit der eigenen Gewohnheit (base.need).
+export const SLEEP_GOAL = 8 * 3600;
 export function sleepRing({ day, base, est = null }) {
   const full = hasSleep(day) && !isPartialNight(day, base), sec = full ? day.sleep.total : est ? est.h * 3600 : null;
   if (sec === null) return { pct: null, sec: null, state: null, own: false };
-  const share = sec / base.need;
-  return { pct: round(share * 100), sec: round(sec), state: share >= 0.95 ? 'enough' : share >= 0.8 ? 'short' : 'low', own: !full };
+  const pct = round(sec / SLEEP_GOAL * 100);
+  return { pct, sec: round(sec), state: pct >= 90 ? 'enough' : pct >= 75 ? 'short' : 'low', own: !full };
 }
 
 // ---------- Empfehlung ----------
@@ -514,18 +516,28 @@ const sleepMinute = (ms, local, tz) => {
 };
 const clock = min => { const m = ((round(min) % 1440) + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
 
+// Schnitt der letzten 7 Nächte, ab 4 ganz gemessenen.
+export function sleepAverage(night, today) {
+  const l = Array.from({ length: 7 }, (_, i) => night(addDays(today, -i))?.sleep).filter(v => v > 0);
+  return l.length >= 4 ? { sec: round(mean(l)), n: l.length } : null;
+}
+// 30 Minuten Puffer zum Einschlafen und für Wachphasen, höchstens 30 Minuten früher als die übliche Einschlafzeit (Annahmen).
 export function bedtime(days, date, need, tz) {
-  const all = [], same = [], tomorrow = addDays(date, 1);
+  const all = [], same = [], asleep = [], tomorrow = addDays(date, 1);
   for (let i = 0; i < 30; i++) {
     const key = addDays(date, -i), s = days[key]?.sleep;
     if (!s?.end || !(s.total > 0)) continue;
     const min = sleepMinute(s.end, s.local, tz);
     all.push(min);
-    if (isWeekend(key) === isWeekend(tomorrow)) same.push(min);
+    const like = isWeekend(key) === isWeekend(tomorrow), from = s.start ? sleepMinute(s.start, s.local, tz) : null;
+    if (like) same.push(min);
+    if (from !== null) asleep.push([from >= 720 ? from - 1440 : from, like]);
   }
   if (all.length < 5) return null;
   const wake = median(same.length ? same : all);
-  return { bed: clock(wake - need / 60 - 15), wake: clock(wake), weekend: isWeekend(tomorrow) };
+  const near = asleep.filter(x => x[1]).map(x => x[0]), usual = asleep.length >= 5 ? median(near.length ? near : asleep.map(x => x[0])) : null;
+  const full = wake - need / 60 - 30, bed = usual === null || usual - 30 - full < 10 ? full : usual - 30; // unter 10 Minuten Unterschied zählt das Ziel
+  return { bed: clock(bed), full: bed > full ? clock(full) : null, wake: clock(wake), weekend: isWeekend(tomorrow) };
 }
 
 // ---------- Kalender ----------
@@ -780,8 +792,8 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     recommendation,
     muscles: groups,
     sleep: {
-      ...(day.sleep || {}), need: round(base.need), share: hasSleep(day) ? round(day.sleep.total / base.need * 100) : null,
-      ring: sleepRing({ day, base, est: check?.sleepEst }), partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, base.need, tz),
+      ...(day.sleep || {}), need: SLEEP_GOAL, share: hasSleep(day) ? round(day.sleep.total / SLEEP_GOAL * 100) : null, avg7: sleepAverage(night, today),
+      ring: sleepRing({ day, base, est: check?.sleepEst }), partial: rec.partial, missing: rec.missing, bedtime: bedtime(days, today, SLEEP_GOAL, tz),
     },
     load: { today: round(loadScore(trimpOf(today))), yesterday: round(loadScore(trimpOf(addDays(today, -1)))), ratio, high, steps: day.steps ?? null, guide: steer.out },
     bodyBattery: { high: day.bbHigh ?? null, low: day.bbLow ?? null, now: day.bbNow ?? null, curve: day.bbCurve || [] },
