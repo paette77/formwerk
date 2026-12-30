@@ -88,7 +88,7 @@ export const sleepPoints = (totalSec, needSec, quality) =>
   100 * (0.65 * Math.min(1, totalSec / needSec) ** 1.5 + 0.35 * quality / 100);
 
 const hasSleep = d => !!(d && d.sleep && d.sleep.total > 0);
-const hasNight = d => !!d && (hasSleep(d) || isNum(d.hrv));
+export const hasNight = d => !!d && (hasSleep(d) || isNum(d.hrv));
 
 // Basis = die 30 Tage vor dem Tag, ohne kranke Tage.
 export function baseline(days, date, checks = {}) {

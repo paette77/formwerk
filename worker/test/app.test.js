@@ -862,12 +862,29 @@ for (const [width, theme] of [[320, 'light'], [375, 'dark'], [390, 'light'], [12
   await ses(); await page.click('[data-k=start]'); await page.click('[data-k=quit]'); await inspect(page, `${tag}-beenden`); await page.click('[data-k=discard]'); await step(`${tag}: verworfen`, async () => { assert.ok(await page.isHidden('#workout')); assert.equal(await page.evaluate(() => localStorage.getItem('formwerk_kraft_lauf')), null); });
   await page.context().close();
 }
+for (const [width, theme] of [[320, 'light'], [390, 'dark'], [1280, 'dark']]) if (mine()) { // Langzeit
+  const s = await normal(), page = await open(s, { width, theme }), tag = `langzeit-${width}-${theme}`, sheet = () => page.innerText('#sheet'); await page.goto(HOME); await settle(page);
+  // Zwei Jahre erfundene Daten: läuft und fährt regelmäßig, seit dem 1. Januar des Vorjahres
+  for (let d = '2025-01-01'; d < '2025-11-01'; d = addDays(d, 1)) s.storage.map.set('d:' + d, { date: d, hrv: 55 + (+d.slice(5, 7)), rhr: 54, sleep: { total: 26000 + 300 * +d.slice(5, 7) } });
+  for (let d = '2025-01-01', i = 1000; d < '2026-02-20'; d = addDays(d, 3), i++) s.storage.map.set('a:' + d, [{ id: i, type: i % 3 ? 'running' : 'road_biking', dur: 2400 + 300 * +d.slice(5, 7), dist: i % 3 ? 8000 : 30000, time: '07:00', name: '<b>' }]);
+  await go(page, 'stats'); await inspect(page, `${tag}-karte`); await page.click('[data-act=longterm]'); await page.waitForSelector('[data-lchart]'); await page.waitForTimeout(320); await inspect(page, tag);
+  await step(`${tag}: laufender Monat`, async () => { assert.match(await sheet(), /März 2026[^]*Der Monat läuft noch[^]*Training gesamt[^]*Dein Jahr 2026[^]*beide Jahre[^]*Laufen[^]*\d km/); assert.doesNotMatch(await sheet(), /Vormonat/); assert.equal(await page.locator('.mbar').count(), 13); assert.equal(await page.locator('.mbar.part').count(), 1); });
+  const box = await page.locator('[data-lchart]').boundingBox(); await page.mouse.click(box.x + box.width * .55, box.y + box.height / 2); await step(`${tag}: Monat gewählt`, async () => assert.match(await sheet(), /(September|August) 2025[^]*Veränderung zum Vormonat[^]*Laufen[^]*Einheiten, \d+(,\d)? km\s+\d+:\d\d h\s+[+−]\d/)); await inspect(page, `${tag}-monat`);
+  for (const k of ['swim', 'ride', 'run', 'strength', 'sleep', 'hrv', 'rhr']) { await page.click(`[data-l=${k}]`); await inspect(page, `${tag}-${k}`); await step(`${tag}: ${k}`, async () => { assert.equal(await page.getAttribute(`[data-l=${k}]`, 'aria-pressed'), 'true'); assert.equal(await page.locator('[data-lchart]').count(), 1); }); }
+  await page.click('#longterm details summary'); await page.click('[data-l=total]'); await step(`${tag}: Tabelle bleibt offen`, async () => { assert.equal(await page.locator('#longterm details[open] tr').count(), 14); }); await inspect(page, `${tag}-tabelle`); await page.locator('#longterm .versus').scrollIntoViewIfNeeded(); await page.evaluate(() => document.querySelector('#longterm .versus').closest('section').scrollIntoView()); await inspect(page, `${tag}-jahr`); await page.click('#sheet [data-act=close]');
+  page.net.down = true; await page.click('[data-act=longterm]'); await page.waitForSelector('[data-l=again]'); await inspect(page, `${tag}-offline`); page.net.down = false; await page.click('[data-l=again]'); await page.waitForSelector('[data-lchart]'); await page.click('#sheet [data-act=close]');
+  // Neu eingerichtet: wenige Monate, kein Vorjahr. Ganz ohne Daten: nur ein Hinweis.
+  for (const k of [...s.storage.map.keys()]) if (/^[da]:/.test(k) && k < k.slice(0, 2) + '2026-01-20') s.storage.map.delete(k);
+  await page.click('[data-act=longterm]'); await page.waitForSelector('[data-lchart]'); await page.waitForTimeout(320); await inspect(page, `${tag}-neu`); await step(`${tag}: neu`, async () => { assert.match(await sheet(), /Ab 20\. Januar[^]*sobald das ganze Vorjahr/); assert.equal(await page.locator('[data-lchart] text.on').count(), 1); }); await page.click('#sheet [data-act=close]');
+  for (const k of [...s.storage.map.keys()]) if (/^[das]:/.test(k)) s.storage.map.delete(k);
+  await page.click('[data-act=longterm]'); await page.waitForFunction(() => /Noch keine Daten/.test(document.querySelector('#sheet').innerText)); await page.context().close();
+}
 if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen nie im Cache
   const page = await open(await normal(), { serviceWorkers: 'allow' }); await page.goto(HOME); await settle(page);
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 93); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 94); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -903,7 +920,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 93); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 94); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');

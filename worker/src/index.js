@@ -12,11 +12,12 @@ import { cleanTimes, mergeProfile, zones } from './profile.js';
 import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
+import { longSpan, longterm } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.28.0';
+const VERSION = '1.29.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -301,6 +302,7 @@ export class Store {
       return json({ date: s.today, recovery: { status, score, color, title, provisional, estimated }, recommendation: s.recommendation, muscles: s.muscles });
     },
     'POST /v1/sessions': (q, b) => this.saveSessions(b),
+    'GET /v1/longterm': () => this.longterm(),
     'GET /v1/strength': async () => json({ logs: allLogs(Object.values(await this.listAll('s:')), await this.listAll('e:')) }),
     'PUT /v1/strength': async (q, b) => {
       await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now(), this.today()));
@@ -608,6 +610,13 @@ export class Store {
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
     };
+  }
+
+  // Monate und Jahr, nur beim Öffnen der Auswertung gerechnet.
+  async longterm() {
+    const today = this.today(), span = longSpan(today), firstOf = async p => [...(await this.db.list({ prefix: p, limit: 1 })).keys()][0]?.slice(p.length);
+    const [days, acts, sess, ...starts] = await Promise.all([this.listAll('d:', span.months), this.listAll('a:', span.year), this.listAll('s:'), firstOf('d:'), firstOf('a:')]);
+    return json(longterm({ days, acts, sessions: Object.values(sess), first: starts.filter(Boolean).sort()[0] || null, today, tz: this.tz }));
   }
 
   async saveSessions(b) {

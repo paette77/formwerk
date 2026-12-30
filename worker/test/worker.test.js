@@ -316,6 +316,11 @@ await test('Trainingsanalyse und Anstrengung', async () => {
   const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'nstrengung', 'analysis', 'doneHard', 'intensiver', 'habits']) assert.ok(!sent.includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
+await test('Langzeit: gerechnet, nicht gespeichert', async () => {
+  const s = setup({ garmin: { acts: [activity(1, addDays(T, -1), '07:00', 'running', 60)] } }); await s.get('/v1/summary'); const before = [...s.storage.map.keys()].length, r = await s.get('/v1/longterm');
+  eq(r.status, 200); eq(r.data.first, addDays(T, -119)); eq(r.data.months.at(-1).month, T.slice(0, 7)); eq(r.data.months.at(-1).sports.run.n, 1); eq(r.data.months.at(-1).running, true); assert.ok(r.data.months.some(m => m.whole && m.sleep > 0 && m.hrv > 0 && m.rhr > 0)); eq([...s.storage.map.keys()].length, before);
+  eq((await s.call('GET', '/v1/longterm', undefined, { Authorization: 'Bearer falsch' })).status, 401);
+});
 await test('Krafttraining in der App', async () => {
   const y = addDays(T, -1), acts = [activity(1, y, '18:05', 'strength_training', 55)], s = setup({ garmin: { acts } }), get = async () => (await s.get('/v1/summary')).data;
   assert.deepEqual((await get()).strength, { setup: null, custom: [], last: {}, logs: [] });
