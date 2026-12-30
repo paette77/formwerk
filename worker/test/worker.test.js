@@ -316,10 +316,36 @@ await test('Trainingsanalyse und Anstrengung', async () => {
   const sent = JSON.stringify(ai.calls[0].body.messages); for (const t of ['rpe', 'nstrengung', 'analysis', 'doneHard', 'intensiver', 'habits']) assert.ok(!sent.includes(t), t);
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
-await test('Langzeit: gerechnet, nicht gespeichert', async () => {
-  const s = setup({ garmin: { acts: [activity(1, addDays(T, -1), '07:00', 'running', 60)] } }); await s.get('/v1/summary'); const before = [...s.storage.map.keys()].length, r = await s.get('/v1/longterm');
-  eq(r.status, 200); eq(r.data.first, addDays(T, -119)); eq(r.data.months.at(-1).month, T.slice(0, 7)); eq(r.data.months.at(-1).sports.run.n, 1); eq(r.data.months.at(-1).running, true); assert.ok(r.data.months.some(m => m.whole && m.sleep > 0 && m.hrv > 0 && m.rhr > 0)); eq([...s.storage.map.keys()].length, before);
-  eq((await s.call('GET', '/v1/longterm', undefined, { Authorization: 'Bearer falsch' })).status, 401);
+await test('Fortschritt: gerechnet, nicht gespeichert', async () => {
+  const s = setup({ garmin: { acts: [activity(1, addDays(T, -1), '07:00', 'running', 60)] } }); await s.get('/v1/summary'); const before = [...s.storage.map.keys()].length, get = q => s.get('/v1/progress' + q); let r = await get('');
+  eq(r.status, 200); eq(r.data.range, 'q'); eq(r.data.first, addDays(T, -119)); eq(r.data.sports.run.n, 1); assert.ok(r.data.sports.run.load > 0); assert.ok(r.data.rest.sleep > 0 && r.data.rest.hrv > 0 && r.data.rest.rhr > 0);
+  r = await get(`?range=m&day=${addDays(T, -30)}`); eq(r.data.running, false); assert.ok(r.data.before); r = await get(`?range=c&from=${addDays(T, -5)}&to=${T}`); eq(r.data.parts.length, 6); eq(r.data.sports.run.n, 1);
+  for (const q of [`?range=c&from=${T}&to=${addDays(T, -1)}`, `?range=c&from=${addDays(T, -800)}&to=${T}`, `?range=m&day=${addDays(T, 1)}`, '?range=c&from=quatsch']) eq((await get(q)).status, 400);
+  eq((await get('?range=zz')).data.range, 'q'); eq([...s.storage.map.keys()].length, before); eq((await s.call('GET', '/v1/progress', undefined, { Authorization: 'Bearer falsch' })).status, 401);
+});
+await test('Ältere Daten: in Schritten, nur auf Knopfdruck', async () => {
+  const s = setup({ garmin: { nights: 300, acts: [activity(1, addDays(T, -1), '07:00', 'running', 60), activity(2, '2025-09-05', '07:00', 'running', 60), activity(3, '2025-01-01', '07:00', 'road_biking', 90)] } }), has = k => s.storage.map.has(k), rec = () => s.storage.map.get('aelter');
+  const later = async () => { s.later(1); await s.alarm(); }, run = async () => { for (let i = 0; i < 60 && rec().state === 'run'; i++) await later(); };
+  assert.deepEqual((await s.get('/v1/older')).data.options, []); eq((await s.post('/v1/older', { goal: '2025-01-01' })).status, 400);
+  await s.get('/v1/summary'); for (let i = 0; i < 6; i++) await later();
+  let r = (await s.get('/v1/older')).data; assert.deepEqual(r.options, ['2025-01-01', '2024-01-01', '2023-01-01']); eq(r.state, 'none'); eq(r.at, addDays(T, -119)); assert.ok(!has('aelter'));
+  for (const goal of ['2022-01-01', '2025-02-01', 'x', undefined]) eq((await s.post('/v1/older', { goal })).status, 400);
+  r = await s.post('/v1/older', { goal: '2025-01-01' }); eq(r.status, 200); eq(r.data.state, 'run'); eq(r.data.pct, 0); eq(s.storage.alarm, s.clock.now + 1000);
+  s.garmin.calls.length = 0; await later(); eq(s.garmin.calls.filter(c => /28|hrv|sleep|dailysummaries|activities/.test(c)).length, 4); assert.ok(!s.garmin.calls.some(c => /weight|bodyBattery|stress|steps/.test(c))); eq(rec().at, addDays(T, -147)); eq(s.storage.alarm, s.clock.now + 20000);
+  const day = s.storage.map.get('d:' + addDays(T, -130)); assert.deepEqual(Object.keys(day).sort(), ['date', 'hrv', 'noMeasureMin', 'rhr', 'sleep']);
+  // Bremse: eine Stunde warten, nichts verlieren. Störung: noch einmal, beim dritten Mal mit Lücke weiter.
+  s.garmin.fail = { 'hrv-service': 429 }; let at = rec().at; await later(); eq(rec().at, at); eq(rec().error, 'rate'); eq(s.storage.alarm, s.clock.now + 3600000); s.garmin.calls.length = 0; await later(); eq(s.garmin.calls.length, 0); eq(s.storage.alarm, rec().next);
+  s.garmin.fail = { 'hrv-service': 500 }; s.later(60); await later(); eq(rec().tries, 1); s.later(6); await later(); eq(rec().tries, 2); eq(rec().at, at); s.later(6); await later(); eq(rec().gaps, 1); eq(rec().at, addDays(at, -28)); eq(rec().error, null);
+  // Schlüssel abgelehnt: anhalten, dann weiter
+  s.garmin.fail = { 'hrv-service': 403 }; await later(); eq(rec().state, 'stop'); eq(rec().error, 'key'); eq((await s.post('/v1/older', { goal: '2025-01-01' })).data.state, 'run'); s.garmin.fail = { service: 503 }; for (let i = 0; i < 3; i++) { s.later(6); await later(); } eq(rec().state, 'stop'); eq(rec().error, 'other'); s.garmin.fail = {};
+  eq((await s.post('/v1/older', { goal: '2025-01-01' })).data.error, null); eq((await s.post('/v1/older', { stop: true })).data.state, 'stop'); at = rec().at; await later(); eq(rec().at, at);
+  await s.post('/v1/older', { goal: '2025-01-01' }); await s.storage.put('d:2025-07-01', { date: '2025-07-01', hrv: 1 }); s.storage.alarm = null; await s.get('/v1/older'); assert.ok(s.storage.alarm); // verlorener Wecker
+  await run(); eq(rec().state, 'done'); eq(rec().at, '2025-01-01'); eq(s.storage.map.get('d:2025-07-01').hrv, 1); assert.ok(has('a:2025-09-05') && has('a:2025-01-01') && !has('d:2025-02-01')); eq(s.storage.map.get('a:2025-01-01').length, 1);
+  r = (await s.get('/v1/progress?range=y')).data; assert.deepEqual(r.older.options, ['2024-01-01', '2023-01-01']); eq(r.older.pct, 100); eq(r.before.sports.ride.n, 1);
+  assert.ok((await s.get('/v1/export')).data.olderLoad); eq((await s.call('POST', '/v1/older', { goal: '2024-01-01' }, { Authorization: 'Bearer falsch' })).status, 401);
+  // Während eines Abrufs angehalten oder alles gelöscht: nichts kommt danach zurück
+  await s.post('/v1/older', { goal: '2024-01-01' }); s.garmin.delay = 30; s.later(1); let going = s.alarm(); await new Promise(x => setTimeout(x, 10)); await s.post('/v1/older', { stop: true }); await going; eq(rec().at, '2025-01-01'); eq(rec().state, 'stop');
+  await s.post('/v1/older', { goal: '2024-01-01' }); s.later(1); going = s.alarm(); await new Promise(x => setTimeout(x, 10)); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); await going; assert.deepEqual([...s.storage.map.keys()], ['meta']); eq(s.storage.alarm, null);
 });
 await test('Krafttraining in der App', async () => {
   const y = addDays(T, -1), acts = [activity(1, y, '18:05', 'strength_training', 55)], s = setup({ garmin: { acts } }), get = async () => (await s.get('/v1/summary')).data;

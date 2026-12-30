@@ -161,6 +161,25 @@ export async function fetchRange(get, { from, to, tz, withZones }) {
   return { days, activities, hr, errors, success };
 }
 
+// Ältere Tage auf Knopfdruck: höchstens 28 Tage, nur was der Fortschritt zeigt, möglichst wenige Abrufe.
+export async function fetchOlder(get, { from, to, tz }) {
+  const errors = [], inside = ([d]) => d >= from && d <= to; let success = 0;
+  const load = async path => { try { const r = await get(path); success++; return r; } catch (e) { errors.push(e.kind || 'other'); return undefined; } };
+  const [hrv, sleep, daily, first] = await Promise.all([load(PATHS.hrv(from, to)), load(PATHS.sleep(from, to)), load(PATHS.daily(from, to)), load(PATHS.activities(from, to))]);
+  const days = {}, acts = {};
+  for (const map of [N.normHrv(hrv), N.normSleep(sleep), N.normDaily(daily, tz)]) for (const [d, v] of Object.entries(map).filter(inside)) days[d] = { ...days[d], ...v };
+  for (const [d, { hrv: h, rhr, sleep: s, noMeasureMin }] of Object.entries(days)) {
+    if (!h && !rhr && !s) delete days[d];
+    else days[d] = { date: d, ...(h ? { hrv: h } : {}), ...(rhr ? { rhr } : {}), ...(s ? { sleep: s } : {}), ...(noMeasureMin ? { noMeasureMin } : {}) };
+  }
+  for (let page = first, start = 100; page !== undefined; start += 100) {
+    for (const [d, l] of Object.entries(N.normActivities(page)).filter(inside)) acts[d] = [...(acts[d] || []), ...l];
+    if (N.listOf(page, x => x.activityId).length < 100 || start >= 300) break;
+    page = await load(PATHS.activities(from, to, start));
+  }
+  return { days, acts, errors, success };
+}
+
 // Für die Testseite: Rohdaten je Abruf.
 export async function fetchRaw(get, { from, to, tz }) {
   const list = [

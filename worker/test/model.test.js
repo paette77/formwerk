@@ -11,7 +11,7 @@ import { zones as profileZones } from '../src/profile.js';
 import { fitZip, poolSwim, loop } from './helpers.js';
 import { normActivities as readActs, normZones as readZones } from '../src/normalize.js';
 import { addDays } from '../src/model.js';
-import { longSpan, longterm } from '../src/longterm.js';
+import { progress, spans } from '../src/longterm.js';
 import * as K from '../../app/kraft/logic.js';
 import { estimateMinutes, weakSpots } from '../../app/kraft/plan.js';
 import { EXERCISES, byId } from '../../app/kraft/data.js';
@@ -744,18 +744,33 @@ test('Kraft: Sicherungsdatei der Athletik-App', () => {
   assert.deepEqual(p.setup, { level: 2, equipment: ['kh'], weak: ['knie'], weakness: '', own: [['band'], null], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 12, at: Date.parse('2026-03-01T10:00:00Z') } }, tests: { 'plank:2026-03-01': 90 } });
   assert.throws(() => K.readBackup('x', TZ), /nicht lesbar/); assert.throws(() => K.readBackup('{}', TZ), /keine Sicherungsdatei/); assert.throws(() => K.readBackup('{"athletes":[]}', TZ), /niemand/);
 });
-test('Langzeit: Monate und Jahr', () => {
-  const run = (id, dur = 3600, dist = 10000) => ({ id, type: 'running', dur, dist, time: '07:00' }), nights = (from, n, o = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [addDays(from, i), { hrv: 60, rhr: 50, sleep: { total: 27000 }, ...o }]));
-  const today = '2026-03-10', st = (id, date, min, x = {}) => ({ id, date, start: Date.parse(date + 'T17:00:00Z'), end: Date.parse(date + 'T17:00:00Z') + min * 60000, exercises: [], ...x });
-  let r = longterm({ first: '2025-12-20', today, tz: TZ, days: { ...nights('2025-12-20', 9), ...nights('2026-01-01', 31), '2026-01-31': { hrv: 20, rhr: 90, sleep: { total: 9000 }, noMeasureMin: 200 }, ...nights('2026-02-01', 28, { hrv: 64 }) }, acts: { '2025-12-24': [run(1)], '2026-01-05': [run(2), run(3, 1800, 5000)], '2026-02-05': [{ id: 4, date: '2026-02-05', type: 'strength_training', dur: 3000, time: '18:05' }], '2026-03-10': [run(5)] }, sessions: [st('a', '2026-02-05', 50), st('b', '2026-02-07', 40), st('c', '2026-02-08', 10, { quick: true }), st('d', '2025-11-03', 45)] });
-  assert.deepEqual(r.months.map(m => [m.month, m.garmin, m.since, m.running, m.whole]), [['2025-11', false, null, false, false], ['2025-12', true, '2025-12-20', false, false], ['2026-01', true, null, false, true], ['2026-02', true, null, false, true], ['2026-03', true, null, true, false]]);
-  const [nov, dec, jan, feb, mar] = r.months; eq(nov.strength, 1); eq(dec.hrv, null); eq(jan.hrv, 60); eq(jan.rhr, 50); eq(jan.sleep, 27000); eq(feb.hrv, 64); eq(mar.sleep, null);
-  assert.deepEqual(jan.sports.run, { n: 2, dur: 5400, dist: 15000 }); eq(feb.strength, 2); eq(feb.total.dur, 3000 + 2400 + 600); // Uhr und App zusammen einmal, Quick Session nur als Zeit
-  eq(r.year.since, null); eq(r.year.before, null); eq(r.year.now.run.n, 3);
-  // Vorjahr nur bei vollen Daten und im selben Zeitraum
-  r = longterm({ first: '2025-01-01', today, tz: TZ, acts: { '2025-03-10': [run(1)], '2025-03-11': [run(2)], '2026-01-02': [run(3)] } }); eq(r.year.before.run.n, 1); eq(r.year.now.run.n, 1); eq(r.months.length, 13); eq(r.months[0].month, '2025-03');
-  eq(longterm({ first: '2025-01-02', today, tz: TZ }).year.before, null); eq(longterm({ first: '2023-01-01', today: '2024-02-29', tz: TZ, acts: { '2023-02-28': [run(1)], '2023-03-01': [run(2)] } }).year.before.run.n, 1);
-  assert.deepEqual(longterm({ today, tz: TZ }), { today, first: null, months: [], year: null }); eq(longterm({ first: '2025-12-31', today: '2025-12-31', tz: TZ }).months[0].running, false);
-  assert.deepEqual(longSpan(today), { months: '2025-03-01', year: '2025-01-01' }); eq(longSpan('2026-12-31').months, '2025-12-01');
+test('Fortschritt: Zeiträume', () => {
+  const today = '2026-03-10', sp = (range, day = today, x = {}) => { const s = spans({ range, day, today, ...x }); return [s.from, s.to, s.before.from, s.before.to, s.prev, s.next]; };
+  assert.deepEqual(sp('w'), ['2026-03-09', '2026-03-15', '2026-03-02', '2026-03-03', '2026-03-08', null]);
+  assert.deepEqual(sp('m'), ['2026-03-01', '2026-03-31', '2026-02-01', '2026-02-10', '2026-02-28', null]);
+  assert.deepEqual(sp('m', '2026-02-15'), ['2026-02-01', '2026-02-28', '2026-01-01', '2026-01-31', '2026-01-31', '2026-03-01']);
+  assert.deepEqual(sp('q'), ['2026-01-01', '2026-03-31', '2025-10-01', '2025-12-08', '2025-12-31', null]);
+  assert.deepEqual(sp('q', '2025-12-31'), ['2025-10-01', '2025-12-31', '2025-07-01', '2025-09-30', '2025-09-30', today]);
+  assert.deepEqual(sp('y'), ['2026-01-01', '2026-12-31', '2025-01-01', '2025-03-10', '2025-12-31', null]);
+  assert.deepEqual(sp('c', today, { from: '2026-02-01', to: '2026-02-10' }), ['2026-02-01', '2026-02-10', '2026-01-22', '2026-01-31', null, null]);
+  eq(spans({ range: 'y', day: '2024-02-29', today: '2024-02-29' }).before.to, '2023-02-28');
+});
+test('Fortschritt: Training und Erholung', () => {
+  const today = '2026-03-10', act = (id, date, type = 'running', dur = 3600, dist = 10000, x = {}) => ({ id, date, type, dur, dist, time: '18:05', ...x }), st = (id, date, min, x = {}) => ({ id, date, start: Date.parse(date + 'T17:00:00Z'), end: Date.parse(date + 'T17:00:00Z') + min * 60000, exercises: [], ...x });
+  const nights = (from, n, o = {}) => Object.fromEntries(Array.from({ length: n }, (_, i) => [addDays(from, i), { hrv: 60, rhr: 50, sleep: { total: 27000 }, ...o }]));
+  const run = (range, x = {}, day = today) => progress({ today, tz: TZ, range, first: '2025-01-01', span: spans({ range, day, today, from: x.from, to: x.to }), ...x });
+  const acts = { '2026-02-05': [act(1, '2026-02-05', 'strength_training', 3000, 0)], '2026-02-10': [act(2, '2026-02-10', 'running', 3600, 10000, { zones: [600, 1200, 0, 0, 0] }), act(3, '2026-02-10', 'hiking', 1800, 3000)], '2026-01-05': [act(4, '2026-01-05')], '2026-03-10': [act(5, today)] };
+  const sessions = [st('a', '2026-02-05', 50), st('b', '2026-02-07', 40, { name: 'Beine' }), st('c', '2026-02-08', 10, { quick: true })];
+  const days = { ...nights('2026-01-01', 31), ...nights('2026-02-01', 28, { hrv: 64 }), '2026-02-28': { hrv: 20, rhr: 90, sleep: { total: 9000 }, noMeasureMin: 200 } };
+  let r = run('m', { acts, sessions, days }, '2026-02-01');
+  eq(r.unit, 'day'); eq(r.parts.length, 28); eq(r.running, false); assert.deepEqual(r.sports.strength, { n: 2, dur: 6000, dist: 0, load: 150 }); // Uhr und App zusammen einmal, Quick Session nur als Zeit
+  assert.deepEqual(r.sports.run, { n: 1, dur: 3600, dist: 10000, load: 50 }); eq(r.sports.other.n, 1); eq(r.total.n, 4); eq(r.total.dur, 6000 + 3600 + 1800); eq(r.before.sports.run.n, 1); eq(r.before.total.n, 1);
+  assert.deepEqual(r.rest, { sleep: 27000, hrv: 64, rhr: 50 }); eq(r.before.rest.hrv, 60); eq(r.parts[27].rest.hrv, null); eq(r.parts[0].rest.hrv, 64); assert.deepEqual(r.units.map(u => u.id), ['g2', 'g3', 'sc', 'sb', 'g1']); eq(r.units[3].name, 'Beine');
+  r = run('q', { acts, sessions, days }); eq(r.unit, 'week'); eq(r.parts[0].from, '2026-01-01'); eq(r.parts[0].to, '2026-01-04'); eq(r.parts.at(-1).to, '2026-03-31'); eq(r.running, true); eq(r.to, today); eq(r.parts.reduce((s, p) => s + (p.sports.run?.n || 0), 0), 3); eq(r.next, null); eq(r.prev, '2025-12-31');
+  r = run('y', { acts, sessions, days }); eq(r.unit, 'month'); eq(r.parts.length, 12); eq(r.parts[2].rest.hrv, null); eq(r.before.total, null); eq(r.before.strength, false); assert.deepEqual(r.before.sports, {}); eq(r.strength, true); eq(run('y', {}, '2025-06-01').strength, false);
+  // Kein Vergleich, wenn der Zeitraum davor nicht ganz erfasst ist
+  r = run('m', { acts, days, first: '2026-01-02' }, '2026-02-01'); eq(r.before, null); eq(r.since, null); eq(run('m', { first: '2026-02-05' }, '2026-02-01').since, '2026-02-05'); eq(run('m', { first: '2026-02-01' }, '2026-02-01').prev, null);
+  eq(run('c', { from: '2026-01-01', to: '2026-01-31' }).unit, 'day'); eq(run('c', { from: '2025-12-01', to: '2026-01-31' }).unit, 'week'); eq(run('c', { from: '2025-01-01', to: today }).unit, 'month');
+  r = run('w', { first: null }); eq(r.empty, true); eq(r.before, null); eq(r.total.n, 0);
 });
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);
