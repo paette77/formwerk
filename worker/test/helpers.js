@@ -19,8 +19,8 @@ export function fakeStorage() {
     },
     async delete(k) { const l = [k].flat(); cap(l.length); l.forEach(x => map.delete(x)); },
     async deleteAll() { map.clear(); },
-    async list({ prefix = '', start, end, startAfter, limit = Infinity } = {}) {
-      const keys = [...map.keys()].filter(k => k.startsWith(prefix) && (!start || k >= start) && (!startAfter || k > startAfter) && (!end || k < end)).sort().slice(0, limit);
+    async list({ prefix = '', start, end, startAfter, limit = Infinity, reverse = false } = {}) {
+      const keys = [...map.keys()].filter(k => k.startsWith(prefix) && (!start || k >= start) && (!startAfter || k > startAfter) && (!end || k < end)).sort()[reverse ? 'reverse' : 'slice']().slice(0, limit);
       return new Map(keys.map(k => [k, structuredClone(map.get(k))]));
     },
   };

@@ -839,4 +839,15 @@ await test('docs/ ist eine genaue Kopie von app/', () => {
   for (const f of a) if (!/^(sw\.js|index\.html|_headers|.*\.txt)$/.test(f)) assert.ok(list.includes(f), f + ' fehlt in sw.js');
   for (const f of list) assert.ok(f === './' || a.includes(f), f + ' gibt es nicht');
 });
+await test('Übernahme aus TrainingPeaks', async () => {
+  const s = setup(), day = (date, x) => ({ date, ...x }), run = { type: 'running', name: 'Lauf', dur: 3600, dist: 10000, avgHr: 140 };
+  eq((await s.call('GET', '/v1/import', undefined, { Authorization: '' })).status, 401);
+  let r = await s.post('/v1/import', { days: [day('2024-01-01', { rhr: 48, kg: 75, hrv: 999, geheim: 'x' })], acts: [day('2024-01-01', { list: [{ ...run, notiz: 'privat' }, { ...run, type: 'quatsch' }] })] });
+  eq(r.status, 200); assert.deepEqual(r.data, { days: 1, acts: 1, from: '2024-01-01', to: '2024-01-01' });
+  await s.post('/v1/import', { days: [day('2024-01-01', { sleep: 27000 })], acts: [day('2024-01-01', { list: [run] })] }); // noch einmal: nichts doppelt, Körperwerte ergänzen sich
+  const e = (await s.get('/v1/export')).data; assert.deepEqual(e.importedDays, [{ date: '2024-01-01', rhr: 48, kg: 75, sleep: 27000 }]); eq(e.importedActivities.length, 1); assert.doesNotMatch(JSON.stringify(e), /geheim|privat/);
+  for (const b of [{ days: [day('2030-01-01', { kg: 70 })] }, { days: 'x' }, { acts: [null] }, { days: Array(401).fill(day('2024-01-01', {})) }]) eq((await s.post('/v1/import', b)).status, 400);
+  const p = (await s.get('/v1/progress?range=m&day=2024-01-15')).data; eq(p.sports.run.n, 1); eq(p.rest.kg, 75); eq(p.first, '2024-01-01');
+  s.storage.map.set('d:2025-01-01', { date: '2025-01-01', hrv: 60 }); r = await s.post('/v1/import', { remove: true }); eq(r.data.days + r.data.acts, 0); assert.ok(s.storage.map.has('d:2025-01-01')); assert.ok(![...s.storage.map.keys()].some(k => /^[mn]:/.test(k)));
+});
 console.log(`Server: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

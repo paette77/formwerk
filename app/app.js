@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.30.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.31.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -46,7 +46,7 @@ const ICON = {
   target: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/>', bike: '<circle cx="6" cy="16" r="3.500"/><circle cx="18" cy="16" r="3.500"/><path d="M6 16l4-8h5l3 8M10 8l3.500 8H6M14 5h3"/>', cup: '<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.500 5M17 6h3c0 3-1 5-3.500 5M12 15v4M8 20h8"/>',
   coin: '<circle cx="12" cy="12" r="8.500"/><path d="M15 9a3.500 3.500 0 1 0 0 6M8 11h5M8 13.500h5"/>', star: '<path d="M12 4l2.500 5 5.500.8-4 3.900 1 5.500-5-2.600-5 2.600 1-5.500-4-3.900 5.500-.8z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>', flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>', half: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500a8.500 8.500 0 0 1 0 17z" fill="currentColor"/>', pin: '<path d="M12 21c5-6 7-8.500 7-11.500a7 7 0 0 0-14 0C5 12.500 7 15 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
-  shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', out: '<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 7.500v.5"/>',
+  shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', out: '<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', in: '<path d="M12 4v11M8 11l4 4 4-4M5 13v7h14v-7"/>', bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 7.500v.5"/>',
   reload: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
 };
 const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON[n]}</svg>`;
@@ -132,7 +132,18 @@ async function loadAreas() {
 let L = null;
 async function loadLong() {
   if (L) return L;
-  try { const m = await import('./longterm.js'); if (!L) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, icon, forms, findUnit, today: isoToday }); L = m; } return L; } catch { throw new Error('Der Fortschritt lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+  try { const m = await import('./longterm.js'); if (!L) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, icon, forms, findUnit, today: isoToday, stamp: () => S.data?.status.now, balance: weekCard }); L = m; } return L; } catch { throw new Error('Der Fortschritt lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+// Steht im Reiter „Fortschritt“. Ohne Netz bleibt „Locker und intensiv“ zu sehen.
+function mountLong() {
+  if (!$('#longterm')) return;
+  if (L) L.mount(); else loadLong().then(m => m.mount(), e => { if ($('#ltop')) { $('#ltop').innerHTML = `<p class="soft">${esc(e.message)}</p>`; $('#lbody').innerHTML = weekCard(); } });
+}
+// Übernahme aus TrainingPeaks (tpimport.js), lädt erst beim ersten Öffnen.
+let T = null;
+async function loadImport() {
+  if (T) return T;
+  try { const m = await import('./tpimport.js'); if (!T) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, submit, toast, today: isoToday, changed: () => L?.reset() }); T = m; } return T; } catch { throw new Error('Die Übernahme lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 // Bild einer Einheit zum Teilen (share.js), lädt erst beim ersten Öffnen und geht danach auch ohne Netz.
 let I = null;
@@ -337,50 +348,6 @@ function tiles() {
   const usual = v => (v ? `üblich ${v}` : 'noch keine Basis');
   return `<div class="tiles">${t('data-act="sleep"', 'Schlaf', dur(sleep.total), 'h', `Bedarf ${dur(sleep.need)} h`, 'sleep')}${t('data-area="recovery"', 'HRV', num(vitals.hrv.value), 'ms', usual(vitals.hrv.base), 'hrv')}
     ${t('data-area="recovery"', 'Ruhepuls', num(vitals.rhr.value), '', usual(vitals.rhr.base), 'rhr')}${t('data-act="weight"', 'Gewicht', w.latest ? num(w.latest.kg, 1) : '–', 'kg', w.latest?.date === S.data.today ? 'heute, ändern' : w.latest ? `${dayText(w.latest.date)}, eintragen` : 'eintragen', 'weight')}</div>`;
-}
-// Diese und letzte Woche nebeneinander zum Wischen. In der Reihe steht rechts „Diese Woche“ (direction: rtl), deshalb ist sie ohne Zutun zuerst zu sehen.
-function weekPages() {
-  const r = S.data.review; if (!r?.now) return week();
-  const pages = [['Diese Woche', r.now], ...(r.last ? [['Letzte Woche', r.last]] : [])];
-  return card(`<div class="pages" data-pages>${pages.map(([title, w]) => `<section class="stack" aria-label="${title}">${weekPage(title, w)}</section>`).join('')}</div>${pages.length > 1 ? `<div class="dots" role="group" aria-label="Woche wählen">${pages.map(([title], i) => `<button type="button" data-page="${i}" aria-label="${title}" aria-pressed="${i === 0}"><i></i></button>`).reverse().join('')}</div>` : ''}`, 'weeks');
-}
-function weekPage(title, w) {
-  const line = (label, text, pct) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${bar(pct)}</div>`; // ohne Plan oder Ziel bleibt der Balken grau und leer
-  const time = (label, s) => line(label, s.plan ? `${dur(s.dur)} von ${dur(s.plan)} h` : `${dur(s.dur)} h`, s.plan ? s.dur / s.plan * 100 : null);
-  const count = (label, c, what) => (c.goal || c.done ? line(label, c.goal ? `${c.done} von ${c.goal} ${what}` : `${c.done} ${what}`, c.goal ? c.done / c.goal * 100 : null) : '');
-  const by = Object.fromEntries(w.sports.map(s => [s.sport, s])), sport = k => (by[k] ? time(SPORTS[k], by[k]) : '');
-  const days = w.left ? `Seit Montag, ${dayText(w.monday, { day: 'numeric', month: 'long' })}` : `${dayText(w.monday, { day: 'numeric', month: 'long' })} bis ${dayText(w.to, { day: 'numeric', month: 'long' })}`;
-  const rows = [w.total.dur || w.total.plan ? time('Gesamt', w.total) : '', sport('swim'), by.ride?.plan ? sport('ride') : count('Rad', w.ride, 'Fahrten'), sport('run'), sport('multi'), count('Kraft', w.strength, 'Einheiten'), sport('other'),
-    line('Schritte am Tag', `${num(w.steps.avg)} von ${num(w.steps.goal)}`, w.steps.avg === null ? 0 : w.steps.goal ? w.steps.avg / w.steps.goal * 100 : 100)].join('');
-  const share = w.easy === null ? '' : `<div class="share"><p><b>${w.easy} % locker, ${100 - w.easy} % intensiv</b></p>${bar(w.easy)}${w.left && w.planEasy !== null ? `<p class="soft small">Geplant für die ganze Woche: ${w.planEasy} % locker.</p>` : S.data.goal?.style === '8020' ? '<p class="soft small">Richtwert 80:20.</p>' : ''}</div>`;
-  const left = w.left?.n ? `<h3>Noch geplant</h3><p>${w.left.n === 1 ? 'Eine Einheit' : `${w.left.n} Einheiten`}${w.left.dur ? `, ${dur(w.left.dur)} h` : ''}</p>` : '';
-  const than = (d, show) => (d === null ? '' : d === 0 ? 'wie Vorwoche' : `${d > 0 ? '+' : '−'}${show(Math.abs(d))} zur Vorwoche`);
-  const night = (label, x, unit, show = num) => (x ? `<div class="row"><span>${label}</span><span class="right"><b>${show(x.value)}${unit}</b> <span class="soft small">${than(x.diff, show)}</span></span></div>` : '');
-  const nights = w.rest ? night('Schlaf', w.rest.sleep, ' h', dur) + night('HRV', w.rest.hrv, ' ms') + night('Ruhepuls', w.rest.rhr, '') : '';
-  const says = (head, list) => (list?.length ? `<h3>${head}</h3>${list.map(t => `<p class="banner info">${esc(t)}</p>`).join('')}` : '');
-  return `<div><h2>${title}</h2><p class="soft small">${days}</p></div>${rows}${share}${left}${nights ? `<h3>Erholung im Schnitt</h3>${nights}` : ''}${says('Gut gelaufen', w.good)}${says('Darauf kannst du achten', w.care)}`;
-}
-// Die Karte ist so hoch wie die sichtbare Woche, die Punkte zeigen, welche es ist.
-let pagesTimer = 0;
-const pageAt = box => Math.round(Math.abs(box.scrollLeft) / (box.clientWidth || 1));
-function fitPages() {
-  const box = $('[data-pages]'); if (!box || !box.clientWidth) return;
-  const i = Math.min(pageAt(box), box.children.length - 1); S.weekPage = i;
-  [...box.children].forEach((p, k) => { p.inert = k !== i; });
-  box.style.height = box.children[i].offsetHeight + 'px';
-  document.querySelectorAll('[data-page]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.page === i)));
-}
-function showPage(i, smooth = true) {
-  const box = $('[data-pages]'); if (!box) return;
-  box.scrollTo({ left: -i * box.clientWidth, behavior: smooth && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'instant' });
-}
-document.addEventListener('scroll', e => { if (e.target.matches?.('[data-pages]')) { clearTimeout(pagesTimer); pagesTimer = setTimeout(fitPages, 60); } }, { capture: true, passive: true });
-addEventListener('resize', () => { const i = S.weekPage || 0; showPage(i, false); fitPages(); });
-document.fonts?.ready.then(() => fitPages());
-function week() { // solange der Server noch keinen Rückblick liefert
-  const w = S.data.week;
-  const line = (label, done, goal, text) => `<div class="item"><div class="row"><span>${label}</span><span class="soft small">${text}</span></div>${bar(goal ? done / goal * 100 : 100)}</div>`;
-  return card(`<div class="stack"><h2>Diese Woche</h2>${line('Kraft', w.strength.done, w.strength.goal, `${w.strength.done} von ${w.strength.goal}`)}${line('Rad', w.ride.done, w.ride.goal, `${w.ride.done} von ${w.ride.goal}`)}${line('Schritte am Tag', w.steps.avg, w.steps.goal, `${num(w.steps.avg)} von ${num(w.steps.goal)}`)}</div>`);
 }
 const ready = h => (h >= 48 ? `bereit in ${Math.round(h / 24)} Tagen` : `bereit in ${h} h`);
 function muscles() {
@@ -932,22 +899,14 @@ const savePrivacy = body => post('/v1/privacy', body, 'Gespeichert. Strecken wer
 
 function weekCard() {
   const a = S.data.analysis; if (!a?.weeks.length) return '';
-  const w = a.weeks.at(-1), cal = S.data.calendar.find(x => x.monday === w.monday), style = S.data.goal?.style === '8020';
-  const sports = Object.entries(SPORTS).filter(([k]) => cal.sums[k].dur || cal.sums[k].plan).map(([k, l]) => {
-    const s = cal.sums[k];
-    return `<div class="item"><div class="row"><span>${l}</span><span class="soft small">${dur(s.dur)} h${s.plan ? ` von ${dur(s.plan)} h` : ''}</span></div>${s.plan ? bar(s.dur / s.plan * 100) : ''}</div>`;
-  }).join('');
+  const w = a.weeks.at(-1), style = S.data.goal?.style === '8020';
   const share = w.easy === null ? '<p class="soft small">Locker und intensiv siehst du hier nach der ersten Ausdauereinheit mit Puls.</p>'
     : `<div class="share"><p><b>${w.easy} % locker, ${100 - w.easy} % intensiv</b></p>${bar(w.easy)}<p class="soft small">${[w.plan === null ? '' : `Geplant für die ganze Woche: ${w.plan} % locker.`, style ? 'Richtwert 80:20.' : '', w.noPulse >= 60 ? `Ohne Puls und nicht mitgezählt: ${dur(w.noPulse)} h.` : ''].filter(Boolean).join(' ')}</p></div>`;
   const watch = a.weeks.reduce((n, x) => n + x.watch, 0), g = a.zoneGap[0], files = S.data.status.files;
   const gap = g && watch ? `<p class="soft small">${watch === 1 ? 'Eine Einheit zählt' : `${num(watch)} Einheiten zählen`} hier noch nach den Pulszonen deiner Uhr: Zone 3 beginnt dort bei Puls ${num(g.watch)}, in deinem Profil bei ${num(g.own)}. Hinweise gibt es dazu nicht. ${files?.error ? fileError(files.error) : files?.open ? 'Dein Server wertet sie nach und nach neu aus.' : 'Für sie gibt es keine lesbare Datei mit Puls.'}</p>` : '';
   const past = a.weeks.slice(0, -1).filter(x => x.easy !== null).reverse();
   const table = past.length ? `<details><summary class="small">Die Wochen davor</summary><ul class="units">${past.map(x => `<li><div class="row"><span class="small">Ab ${dayText(x.monday)}</span><span class="soft small">${x.easy} % locker${g && x.watch ? ' (Uhr)' : ''} · ${dur(x.sec)} h</span></div>${bar(x.easy)}</li>`).join('')}</ul></details>` : '';
-  if (S.data.review?.now) {
-    const more = [w.easy === null ? '<p class="soft small">Locker und intensiv siehst du hier nach der ersten Ausdauereinheit mit Puls.</p>' : w.noPulse >= 60 ? `<p class="soft small">Ohne Puls und nicht mitgezählt: ${dur(w.noPulse)} h.</p>` : '', a.hints.map(h => `<p class="banner info">${esc(h)}</p>`).join(''), table, gap].join('');
-    return more ? card(`<div class="stack"><h2>Locker und intensiv</h2>${more}</div>`) : '';
-  }
-  return card(`<div class="stack"><h2>Diese Woche</h2>${sports || '<p class="soft">Noch keine Einheit in dieser Woche.</p>'}${share}${a.hints.map(h => `<p class="banner info">${esc(h)}</p>`).join('')}${table}${gap}</div>`, 'wide');
+  return card(`<div class="stack"><div><h2>Locker und intensiv</h2><p class="soft small">Diese Woche</p></div>${share}${a.hints.map(h => `<p class="banner info">${esc(h)}</p>`).join('')}${table}${gap}</div>`);
 }
 function progressCard() {
   const list = S.data.analysis?.progress; if (!list) return '';
@@ -1192,6 +1151,7 @@ function moreList() {
     ])
     + group('Daten und Datenschutz', [
       row('pin', 'Strecken und private Orte', 'data-act="privat"', { words: 'gps karte zuhause' }), row('shield', 'Datenschutzhinweis', 'data-act="privacy"', { words: 'dsgvo' }),
+      row('in', 'Aus TrainingPeaks übernehmen', 'data-act="tpimport"', { words: 'import csv datei metriken körperwerte alte daten gewicht' }),
       row('out', 'Daten exportieren', 'data-act="export"', { words: 'sichern datei' }), row('bin', 'Alles löschen', 'data-act="wipe"', { cls: 't-red' }),
     ])
     + `<p id="nofind" class="soft wide center" role="status" hidden>Dazu gibt es keine Einstellung.</p><button class="btn line t-red wide" data-act="disconnect">${OWN ? 'Abmelden' : 'Von diesem Gerät trennen'}</button><p class="soft small wide center">TRI[A]HOLIC365 Coach ${VERSION}, Server ${esc(st.version)}</p>`;
@@ -1219,8 +1179,7 @@ const CALC = `<div class="text soft">
         <p>In Studien trainieren Ausdauersportler meist zu einem großen Teil locker. Dass 80:20 schneller macht als andere Aufteilungen, ist nicht gesichert. Bei wenigen Stunden pro Woche bringt mehr Intensives ähnlich viel. Die Grenze zwischen locker und intensiv ist aus deinen Leistungswerten geschätzt, nicht gemessen.</p>
         <p>Hinweise kommen unter 75 % und über 90 % locker. Diese Grenzen sind eine Festlegung dieser App. Unter vier Stunden Ausdauer sowie in Tapering und Wettkampfwoche gibt es keine.</p>
         <p class="small">Quellen (PubMed): ${[['Silva Oliveira 2024', '10.1007/s40279-024-02034-z'], ['Rosenblat 2025', '10.1007/s40279-024-02149-3'], ['Campos 2022', '10.1055/a-1559-3623'], ['Festa 2019', '10.3389/fspor.2019.00070']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
-        <h3>Wochenrückblick</h3><p>In der Analyse unter „Woche“ wischst du zwischen dieser und letzter Woche. Ist nichts geplant oder fehlt bei einer geplanten Einheit die Dauer, steht dort nur die trainierte Zeit und der Balken bleibt grau. Schritte zählen bis gestern. Schlaf, HRV und Ruhepuls erscheinen ab vier vollständigen Nächten in der Woche.</p>
-        <p>„Gut gelaufen“: mindestens 80 % der geplanten Einheiten trainiert, 75 bis 90 % locker bei 80:20, Wochenziel Kraft erreicht oder im Schnitt mindestens 15 Minuten länger geschlafen. „Darauf kannst du achten“: weniger als 60 % der geplanten Einheiten trainiert, zwei lockere Einheiten zu intensiv, unter 75 % locker, über 30 % mehr Trainingszeit als im Schnitt der drei Wochen davor, mindestens 30 Minuten weniger Schlaf oder eine lange Einheit deutlich gekürzt. Es stehen höchstens je zwei Sätze da. Diese Grenzen sind eine Festlegung dieser App, keine medizinische Bewertung, und ändern nie deinen Plan.</p>
+        <h3>Fortschritt</h3><p>Schlaf, HRV und Ruhepuls erscheinen als Schnitt erst, wenn genug Nächte gemessen sind.</p>
         <h3>Trainingsanalyse</h3><p>Bei einer trainierten Einheit vergleicht der Server Dauer (sonst Strecke) und den lockeren Anteil mit dem Plan. Unter 80 % der geplanten Dauer heißt „kürzer“, unter 60 % „deutlich kürzer“, über 125 % „länger“. Weicht der intensive Anteil um mehr als 20 Prozentpunkte ab, heißt es „intensiver“ oder „lockerer“.</p>
         <p>Locker ist die Zeit bis Zone 2, intensiv ab Zone 3. Dafür lädt der Server die Originaldatei jeder Einheit und zählt die Sekunden je Pulswert. Die Grenze kommt aus deinem Profil, für Laufen und Rad getrennt, beim Schwimmen nach Puls gilt die vom Rad. Lücken über 30 Sekunden zählen als Pause. Beim Schwimmen zählt mit eingetragener CSS das Tempo statt des Pulses, Pausen sind locker. Fehlt die Datei oder ein Pulswert im Profil, zählen die Pulszonen deiner Uhr. Der Puls steigt verzögert: Kurze Intervalle wirken lockerer, als sie waren. </p>
         <p>Intervalle: Der Server sucht in der Aufzeichnung der Reihe nach die Abschnitte mit den meisten Watt oder dem höchsten Tempo, die zu den geplanten Wiederholungen ab Zone 3 passen. Bis 2 % neben dem Ziel gilt als getroffen. Heben sie sich zu wenig vom Rest ab, gibt es keine Aussage. Unter etwa einer Minute prüft er nicht.</p>
@@ -1241,7 +1200,7 @@ const CALC = `<div class="text soft">
         <p>TRI[A]HOLIC365 Coach ist kein Medizinprodukt und stellt keine Diagnosen.</p></div>`;
 
 // ---------- Reiter ----------
-const AREAS = { week: 'Woche', endurance: 'Ausdauer', strength: 'Kraft', recovery: 'Erholung' };
+const AREAS = { week: 'Fortschritt', endurance: 'Ausdauer', strength: 'Kraft', recovery: 'Erholung' };
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
   home() { return head('Übersicht', stand()) + banner() + (K ? K.topCards() : '') + checkCard() + rings() + adaptCard() + draftCard() + todayPlan() + trainCard() + tiles() + raceCard() + checkLine(); },
@@ -1251,7 +1210,7 @@ const views = {
     const range = `<div class="seg" role="group" aria-label="Zeitraum">${[7, 30, 90].map(n => `<button data-range="${n}" aria-pressed="${S.range === n}">${n} Tage</button>`).join('')}</div>`;
     const table = () => card(`<details><summary>Werte als Tabelle</summary><div class="scroll" tabindex="0"><table><tr><th>Tag</th>${CHARTS.map(c => `<th>${c.label}</th>`).join('')}</tr>${rows.map(r => `<tr><td>${dayText(r.date)}</td>${CHARTS.map(c => `<td>${num(r[c.key], c.d)}</td>`).join('')}</tr>`).join('')}</table></div></details>`, 'wide');
     const show = {
-      week: () => weekPages() + card('<div class="stack"><div><h2>Fortschritt</h2><p class="soft small">Woche, Monat, drei Monate oder Jahr im Vergleich: Training je Sportart, Schlaf, HRV und Ruhepuls.</p></div><button class="btn" data-act="longterm">Fortschritt öffnen</button></div>') + weekCard(),
+      week: () => `<div id="longterm" class="wide"><div id="ltop" class="stack"><p class="soft">Wird geladen …</p></div><div id="lbody" class="lcols"></div></div>`,
       endurance: () => progressCard() + longCard() + range + formCard() + only('load'),
       strength: () => muscles() + (K ? K.statsView() : card('<p class="soft">Krafttraining lässt sich gerade nicht laden. Öffne die App einmal mit Internet.</p>')),
       recovery: () => range + only('recovery', 'hrv', 'rhr', 'sleep') + habitCard() + only('check', 'weight') + table(),
@@ -1289,9 +1248,8 @@ function render() {
   main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty');
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
-  if (S.weekPage && S.data) showPage(S.weekPage, false);
+  mountLong();
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
-  fitPages();
   const nav = $('#tabs');
   nav.hidden = start || !S.data;
   nav.innerHTML = BRAND + TABS.map(([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`).join('');
@@ -1498,7 +1456,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1517,7 +1475,7 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>TRI[A]HOLIC365 Coach ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Beim Einrichten die letzten 120 Tage. Nur wenn du im Fortschritt darauf tippst, lädt und speichert dein Server auch ältere Daten, höchstens drei Kalenderjahre zurück: HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, beim Schwimmen im Becken jede Bahn mit Zeit, Zügen und Schwimmstil, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel, Notiz und Ablauf), deine Trainingsbibliothek, Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), eigene Trainingsbereiche mit Namen und Grenzen, Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus dem Krafttraining: jede Einheit mit Übungen, Sätzen, Wiederholungen, Gewichten, Dauer, Anstrengung und Notiz, deine Ausrüstung, Erfahrung und schwächste Disziplin, getauschte Übungen, eingetragene Gewichte und, wenn du sie angibst, körperliche Schwachstellen und Ergebnisse der Athletik-Tests. Übungen, die die KI vorgeschlagen hat und die du aufgenommen hast. Schwerpunkte und dein Text zu Beschwerden und Ergänzungen im Krafttraining für den KI-Plan stehen nur im Entwurf und verschwinden mit ihm. In geplanten Krafteinheiten, nicht in der Bibliothek, kann ein kurzer Grund für eine Übung stehen bleiben, der deine Beschwerden erwähnt. Dasselbe gilt für Daten, die du aus der Athletik-App übernimmst. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Beim Einrichten die letzten 120 Tage. Nur wenn du im Fortschritt darauf tippst, lädt und speichert dein Server auch ältere Daten, höchstens drei Kalenderjahre zurück: HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten. Aus TrainingPeaks, wenn du Dateien davon auswählst: Trainings mit Name, Sportart, Dauer, Distanz, Durchschnittspuls und Zeit je Pulszone sowie Ruhepuls, HRV, Schlaf und Gewicht. Die Dateien liest die App auf deinem Gerät, Beschreibungen und Kommentare verlassen es nicht. Diese Daten kannst du unter „Mehr“ getrennt löschen. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, beim Schwimmen im Becken jede Bahn mit Zeit, Zügen und Schwimmstil, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zum Vortag: Alkohol, spätes Essen, Koffein, zu wenig gegessen oder getrunken, Arbeitstag, Reise, Entspannung, Mittagsschlaf), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel, Notiz und Ablauf), deine Trainingsbibliothek, Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), eigene Trainingsbereiche mit Namen und Grenzen, Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus dem Krafttraining: jede Einheit mit Übungen, Sätzen, Wiederholungen, Gewichten, Dauer, Anstrengung und Notiz, deine Ausrüstung, Erfahrung und schwächste Disziplin, getauschte Übungen, eingetragene Gewichte und, wenn du sie angibst, körperliche Schwachstellen und Ergebnisse der Athletik-Tests. Übungen, die die KI vorgeschlagen hat und die du aufgenommen hast. Schwerpunkte und dein Text zu Beschwerden und Ergänzungen im Krafttraining für den KI-Plan stehen nur im Entwurf und verschwinden mit ihm. In geplanten Krafteinheiten, nicht in der Bibliothek, kann ein kurzer Grund für eine Übung stehen bleiben, der deine Beschwerden erwähnt. Dasselbe gilt für Daten, die du aus der Athletik-App übernimmst. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung oder zu hoher Belastung eine leichtere Einheit vorzuschlagen. Dafür rechnet er jeden Tag eine persönliche Belastungsgrenze aus, sie wird nicht gespeichert. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf, deinen Fortschritt über Wochen, Monate und Jahre und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster etwas zu Beschwerden oder Ergänzungen zum Krafttraining und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, keine eigenen Trainingsbereiche, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
@@ -1540,7 +1498,7 @@ const actions = {
     openSheet('Warum?', `${now}${r.text || !parts ? `<p>${esc(r.text || r.title)}</p>` : ''}${parts ? `${c ? `<h3>Dein Wert von heute Morgen: ${r.score}</h3>` : ''}<p class="soft small">Der stärkste Einfluss steht oben.</p>${parts}` : ''}
       ${b.high !== null || curve ? `<div class="item"><div class="row"><h3>Body Battery</h3><span class="soft small">hoch ${num(b.high)}, tief ${num(b.low)}</span></div>${curve}<p class="soft small">${c ? 'Sie senkt den Ring im Laufe des Tages. In den Wert vom Morgen zählt sie nicht.' : 'Nur zur Info. Sie zählt gerade nicht zur Erholung.'}</p></div>` : ''}`);
   },
-  longterm: () => loadLong().then(m => m.open(), e => toast(e.message)),
+  tpimport: () => loadImport().then(m => m.open(), e => toast(e.message)),
   // Alles zum Schlaf, seit 1.23 als Fenster statt als eigener Punkt in der Leiste.
   sleep() {
     const s = S.data.sleep, b = s.bedtime, item = html => `<div class="item">${html}</div>`;
@@ -1614,7 +1572,7 @@ const actions = {
   export: b => submit(b, null, async () => {
     const d = await api('GET', '/v1/export');
     exportFile = new File([JSON.stringify(d, null, 1)], `formwerk-export-${isoToday()}.json`, { type: 'application/json' });
-    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Krafttraining, Einstellungen', d.strength ? [1] : []], ['Geplante Einheiten', d.plans || []], ['Trainingsbibliothek', d.library || []], ['Wettkämpfe', d.races || []], ['Wochenziele', d.weekTargets || []], ['Athletenprofil', d.profile ? [1] : []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights], ['Aufzeichnungen', d.streams || []], ['Strecken', d.routes || []]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
+    openSheet('Export ist bereit', `<p>Das ist in der Datei:</p><div class="stack">${[['Tage', d.days], ['Aktivitäten', d.activities], ['Krafteinheiten', d.sessions], ['Krafttraining, Einstellungen', d.strength ? [1] : []], ['Geplante Einheiten', d.plans || []], ['Trainingsbibliothek', d.library || []], ['Wettkämpfe', d.races || []], ['Wochenziele', d.weekTargets || []], ['Athletenprofil', d.profile ? [1] : []], ['Morgen-Checks', d.checkins], ['Gewichte', d.weights], ['TrainingPeaks, Einheiten', d.importedActivities || []], ['TrainingPeaks, Tage mit Körperwerten', d.importedDays || []], ['Aufzeichnungen', d.streams || []], ['Strecken', d.routes || []]].map(([l, v]) => `<div class="row"><span>${l}</span><span class="soft">${num(v.length)}</span></div>`).join('')}</div><p class="soft small">Das sind Gesundheitsdaten. Bewahre die Datei sicher auf. Passwort und Garmin-Zugang sind nicht enthalten.</p>${ERR}<button class="btn main" data-act="savefile">Datei sichern</button>`);
   }),
   async savefile() {
     if (navigator.canShare?.({ files: [exportFile] })) {
@@ -1624,7 +1582,7 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
   planown: async b => { const p = findPlan(b.dataset.id); if (p && await submit(b, b.closest('.box').querySelector('.error'), () => savePlan({ ...p, steps: null }, 'Übernommen'))) { const q = findPlan(p.id); if (q) unitSheet(q); } },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken und private Orte.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken und private Orte.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => OWN ? openSheet('Abmelden?', `<p>Die Anmeldung und alle Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}${ERR}<button class="btn main" data-act="logout">Abmelden</button><button class="btn" data-act="close">Abbrechen</button>`) : openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}<button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
@@ -1650,7 +1608,6 @@ document.addEventListener('click', e => {
   else if (d.view) showView(d.view);
   else if (d.swimMode) { drawLengths(d.swimMode); $(`[data-swim-mode=${d.swimMode}]`)?.focus({ preventScroll: true }); }
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
-  else if (d.page) showPage(+d.page);
   else if (d.cal) { S.calMode = d.cal; render(); if (d.cal === 'library') loadBuilder().then(m => { render(); m.refresh(); }, e => toast(e.message)); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);

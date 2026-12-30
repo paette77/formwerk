@@ -3,6 +3,9 @@ import * as A from '../src/adapt.js';
 import * as L from '../src/load.js';
 import * as Y from '../src/analysis.js';
 import { review } from '../src/review.js';
+import * as I from '../src/imported.js';
+import { deflateRawSync } from 'node:zlib';
+import * as TP from '../../app/tpimport.js';
 import { readFile } from '../src/fit.js';
 import * as D from '../src/detail.js';
 import * as W from '../src/swim.js';
@@ -765,12 +768,40 @@ test('Fortschritt: Training und Erholung', () => {
   let r = run('m', { acts, sessions, days }, '2026-02-01');
   eq(r.unit, 'day'); eq(r.parts.length, 28); eq(r.running, false); assert.deepEqual(r.sports.strength, { n: 2, dur: 6000, dist: 0, load: 150 }); // Uhr und App zusammen einmal, Quick Session nur als Zeit
   assert.deepEqual(r.sports.run, { n: 1, dur: 3600, dist: 10000, load: 50 }); eq(r.sports.other.n, 1); eq(r.total.n, 4); eq(r.total.dur, 6000 + 3600 + 1800); eq(r.before.sports.run.n, 1); eq(r.before.total.n, 1);
-  assert.deepEqual(r.rest, { sleep: 27000, hrv: 64, rhr: 50 }); eq(r.before.rest.hrv, 60); eq(r.parts[27].rest.hrv, null); eq(r.parts[0].rest.hrv, 64); assert.deepEqual(r.units.map(u => u.id), ['g2', 'g3', 'sc', 'sb', 'g1']); eq(r.units[3].name, 'Beine');
+  assert.deepEqual(r.rest, { sleep: 27000, hrv: 64, rhr: 50, kg: null }); eq(r.before.rest.hrv, 60); eq(r.parts[27].rest.hrv, null); eq(r.parts[0].rest.hrv, 64); assert.deepEqual(r.units.map(u => u.id), ['g2', 'g3', 'sc', 'sb', 'g1']); eq(r.units[3].name, 'Beine');
   r = run('q', { acts, sessions, days }); eq(r.unit, 'week'); eq(r.parts[0].from, '2026-01-01'); eq(r.parts[0].to, '2026-01-04'); eq(r.parts.at(-1).to, '2026-03-31'); eq(r.running, true); eq(r.to, today); eq(r.parts.reduce((s, p) => s + (p.sports.run?.n || 0), 0), 3); eq(r.next, null); eq(r.prev, '2025-12-31');
   r = run('y', { acts, sessions, days }); eq(r.unit, 'month'); eq(r.parts.length, 12); eq(r.parts[2].rest.hrv, null); eq(r.before.total, null); eq(r.before.strength, false); assert.deepEqual(r.before.sports, {}); eq(r.strength, true); eq(run('y', {}, '2025-06-01').strength, false);
   // Kein Vergleich, wenn der Zeitraum davor nicht ganz erfasst ist
   r = run('m', { acts, days, first: '2026-01-02' }, '2026-02-01'); eq(r.before, null); eq(r.since, null); eq(run('m', { first: '2026-02-05' }, '2026-02-01').since, '2026-02-05'); eq(run('m', { first: '2026-02-01' }, '2026-02-01').prev, null);
   eq(run('c', { from: '2026-01-01', to: '2026-01-31' }).unit, 'day'); eq(run('c', { from: '2025-12-01', to: '2026-01-31' }).unit, 'week'); eq(run('c', { from: '2025-01-01', to: today }).unit, 'month');
+  r = run('m', { first: '2026-02-01', acts, days, imp: { from: '2024-01-01', to: '2026-01-31', acts: null } }, '2026-02-01'); eq(r.before.train, false); eq(r.before.rest.hrv, 60); // nur Körperwerte übernommen
+  eq(run('m', { first: '2026-02-01', acts, imp: { from: '2024-01-01', to: '2026-01-31', acts: { from: '2024-01-01', to: '2026-01-31' } } }, '2026-02-01').before.train, true);
   r = run('w', { first: null }); eq(r.empty, true); eq(r.before, null); eq(r.total.n, 0);
 });
+test('TrainingPeaks: Dateien lesen', () => {
+  const T = '2026-03-10', H = 'Title,WorkoutType,WorkoutDescription,WorkoutDay,DistanceInMeters,TimeTotalInHours,HeartRateAverage,HRZone1Minutes,HRZone2Minutes,HRZone6Minutes';
+  let r = TP.readCsv(`\uFEFF${H}\r\n"Lang, ""ruhig""",Run,"a\nb",2024-05-31,15000,1.5,140,60,20,10\r\nPlan,Bike,,2024-06-01,,,,,,\r\nFrei,Day Off,,2024-06-02,,,,,,\r\nZukunft,Run,,2026-03-11,1,1,,,,\r\nKaputt,Run,,2024-02-31,1,1,,,,\r\nBerg,Mtn Bike,,2024-06-03,20000,1,,1,,\r\n`, T);
+  assert.deepEqual(r.acts, { '2024-05-31': [{ type: 'running', name: 'Lang, "ruhig"', dur: 5400, dist: 15000, avgHr: 140, zones: [3600, 1200, 0, 0, 600] }], '2024-06-03': [{ type: 'mountain_biking', name: 'Berg', dur: 3600, dist: 20000, avgHr: null }] }); eq(r.planned, 1); eq(r.bad, 2);
+  r = TP.readCsv('Timestamp;Type;Value\n31.05.2024 06:00;Weight Kilograms;75,46\n31.05.2024 06:00;Sleep Hours;7,5\n31.05.2024 06:00;Pulse;480\n31.05.2024 06:00;Weight (lbs);165\n31.05.2024 06:00;Body Fat;12\n', T);
+  assert.deepEqual(r.days, { '2024-05-31': { kg: 74.8, sleep: 27000 } }); eq(r.bad, 1); assert.deepEqual(r.other, { 'Body Fat': 1 });
+  eq(Object.keys(TP.readCsv('Timestamp,Type,Value\n5/31/2024 6:00:00 AM,HRV,60\n6/1/2024 6:00:00 AM,HRV,61\n', T).days).join(), '2024-05-31,2024-06-01');
+  assert.throws(() => TP.readCsv('Timestamp,Type,Value\n5/6/2024,HRV,60\n', T), /nicht eindeutig/); eq(TP.readCsv('a,b\n1,2', T), null);
+  assert.deepEqual(['1.5', '1,5', '1,234.5', '1.234,5', '', 'x'].map(TP.number), [1.5, 1.5, 1234.5, 1234.5, null, null]);
+  const a = { acts: { d: [1, 2] }, days: { d: { kg: 1 } }, planned: 1, bad: 0, other: {} }; assert.deepEqual(TP.merge([a, { ...a, acts: { d: [1] }, days: { d: { rhr: 2 } } }]), { acts: { d: [1, 2] }, days: { d: { kg: 1, rhr: 2 } }, planned: 2, bad: 0, other: {} });
+});
+test('TrainingPeaks: Garmin gewinnt', () => {
+  const o = I.overlay({ days: { a: { date: 'a', hrv: 60, gKg: 70 } }, acts: { a: [{ id: 1, type: 'running' }], c: [{ id: 2, type: 'triathlon' }] }, sessions: [{ date: 'b' }], weights: { b: { kg: 71 } }, impDays: { a: { hrv: 50, rhr: 48, kg: 80 }, b: { kg: 81 }, c: { kg: 82 } }, impActs: { a: [{ id: 'x', type: 'running' }, { id: 'y', type: 'cycling' }], b: [{ id: 'z', type: 'strength_training' }] } });
+  eq(o.days.a.hrv, 60); eq(o.days.a.rhr, 48); assert.deepEqual(o.acts.a.map(x => x.id), [1, 'y']); eq(o.acts.b, undefined); assert.deepEqual(o.kg, { a: 70, b: 71, c: 82 });
+  const c = I.covers('2025-06-01', { from: '2023-01-01', to: '2025-05-25' }); eq(c('2024-01-01', '2024-12-31'), true); eq(c('2025-01-01', '2025-12-31'), true); eq(c('2022-01-01', '2022-12-31'), false);
+  eq(I.covers('2025-06-01', { from: '2023-01-01', to: '2024-01-01' })('2024-01-01', '2024-12-31'), false); eq(I.covers(null, null)('2024-01-01', '2024-12-31'), false);
+});
+// ZIP mit einer gepackten CSV, wie es der Export liefert
+await (async () => {
+  const csv = Buffer.from('Timestamp,Type,Value\n2024-01-01 06:00:00,Pulse,48\n'), data = deflateRawSync(csv), name = Buffer.from('metrics.csv'), local = Buffer.alloc(30), dir = Buffer.alloc(46), end = Buffer.alloc(22);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(8, 8); local.writeUInt16LE(name.length, 26);
+  dir.writeUInt32LE(0x02014b50, 0); dir.writeUInt16LE(8, 10); dir.writeUInt32LE(data.length, 20); dir.writeUInt32LE(csv.length, 24); dir.writeUInt16LE(name.length, 28);
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(1, 10); end.writeUInt32LE(30 + name.length + data.length, 16);
+  const [t] = await TP.texts(new Blob([local, name, data, dir, name, end])), bad = await TP.texts(new Blob(['PK kaputt, viel zu kurz und ohne Verzeichnis'])).catch(e => e.message);
+  test('TrainingPeaks: ZIP', () => { assert.deepEqual(TP.readCsv(t, '2026-01-01').days, { '2024-01-01': { rhr: 48 } }); assert.match(bad, /beschädigt/); });
+})();
 console.log(`Rechenmodell: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);

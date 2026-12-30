@@ -1,25 +1,26 @@
 // Fortschritt (Analyse, Bereich Woche): Zeiträume im Vergleich, vom Nutzer nach dem Vorbild einer anderen App gewünscht. Rechnet der Server bei jedem Öffnen neu, die App speichert nichts davon.
 let F, data = null, seen = new Map(), turn = 0;
-let view = { range: 'q', end: '', from: '', to: '' }, metric = 'dur', vital = 'sleep', sport = '', pick = null, custom = false, all = false;
+let view = { range: 'q', end: '', from: '', to: '' }, metric = 'dur', vital = 'sleep', sport = '', pick = null, custom = false, all = false, stamp = 0;
+const opened = new Set(); // aufgeklappte Tabellen, nach ihrer Überschrift
 
 // Reihenfolge im Balken von unten nach oben. Schwimmen und Multisport stehen auseinander, weil ihre Farben ähnlich sind.
 const ORDER = ['ride', 'multi', 'run', 'swim', 'strength', 'other'], LIST = ['ride', 'run', 'swim', 'strength', 'multi', 'other'];
 const NAMES = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', multi: 'Multisport', strength: 'Kraft', other: 'Sonstiges' }, SYMBOL = { swim: 'swim', ride: 'bike', run: 'run', strength: 'lift', multi: 'cup', other: 'pulse' };
-const RANGES = [['w', 'W', 'Woche'], ['m', 'M', 'Monat'], ['q', '3M', 'Drei Monate'], ['y', 'J', 'Jahr']], METRICS = [['dur', 'Zeit'], ['load', 'Belastung'], ['dist', 'Distanz']], VITALS = [['sleep', 'Schlaf'], ['hrv', 'HRV'], ['rhr', 'Ruhepuls']];
+const RANGES = [['w', 'W', 'Woche'], ['m', 'M', 'Monat'], ['q', '3M', 'Drei Monate'], ['y', 'J', 'Jahr']], METRICS = [['dur', 'Zeit'], ['load', 'Belastung'], ['dist', 'Distanz']], VITALS = [['sleep', 'Schlaf'], ['hrv', 'HRV'], ['rhr', 'Ruhepuls'], ['kg', 'Gewicht']];
 const PER = { day: 'je Tag', week: 'je Woche', month: 'je Monat' }, THAN = { w: 'zur Vorwoche', m: 'zum Vormonat', q: 'zu den drei Monaten davor', y: 'zum Vorjahr', c: 'zum gleich langen Zeitraum davor' };
 const H = 3600, kmNum = m => F.num(m / 1000, m > 0 && m < 10000 ? 1 : 0), ZERO = { n: 0, dur: 0, dist: 0, load: 0 };
-const show = (v, k) => (v === null || v === undefined ? '–' : k === 'dist' ? `${kmNum(v)} km` : k === 'load' ? `${F.num(v)} Punkte` : k === 'hrv' ? `${F.num(v)} ms` : k === 'n' || k === 'rhr' ? F.num(v) : `${F.dur(v)} h`);
+const show = (v, k) => (v === null || v === undefined ? '–' : k === 'dist' ? `${kmNum(v)} km` : k === 'load' ? `${F.num(v)} Punkte` : k === 'kg' ? `${F.num(v, 1)} kg` : k === 'hrv' ? `${F.num(v)} ms` : k === 'n' || k === 'rhr' ? F.num(v) : `${F.dur(v)} h`);
 const diff = (v, k) => (v === 0 ? 'gleich' : `${v > 0 ? '+' : '−'}${show(Math.abs(v), k)}`);
 const day = (d, year = false) => F.dayText(d, { day: 'numeric', month: 'short', ...(year ? { year: 'numeric' } : {}) });
 const period = (a, b, year = false) => (a === b ? day(a, year) : `${day(a, year && a.slice(0, 4) !== b.slice(0, 4))} bis ${day(b, year)}`);
 const partName = p => (data.unit === 'month' ? F.dayText(p.from, { month: 'long', year: 'numeric' }) : data.unit === 'day' ? F.dayText(p.from, { weekday: 'short', day: 'numeric', month: 'short' }) : period(p.from, p.to));
-const seg = (name, list, cur, label) => `<div class="seg" role="group" aria-label="${label}">${list.map(([k, t, long]) => `<button data-l="${name}" data-v="${k}" aria-pressed="${k === cur}"${long ? ` aria-label="${long}"` : ''}>${t}</button>`).join('')}</div>`;
+const seg = (name, list, cur, label, two) => `<div class="seg ${two ? 'two' : ''}" role="group" aria-label="${label}">${list.map(([k, t, long]) => `<button data-l="${name}" data-v="${k}" aria-pressed="${k === cur}"${long ? ` aria-label="${long}"` : ''}>${t}</button>`).join('')}</div>`;
 
 // ---------- Diagramme ----------
 const W = { w: 340, h: 176, l: 2, r: 40, t: 10, b: 148 };
 function ticks(values, k) {
   const steps = k === 'sleep' ? [900, 1800, H, 2 * H] : k === 'dur' ? [H / 2, H, 2 * H, 5 * H, 10 * H, 20 * H, 50 * H] : k === 'dist' ? [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].map(x => x * 1000) : [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000];
-  const zero = ['dur', 'load', 'dist'].includes(k), least = { sleep: H, hrv: 10, rhr: 6 }[k] || 0, spread = zero ? 0 : Math.max(0, least - (Math.max(...values) - Math.min(...values))) / 2, lo = zero ? 0 : Math.min(...values) - spread, hi = Math.max(...values) + spread, step = steps.find(s => (hi - lo) / s <= 3) || Math.ceil((hi - lo) / 3 / steps.at(-1)) * steps.at(-1);
+  const zero = ['dur', 'load', 'dist'].includes(k), least = { sleep: H, hrv: 10, rhr: 6, kg: 3 }[k] || 0, spread = zero ? 0 : Math.max(0, least - (Math.max(...values) - Math.min(...values))) / 2, lo = zero ? 0 : Math.min(...values) - spread, hi = Math.max(...values) + spread, step = steps.find(s => (hi - lo) / s <= 3) || Math.ceil((hi - lo) / 3 / steps.at(-1)) * steps.at(-1);
   const from = Math.floor(lo / step) * step, to = Math.max(from + step, Math.ceil(hi / step) * step);
   return Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step);
 }
@@ -49,7 +50,7 @@ function bars() {
   return frame('bars', g, y, inner, `${METRICS.find(([k]) => k === metric)[1]} ${PER[data.unit]}, zusammen ${show((sport ? data.sports[sport] : data.total)?.[metric] || 0, metric)}`, n => (metric === 'dur' ? F.num(n / H, n % H ? 1 : 0) : metric === 'dist' ? F.num(n / 1000) : F.num(n)));
 }
 function curve() {
-  const v = data.parts.map(p => p.rest[vital]), real = v.filter(n => n !== null); if (!real.length) return '<p class="soft">Für diesen Zeitraum gibt es zu wenige gemessene Nächte.</p>';
+  const v = data.parts.map(p => p.rest[vital]), real = v.filter(n => n !== null); if (!real.length) return `<p class="soft">Für diesen Zeitraum gibt es ${vital === 'kg' ? 'kein Gewicht' : 'zu wenige gemessene Nächte'}.</p>`;
   const g = ticks(real, vital), y = scale(g), r = v.length > 20 ? 2.5 : 4; let open = false;
   const line = v.map((n, i) => { if (n === null) { open = false; return ''; } const c = `${open ? 'L' : 'M'}${mid(i).toFixed(1)} ${y(n).toFixed(1)}`; open = true; return c; }).join('');
   return frame('line', g, y, `<path class="line s-ride" d="${line}"/>${v.map((n, i) => (n === null ? '' : `<circle class="pt s-ride${i === pick ? ' on' : ''}" cx="${mid(i).toFixed(1)}" cy="${y(n).toFixed(1)}" r="${i === pick ? 6 : r}"/>`)).join('')}`, `${VITALS.find(([k]) => k === vital)[1]} ${PER[data.unit]}`, n => (vital === 'sleep' ? F.dur(n) : F.num(n)));
@@ -61,7 +62,7 @@ const clock = t => new Date(t).toLocaleTimeString('de-DE', { hour: '2-digit', mi
 const WHY = { key: 'Garmin lehnt den Zugang gerade ab.', other: 'Garmin antwortet gerade nicht.' };
 function drawOlder() {
   const el = F.$('#lolder'); if (!el) return;
-  const o = old || data.older, title = '<h3>Ältere Daten von Garmin</h3>', from = o.at ? day(o.at, true) : '', gaps = o.gaps ? '<p class="soft small">Einzelne Werte hat Garmin nicht geliefert. Sie fehlen in der Auswertung.</p>' : '';
+  const o = old || data.older, title = '<h2>Ältere Daten von Garmin</h2>', from = o.at ? day(o.at, true) : '', gaps = o.gaps ? '<p class="soft small">Einzelne Werte hat Garmin nicht geliefert. Sie fehlen in der Auswertung.</p>' : '';
   if (o.state === 'run') {
     el.innerHTML = `${title}<div class="bar" role="progressbar" aria-label="Ältere Daten laden" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${o.pct}"><i style="width:${o.pct}%"></i></div><p role="status">${o.error ? `${o.error === 'rate' ? 'Garmin bremst die Abfragen.' : WHY.other} Weiter geht es von selbst gegen ${clock(o.next)} Uhr.` : `Geladen bis zurück zum ${from}.`}</p><p class="soft small">Ziel ist der ${day(o.goal, true)}. Du kannst die App schließen, dein Server lädt weiter.</p>${gaps}<button class="btn" data-l="older" data-v="stop">Anhalten</button>`;
     return;
@@ -81,6 +82,7 @@ function poll() {
   }, 10000);
 }
 function setOlder(o) {
+  if (!data) return;
   const was = old || data.older, moved = o.at !== was.at; old = o; if (moved) seen.clear();
   if (was.state === 'run' && o.state !== 'run' && !custom) { load(); return; }
   drawOlder(); poll();
@@ -102,10 +104,10 @@ function readout() {
 const badge = k => `<i class="sbadge s-${k}">${F.icon(SYMBOL[k])}</i>`;
 const facts = (s, k) => [s.dist ? show(s.dist, 'dist') : '', show(s.dur, 'dur'), metric === 'load' ? show(s.load, 'load') : ''].filter(Boolean).join(' · ');
 function training() {
-  const now = sport ? data.sports[sport] || ZERO : data.total, b = data.before, old = !b ? null : sport ? (sport === 'strength' && !b.strength ? null : b.sports[sport] || ZERO) : b.total;
+  const now = sport ? data.sports[sport] || ZERO : data.total, b = data.before, old = !b?.train ? null : sport ? (sport === 'strength' && !b.strength ? null : b.sports[sport] || ZERO) : b.total;
   const rows = LIST.filter(k => data.sports[k]), units = sport ? data.units.filter(u => u.sport === sport) : [], shown = all ? units : units.slice(0, 10);
   const third = metric === 'load' ? ['Belastung', 'load'] : ['Distanz', 'dist'];
-  return `<section class="box stack">${sport ? '<button class="link back" data-l="sport" data-v="">‹ Alle Sportarten</button>' : ''}<h3 class="${sport ? 'withbadge' : ''}">${sport ? badge(sport) + NAMES[sport] : 'Training'}</h3>${seg('metric', METRICS, metric, 'Was zeigen')}
+  return `<section class="card stack">${sport ? '<button class="link back" data-l="sport" data-v="">‹ Alle Sportarten</button>' : ''}<h2 class="${sport ? 'withbadge' : ''}">${sport ? badge(sport) + NAMES[sport] : 'Training'}</h2>${seg('metric', METRICS, metric, 'Was zeigen')}
     <div class="lkpis">${kpi('Zeit', now.dur, 'dur', old?.dur)}${kpi('Einheiten', now.n, 'n', old?.n)}${kpi(third[0], now[third[1]], third[1], old?.[third[1]])}</div>
     ${old ? `<p class="soft small">Klein darunter: Veränderung ${THAN[data.range]}${data.running ? ', beide bis zum selben Tag' : ''}.</p>` : ''}
     ${now.dur ? `<div class="chart">${readout()}${bars()}</div>` : '<p class="soft">In diesem Zeitraum gibt es keine Einheiten.</p>'}
@@ -115,8 +117,9 @@ function training() {
     ${data.strength ? '' : '<p class="soft small">Krafteinheiten aus der App werden nach 400 Tagen gelöscht und fehlen hier zum Teil.</p>'}</section>`;
 }
 function recovery() {
-  const r = data.rest, b = data.before?.rest, p = pick === null ? null : data.parts[pick];
-  return `<section class="box stack"><h3>Erholung im Schnitt</h3>${seg('vital', VITALS, vital, 'Welcher Wert')}<div class="lkpis">${VITALS.map(([k, t]) => kpi(t, r[k], k, b?.[k])).join('')}</div><div class="chart"><p class="small ${p ? '' : 'soft'}">${p ? `<b>${partName(p)}: ${show(p.rest[vital], vital)}</b>` : `${{ sleep: 'Stunden Schlaf', hrv: 'HRV in ms', rhr: 'Schläge pro Minute' }[vital]}${data.unit === 'day' ? ' je Nacht' : `, Schnitt ${PER[data.unit]}`}`}</p>${curve()}</div></section>`;
+  const withKg = data.parts.some(x => x.rest.kg), list = VITALS.filter(([k]) => k !== 'kg' || withKg), r = data.rest, b = data.before?.rest, p = pick === null ? null : data.parts[pick];
+  if (vital === 'kg' && !withKg) vital = 'sleep';
+  return `<section class="card stack"><h2>${withKg ? 'Erholung und Gewicht' : 'Erholung'} im Schnitt</h2>${seg('vital', list, vital, 'Welcher Wert', withKg)}<div class="lkpis ${withKg ? 'four' : ''}">${list.map(([k, t]) => kpi(t, r[k], k, b?.[k])).join('')}</div><div class="chart"><p class="small ${p ? '' : 'soft'}">${p ? `<b>${partName(p)}: ${show(p.rest[vital], vital)}</b>` : `${{ sleep: 'Stunden Schlaf', hrv: 'HRV in ms', rhr: 'Schläge pro Minute', kg: 'Gewicht in kg' }[vital]}${data.unit === 'day' ? (vital === 'kg' ? ' je Tag' : ' je Nacht') : `, Schnitt ${PER[data.unit]}`}`}</p>${curve()}</div></section>`;
 }
 function table() {
   const used = LIST.filter(k => data.sports[k]), rows = data.parts.filter(p => p.from <= data.today);
@@ -125,27 +128,36 @@ function table() {
 function head() {
   const own = view.range === 'c', arrow = (to, label, cls) => `<button class="icon larrow ${cls}" data-l="go" data-v="${to || ''}" aria-label="${label}" ${to ? '' : 'disabled'}>${F.icon('back')}</button>`;
   return `<div class="lhead">${arrow(data?.prev, 'Zeitraum davor', '')}<div class="seg" role="group" aria-label="Zeitraum">${RANGES.map(([k, t, long]) => `<button data-l="range" data-v="${k}" aria-pressed="${k === view.range}" aria-label="${long}">${t}</button>`).join('')}<button data-l="custom" aria-pressed="${own}" aria-expanded="${custom}" aria-label="Eigener Zeitraum">${F.icon('cal')}</button></div>${arrow(data?.next, 'Zeitraum danach', 'fwd')}</div>
-    ${custom ? `<form id="lrange" class="box stack" novalidate><div class="pair"><label class="field">Von<input name="from" type="date" value="${view.from || data?.from || ''}" max="${F.today()}"></label><label class="field">Bis<input name="to" type="date" value="${view.to || data?.to || ''}" max="${F.today()}"></label></div>${F.ERR}<button class="btn main">Anzeigen</button></form>` : ''}`;
+    ${custom ? `<form id="lrange" class="card stack" novalidate><div class="pair"><label class="field">Von<input name="from" type="date" value="${view.from || data?.from || ''}" max="${F.today()}"></label><label class="field">Bis<input name="to" type="date" value="${view.to || data?.to || ''}" max="${F.today()}"></label></div>${F.ERR}<button class="btn main">Anzeigen</button></form>` : ''}`;
 }
+// Kopf, dann Training, Erholung, Tabelle und ältere Daten.
 function draw(focus = '') {
   const el = F.$('#longterm'); if (!el) return;
-  const open = el.querySelector('details')?.open; el.removeAttribute('aria-busy');
-  if (data.empty) { el.innerHTML = '<p class="soft">Noch keine Daten. Nach dem ersten Abruf von Garmin siehst du hier deinen Fortschritt.</p>'; return; }
-  el.innerHTML = `<p class="soft">${period(data.from, data.to, true)}</p>${head()}${data.since ? `<p class="banner info">Daten von Garmin gibt es erst ab ${day(data.since, true)}.</p>` : !data.first || data.first > data.to ? '<p class="banner info">Für diesen Zeitraum gibt es noch keine Daten von Garmin.</p>' : ''}${training()}${recovery()}${table()}<section class="box stack" id="lolder"></section>`;
+  const top = F.$('#ltop'), body = F.$('#lbody'); el.removeAttribute('aria-busy'); if (pick >= data.parts.length) pick = null;
+  if (data.empty) { body.innerHTML = F.balance(); top.innerHTML = '<p class="soft">Noch keine Daten. Nach dem ersten Abruf von Garmin siehst du hier deinen Fortschritt.</p>'; return; }
+  top.innerHTML = `<p class="soft">${period(data.from, data.to, true)}</p>${head()}${data.since ? `<p class="banner info">Daten gibt es erst ab ${day(data.since, true)}.</p>` : !data.first || data.first > data.to ? '<p class="banner info">Für diesen Zeitraum gibt es noch keine Daten von der Uhr.</p>' : ''}`;
+  body.innerHTML = `${training()}${recovery()}${F.balance()}<section class="card">${table()}</section><section class="card stack" id="lolder"></section>`;
   drawOlder(); poll();
-  if (open) el.querySelector('details').open = true;
+  body.querySelectorAll('details').forEach(d => { d.open = opened.has(d.firstChild.textContent); });
   if (focus) el.querySelector(focus)?.focus({ preventScroll: true });
 }
 const path = () => `/v1/progress?range=${view.range}${view.range === 'c' ? `&from=${view.from}&to=${view.to}` : view.end ? `&day=${view.end}` : ''}`;
-async function load(focus = '') {
-  const el = F.$('#longterm'), key = path(), my = ++turn; pick = null; all = false; el.setAttribute('aria-busy', 'true');
-  try { const known = seen.get(key), r = known || await F.api('GET', key); if (my !== turn || !el.isConnected) return; seen.set(key, r); data = r; if (!known && r.older.now >= (old?.now || 0)) old = r.older; draw(focus); }
-  catch (e) { if (my === turn && el.isConnected) { el.removeAttribute('aria-busy'); el.innerHTML = `<p class="soft">Der Fortschritt lässt sich gerade nicht laden. ${F.esc(e.message)}</p><button class="btn" data-l="again">Noch einmal versuchen</button>`; } }
+// quiet: im Hintergrund auffrischen, Auswahl und alte Anzeige bleiben.
+async function load(focus = '', quiet = false) {
+  const el = F.$('#longterm'), key = path(), my = ++turn; if (!el) return; if (!quiet) { pick = null; all = false; el.setAttribute('aria-busy', 'true'); }
+  try { const known = seen.get(key), r = known || await F.api('GET', key); if (my !== turn) return; seen.set(key, r); data = r; if (!known && r.older.now >= (old?.now || 0)) old = r.older; draw(focus); }
+  catch (e) {
+    if (my !== turn || !F.$('#longterm') || (quiet && data)) return;
+    F.$('#longterm').removeAttribute('aria-busy'); data = null; F.$('#lbody').innerHTML = F.balance();
+    F.$('#ltop').innerHTML = `<p class="soft">Der Fortschritt lässt sich gerade nicht laden. ${F.esc(e.message)}</p><button class="btn" data-l="again">Noch einmal versuchen</button>`;
+  }
 }
-export function open() {
-  data = null; old = null; year = ''; seen = new Map(); sport = ''; custom = false; view = { range: view.range === 'c' ? 'q' : view.range, end: '', from: '', to: '' };
-  F.openSheet('Fortschritt', '<div id="longterm" class="stack"><p class="soft">Wird geladen …</p></div>'); return load();
+// Nach jedem Neuzeichnen der App. Neu geladen wird nur, wenn die App neue Werte hat.
+export function mount() {
+  if (!F.$('#longterm')) return;
+  if (F.stamp() !== stamp) { stamp = F.stamp(); seen.clear(); if (data) draw(); load('', !!data); } else if (data) draw(); else load();
 }
+export function reset() { data = null; old = null; year = ''; stamp = 0; seen.clear(); sport = ''; custom = false; pick = null; turn++; view = { range: 'q', end: '', from: '', to: '' }; if (F.$('#longterm')) mount(); }
 const act = {
   older: v => older(v), year: v => { year = v; drawOlder(); F.$(`#lolder [data-v="${v}"]`)?.focus({ preventScroll: true }); },
   again: () => load(), all: () => { all = true; draw(); }, custom: () => { custom = !custom; draw('[data-l=custom]'); },
@@ -162,6 +174,7 @@ export function init(tools) {
     if ((Date.parse(to) - Date.parse(from)) / 864e5 > 730) { err.textContent = 'Bitte wähle höchstens zwei Jahre.'; return; }
     view = { range: 'c', end: '', from, to }; custom = false; load('[data-l=custom]');
   };
+  document.addEventListener('toggle', e => { if (e.target.closest?.('#lbody')) opened[e.target.open ? 'add' : 'delete'](e.target.firstChild.textContent); }, true);
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-l]'); if (b) { if (!b.disabled) act[b.dataset.l](b.dataset.v, b); return; }
     const svg = e.target.closest('[data-lchart]'); if (!svg) return;

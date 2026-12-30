@@ -16,6 +16,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/load.js` Belastungssteuerung: Grenze für heute, Rahmen der Woche, Wiedereinstieg, geplante Belastung schätzen, Einheiten kürzen
   - `src/analysis.js` Trainingsanalyse: geplant gegen trainiert, Wochenbilanz, Formverlauf, Gewohnheiten
   - `src/review.js` Wochenrückblick: diese und letzte Woche, Schnitt der Nächte, Sätze
+  - `src/imported.js` aus TrainingPeaks übernommene Daten prüfen und unter Garmin legen
   - `src/longterm.js` Fortschritt über Zeiträume: Training und Erholung, Vergleich mit dem Zeitraum davor
   - `src/library.js` Baukasten und Trainingsbibliothek: Einheiten prüfen, aus dem Kalender übernehmen
   - `src/strength.js` Krafttraining: Einstellungen prüfen, zusätzliche Angaben je Einheit, letzte Werte je Übung
@@ -23,14 +24,15 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
 - `app/builder.js`: Baukasten für eigene Einheiten und Bibliothek (Kalender, Ansicht „Bibliothek“), lädt wie `app/kraft/` im Hintergrund.
 - `app/areas.js` (seit 1.27): Seite „Trainingsbereiche“ unter „Mehr“, Vorlagen und Fenster zum Anlegen, lädt im Hintergrund.
-- `app/longterm.js` (seit 1.29): Fenster „Fortschritt“ (bis 1.29 „Langzeit“), lädt erst beim ersten Öffnen.
+- `app/tpimport.js` (seit 1.31): Übernahme aus TrainingPeaks, lädt erst beim ersten Öffnen.
+- `app/longterm.js` (seit 1.29): Reiter „Fortschritt“ in der Analyse (bis 1.30 ein Fenster), lädt erst beim ersten Öffnen.
 - `app/share.js` (seit 1.24, vom Nutzer nach dem Vorbild von Strava gewünscht): Bild einer Einheit zum Teilen, gezeichnet auf einem Canvas. Entsteht nur auf dem Gerät: Foto und Bild nie hochladen oder speichern. Strecke nur aus `GET /v1/unit`, also ohne Start, Ziel und private Orte, ohne Karte. Puls und Kalorien sind anfangs aus. Logo immer drauf. Seit 1.25.3 neue, freigegebene Sportlermotive auf dunklem Hintergrund (figures.js und athletes.png), abschaltbar. Die alten Zeichnungen bleiben entfernt. Fotos als `data:` laden, `blob:` sperrt die CSP. Das Bild muss vor dem Tipp fertig sein, sonst öffnet iOS das Teilen-Menü nicht.
 - `app/kraft/`: Krafttraining, ES-Module, laden gleich nach dem Start im Hintergrund. `kraft.js` Karten für Übersicht, Kalender, Analyse (Bereich Kraft) und „Mehr“ samt Trainingsbegleiter · `logic.js` reine Rechenregeln · `data.js`, `plan.js`, `anim.js`, `anims.js`, `musclemap.js`, `bilder/` aus der Athletik-App (nur Bildpfade geändert, Bilder verkleinert). Änderungen an Übungen möglichst in beiden Apps gleich halten.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben. Ausnahme `app/kraft/`: Übungsauswahl nach Regeln und Gewichtsvorschlag laufen auf dem Gerät, weil das Training ohne Netz gehen muss. Der Baukasten zeigt beim Bauen Summen und Watt zur Vorschau, gespeichert wird, was der Server rechnet.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `u:` Trainingsbibliothek, `e:` Anstrengung und Befinden je Einheit, `kraft` Einstellungen fürs Krafttraining (`level`, `equipment`, `weak`, `weakness`, `own`, `swaps`, `weights`, `tests`), `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert und beim Schwimmen je Tempo (`pace`), Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden, Kalorien und Bahnen (`pool`), `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `uebungen` von der KI vorgeschlagene und aufgenommene Übungen, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `m:` und `n:` aus TrainingPeaks, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `u:` Trainingsbibliothek, `e:` Anstrengung und Befinden je Einheit, `kraft` Einstellungen fürs Krafttraining (`level`, `equipment`, `weak`, `weakness`, `own`, `swaps`, `weights`, `tests`), `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert und beim Schwimmen je Tempo (`pace`), Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden, Kalorien und Bahnen (`pool`), `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `uebungen` von der KI vorgeschlagene und aufgenommene Übungen, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
@@ -123,7 +125,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Fehlt einer geplanten Einheit die Dauer, gibt es für die Sportart und die Summe keinen Vergleich. Jede Zeile hat einen Balken, ohne Plan oder Ziel grau und leer (vom Nutzer so gewünscht, 1.22.1). Ausgesetzte Einheiten zählen nicht. Rad ohne Plan zählt nach Fahrten und Wochenziel.
   - Nachtwerte: Schnitt ab 4 vollständigen Nächten. Schritte ohne heute.
   - Höchstens je zwei Sätze („Gut gelaufen“, „Darauf kannst du achten“). In Tapering, Wettkampf- und Erholungswochen keine Sätze zu 80:20 oder gekürzten Einheiten. Nie zum Nachholen auffordern.
-  - App: Wischen mit Scroll-Snap in einer Reihe mit `direction: rtl`, damit „Diese Woche“ ohne Zutun zuerst steht. Ohne `review` (älterer Server) zeigt sie die alte Karte.
+  - Seit 1.31 zeigt die App den Rückblick nicht mehr (Wunsch des Nutzers), `review` wird aber weiter geliefert, weil ältere Versionen der App es lesen.
 - Kraft (seit 1.14), Regeln der Athletik-App, alle Grenzen sind Annahmen. Geht nie an die KI.
   - Kein eigener Punkt in der Leiste (Entscheidung des Nutzers): Übersicht mit „Heute geplant“ und „Jetzt trainieren“ (nur Krafteinheit und Quick Session, kein „Planen“), Übungen im Fenster der geplanten Einheit, Auswertung unter Analyse, Bereich Kraft, Einstellungen unter „Mehr“.
   - KI-Coach (seit 1.16): Schickt die App `focus` mit (auch leer), plant die KI die Übungen der Krafteinheiten aus `app/kraft/data.js`. Ohne `focus` (ältere App) legt sie nur Tag und Dauer fest. Solche Übungen haben eine `id` (`isCoached`), Übungen aus KI-Plänen bis 1.13 nicht. Name, Bereich und Art der Angabe kommen immer aus der Datenbank, nie aus der Antwort.
@@ -166,15 +168,20 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
 - Koppeltraining ist Sportart `multi` mit `steps`. Rad und Laufen vom selben Tag erfüllen es zusammen.
 - Nach „Alles löschen“ steht `meta.paused`, bis `POST /v1/refetch` kommt.
 
-- Fortschritt (seit 1.29 als „Langzeit“, seit 1.30 so, vom Nutzer nach einem Bildschirmfoto gewünscht), Analyse, Bereich Woche: Woche, Monat, drei Monate, Jahr oder eigener Zeitraum (höchstens zwei Jahre), Pfeile zum Blättern, gestapelte Balken je Sportart nach Zeit, Belastung oder Distanz, Sportarten zum Antippen, darunter Erholung im Schnitt.
+- Fortschritt (seit 1.29 als „Langzeit“, seit 1.30 so, vom Nutzer nach einem Bildschirmfoto gewünscht), seit 1.31 erster Reiter der Analyse anstelle von „Woche“ (interner Schlüssel weiter `week`): Woche, Monat, drei Monate, Jahr oder eigener Zeitraum (höchstens zwei Jahre), Pfeile zum Blättern, gestapelte Balken je Sportart nach Zeit, Belastung oder Distanz, Sportarten zum Antippen, darunter Erholung im Schnitt.
   - `GET /v1/progress`, bei jedem Öffnen neu gerechnet, wird nirgends gespeichert und geht nie an die KI.
   - Verglichen wird mit dem Zeitraum davor, bei einem laufenden nur bis zum selben Tag, und nur, wenn es dafür schon Daten von Garmin gibt. Der erste Abruf reicht 120 Tage zurück.
   - Krafteinheiten werden nach 400 Tagen gelöscht: Reicht der Vergleich weiter zurück, fehlen dort Kraft und Summe. Belastung ist TRIMP wie in der Formkurve, ohne Schritte.
   - Ein Schnitt für Schlaf, HRV und Ruhepuls braucht 4 Nächte je Woche und 10 je Monat (Annahme), nur zum Teil gemessene zählen nicht. Veränderungen stehen ohne Farbe und ohne Urteil da.
-- Ältere Daten von Garmin (seit 1.30), unten im Fenster „Fortschritt“: nur auf Knopfdruck, höchstens drei volle Kalenderjahre zurück, dauerhaft gespeichert. Nur HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten, keine Originaldateien.
+- Ältere Daten von Garmin (seit 1.30), unten im Reiter „Fortschritt“: nur auf Knopfdruck, höchstens drei volle Kalenderjahre zurück, dauerhaft gespeichert. Nur HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten, keine Originaldateien.
   - `GET` und `POST /v1/older`, Stand unter `aelter`. Vier Wochen je Wecker, alle 20 Sekunden, von neu nach alt. Vorhandene Tage werden nie überschrieben. Bremst Garmin, geht es nach einer Stunde von selbst weiter, lehnt Garmin den Schlüssel ab, hält es an.
   - Ein Wecker für Originaldateien und ältere Daten: `loadFiles` und `loadOlder` geben zurück, wann es weitergeht, `alarm()` stellt den früheren Zeitpunkt.
   - „Alle Daten neu laden“ liest nur die letzten 120 Tage neu, ältere bleiben, wie sie sind.
+  - Darunter steht „Locker und intensiv“ (`weekCard` aus `app.js`), ohne Netz als Einziges.
+- Übernahme aus TrainingPeaks (seit 1.31), Mehr, Daten: `app/tpimport.js` liest `workouts.csv` und `metrics.csv` (auch im ZIP, mehrere Dateien) nur auf dem Gerät und schickt nur gezeigte Werte an `POST /v1/import`. Beschreibungen und Kommentare nie.
+  - Gespeichert unter `m:` (Körperwerte je Tag) und `n:` (Einheiten je Tag), getrennt von Garmin und getrennt löschbar. `overlay` in `src/imported.js`: Garmin und eigene Eingaben gewinnen, eine Einheit zählt nur, wenn es an dem Tag in der Sportart sonst keine gibt.
+  - Nur der Fortschritt liest sie. Erholung, Belastungssteuerung, Formkurve und KI nie.
+  - Der Aufbau der Dateien stammt aus öffentlichen Quellen, nicht aus einer Datei des Nutzers. Unbekannte Werte nennt die Vorschau, geraten wird nie.
 
 ## Noch nicht gebaut, Aufbau dafür offen halten
 Mitteilungen (Web-Push), 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, verschiebbare Kacheln.

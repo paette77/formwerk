@@ -13,12 +13,13 @@ import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
 import { ownZones } from './analysis.js';
+import { cleanImport, overlay } from './imported.js';
 import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.30.0';
+const VERSION = '1.31.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -308,6 +309,8 @@ export class Store {
     'GET /v1/progress': q => this.progress(q),
     'GET /v1/older': async () => { await this.filesSoon(); return json(await this.olderState()); },
     'POST /v1/older': (q, b) => this.setOlder(b),
+    'GET /v1/import': async () => json(await this.importState()),
+    'POST /v1/import': (q, b) => this.saveImport(b),
     'GET /v1/strength': async () => json({ logs: allLogs(Object.values(await this.listAll('s:')), await this.listAll('e:')) }),
     'PUT /v1/strength': async (q, b) => {
       await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now(), this.today()));
@@ -677,9 +680,33 @@ export class Store {
   async progress(q) {
     const today = this.today(), range = RANGES.includes(q.get('range')) ? q.get('range') : 'q', day = dateArg(q.get('day'), today), from = dateArg(q.get('from'), today), to = dateArg(q.get('to'), today);
     if (range === 'c' && (from > to || addDays(from, MAX_DAYS) <= to)) throw new BadRequest('Dieser Zeitraum ist nicht möglich.');
-    const span = spans({ range, day, from, to, today }), since = span.before.from, firstOf = async p => [...(await this.db.list({ prefix: p, limit: 1 })).keys()][0]?.slice(p.length);
-    const [days, acts, pulse, sess, hr, profile, ...starts] = await Promise.all([this.listAll('d:', since), this.listAll('a:', since), this.listAll('h:', since), this.listAll('s:'), this.db.get('hr'), this.db.get('profile'), firstOf('d:'), firstOf('a:')]);
-    return json({ older: await this.olderState(), ...progress({ days, acts: ownZones(acts, pulse, zones(profile?.perf, profile?.areas)), sessions: Object.values(sess), hr, first: starts.filter(Boolean).sort()[0] || null, today, tz: this.tz, range, span }) });
+    const span = spans({ range, day, from, to, today }), since = span.before.from;
+    const [days, acts, pulse, sess, hr, profile, weights, impDays, impActs, imp, d1, a1] = await Promise.all([this.listAll('d:', since), this.listAll('a:', since), this.listAll('h:', since), this.listAll('s:'), this.db.get('hr'), this.db.get('profile'), this.listAll('w:', since), this.listAll('m:', since), this.listAll('n:', since), this.importSpan(), this.edge('d:'), this.edge('a:')]);
+    const sessions = Object.values(sess), all = overlay({ days, acts: ownZones(acts, pulse, zones(profile?.perf, profile?.areas)), sessions, weights, impDays, impActs });
+    return json({ older: await this.olderState(), ...progress({ ...all, sessions, hr, first: [d1, a1].filter(Boolean).sort()[0] || null, imp, today, tz: this.tz, range, span }) });
+  }
+  // Erster oder letzter Tag unter einem Schlüssel.
+  async edge(prefix, reverse = false) { return [...(await this.db.list({ prefix, limit: 1, reverse })).keys()][0]?.slice(prefix.length); }
+
+  // ---------- Übernahme aus TrainingPeaks ----------
+  async importSpan() {
+    const [a, b, c, d] = await Promise.all([this.edge('m:'), this.edge('n:'), this.edge('m:', true), this.edge('n:', true)]), from = [a, b].filter(Boolean).sort()[0];
+    return from ? { from, to: [c, d].filter(Boolean).sort().at(-1), acts: b ? { from: b, to: d } : null } : null;
+  }
+  async importState() {
+    const [days, acts, span] = await Promise.all([this.listAll('m:'), this.listAll('n:'), this.importSpan()]);
+    return { days: Object.keys(days).length, acts: Object.values(acts).reduce((n, l) => n + l.length, 0), from: span?.from || null, to: span?.to || null };
+  }
+  async saveImport(b) {
+    if (b.remove === true) {
+      for (const p of ['m:', 'n:']) await this.deleteKeys(Object.keys(await this.listAll(p)).map(k => p + k));
+      return json(await this.importState());
+    }
+    const today = this.today(), { days, acts } = cleanImport(b, d => goodDate(d, today)), dates = Object.keys(days).sort(), old = dates.length ? await this.listAll('m:', dates[0]) : {}, put = {};
+    for (const d of dates) put['m:' + d] = { ...old[d], ...days[d] }; // Körperwerte können auf mehrere Dateien verteilt sein
+    for (const [d, l] of Object.entries(acts)) put['n:' + d] = l;
+    await this.putAll(put);
+    return json(await this.importState());
   }
 
   async saveSessions(b) {
@@ -1089,7 +1116,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
