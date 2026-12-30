@@ -87,23 +87,30 @@ export function fit(s, { dur = 0, adapt = null } = {}) {
 
 // ---------- Gewicht ----------
 // Doppelte Steigerung: erst alle Sätze mit der Ziel-Wiederholungszahl schaffen, dann bei Anstrengung bis 8 das Gewicht erhöhen.
-export function suggestion(it, last) {
+// hold: Die Empfehlung für heute rät von einer Steigerung ab.
+export function suggestion(it, last, hold = false) {
   const ex = byId[it.exId];
   if (it.time || it.act || ex.cat === 'mobility' || !last) return null;
   const reps = last.sets.map(x => x.reps || 0), all = last.sets.length >= it.sets && reps.every(r => r >= it.reps), missed = reps.some(r => r <= it.reps - 3);
   const easy = last.rpe !== null && last.rpe !== undefined && last.rpe <= 8, felt = last.rpe ? `, Anstrengung ${last.rpe} von 10` : '';
   const most = `${last.sets.length} × ${Math.min(...reps)}${reps.some(r => r !== reps[0]) ? ' oder mehr' : ''}`;
-  if (!WEIGHTED.has(ex.eq)) return all && easy ? { text: `Letztes Mal alles geschafft${felt}. Führe die Übung heute langsamer aus oder tausche sie gegen eine schwerere.` } : null;
-  const w = Math.max(0, ...last.sets.map(x => x.kg || 0)), step = STEP_UP[ex.eq], before = `Letztes Mal ${most} mit ${kg(w)}${felt}.`;
+  if (!WEIGHTED.has(ex.eq)) return all && easy && !hold ? { text: `Letztes Mal alles geschafft${felt}. Führe die Übung heute langsamer aus oder tausche sie gegen eine schwerere.` } : null;
+  const w = Math.max(0, ...last.sets.map(x => x.kg || 0)), most1 = Math.max(...reps), step = STEP_UP[ex.eq], before = `Letztes Mal ${most} mit ${kg(w)}${felt}.`;
   if (!w) return { weight: 0, text: `Letztes Mal ${most} ohne Gewicht${felt}. Beginne mit einem leichten Gewicht.` };
+  // Alle Sätze weit unter dem Ziel, zum Beispiel nach einem Wechsel von schweren Fünfern auf zwölf Wiederholungen: Gewicht nach Epley schätzen, abgerundet, mindestens eine Stufe leichter.
+  if (missed && most1 > 0 && most1 <= it.reps - 3 && w > step) {
+    const less = Math.max(step, Math.min(w - step, Math.floor(w * (1 + most1 / 30) / (1 + it.reps / 30) / step) * step));
+    return { weight: less, text: `${before} Für ${it.reps} Wiederholungen brauchst du weniger. Vorschlag heute, geschätzt: ${kg(less)}.` };
+  }
+  if (all && easy && hold) return { weight: w, text: `${before} Heute nicht steigern: Bleib bei diesem Gewicht.` };
   if (all && easy) return { weight: w + step, text: `${before} Vorschlag heute: ${kg(w + step)}.` };
   if (all) return { weight: w, text: `${before} Alles geschafft${last.rpe ? ', aber anstrengend' : ''}: Bleib bei diesem Gewicht.` };
   if (missed && w > step) return { weight: w - step, text: `${before} Das war deutlich unter ${it.reps} Wiederholungen. Vorschlag heute: ${kg(w - step)}.` };
   return { weight: w, text: `${before} Bleib bei diesem Gewicht, bis alle Sätze mit ${it.reps} Wiederholungen klappen.` };
 }
 // Von Hand eingetragen gilt bis zum nächsten Training mit dieser Übung, danach zählt wieder der Vorschlag.
-export function planned(it, last, weights = {}) {
-  const ex = byId[it.exId], tip = suggestion(it, last), own = weights[it.exId];
+export function planned(it, last, weights = {}, hold = false) {
+  const ex = byId[it.exId], tip = suggestion(it, last, hold), own = weights[it.exId];
   if (!WEIGHTED.has(ex.eq) || it.time) return { weight: null, text: tip?.text || '' };
   if (own && !(last && last.at > own.at)) return { weight: own.kg, own: true, text: `Dein eingetragenes Gewicht: ${kg(own.kg)}.${tip && tip.weight !== own.kg ? ` ${tip.text}` : ''}` };
   const w = last ? Math.max(0, ...last.sets.map(x => x.kg || 0)) : null;

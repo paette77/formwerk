@@ -27,7 +27,9 @@ function lastOf(exId) {
 }
 const me = () => athlete({ setup: setup(), season: F.S.data.season, today: F.isoToday(), perWeek: F.S.data.settings?.strengthGoal, experience: F.S.data.profile?.body?.strength });
 const weakKeys = () => weakSpots(me()).map(w => w.key); // aus den Angaben und den Athletik-Tests
-const tipFor = it => planned(it, lastOf(it.exId), setup()?.weights);
+// Heute nicht steigern: alles außer „Kraft voll“, dazu Alkohol gestern. Gilt nur für Training von heute, nicht für die Vorschau späterer Tage.
+const steady = () => { const d = F.S.data, r = d?.recommendation; return !!r && d.today === F.isoToday() && (!!wo || !!ctx?.now) && (['light', 'return', 'pause'].includes(r.level) || !!d.checkin?.alc); };
+const tipFor = it => planned(it, lastOf(it.exId), setup()?.weights, steady());
 
 let sending = null;
 // Schickt alles Offene. Was der Server nicht annimmt, bleibt auf dem Gerät und wird gezeigt.
@@ -106,7 +108,7 @@ function spontaneous(key) {
   if (plan?.date === today) { const p = F.findPlan(plan.id); if (p) return F.unitSheet(p); }
   const w = weekOf(me(), today), done = doneKeys(logs(), today), next = w.sessions.find(s => !done.has(s.key));
   const s = w.sessions.find(x => x.key === key) || (plan && assigned(today).of[plan.id]) || next || w.sessions[0];
-  ctx = { s, plan, open: () => spontaneous(s.key) };
+  ctx = { s, plan, now: true, open: () => spontaneous(s.key) };
   F.openSheet('Krafteinheit', `${w.sessions.length > 1 ? `<div class="seg" role="group" aria-label="Einheit">${w.sessions.map(x => `<button data-k="choose" data-key="${x.key}" aria-pressed="${x.key === s.key}">Einheit ${x.key}${done.has(x.key) ? ' ✓' : ''}</button>`).join('')}</div>` : ''}
     ${next ? '' : '<p>Alle Krafteinheiten dieser Woche sind geschafft.</p>'}${advice()}${listBox(s)}${NOTE}
     <div class="foot">${pending() ? '<p>Du hast noch ein angefangenes Training. Setze es in der Übersicht fort oder verwirf es zuerst.</p>' : plan
@@ -120,7 +122,7 @@ export function planBox(el, p) {
   const today = F.isoToday(), s = assigned(p.date).of[p.id];
   if (!s) { el.innerHTML = '<p class="soft small">Dieses Training ist gespeichert und wartet auf Netz.</p>'; return; }
   const now = mondayOf(p.date) === mondayOf(today);
-  ctx = { s, plan: p, open: () => { const q = F.findPlan(p.id); if (q) F.unitSheet(q); } };
+  ctx = { s, plan: p, now: p.date === today, open: () => { const q = F.findPlan(p.id); if (q) F.unitSheet(q); } };
   el.innerHTML = `<p class="soft small">${p.own && s.coach ? 'Diese Übungen hast du selbst zusammengestellt. Das Gewicht schlägt die App vor.' : s.coach ? 'Die Übungen hat der KI-Coach ausgewählt. Das Gewicht schlägt die App vor.' : 'Der Kalender legt Tag und Dauer fest. Die Übungen kommen aus den Regeln deiner Athletik-App.'}</p>${s.items.length ? '' : '<p>Die Übungen dieser Einheit gibt es nicht mehr. Starte stattdessen eine Krafteinheit in der Übersicht.</p>'}${p.date === today ? advice() : ''}${listBox(s)}${now || s.coach ? '' : '<p class="soft small">Vorschau: Getauschte Übungen und Gewichte können sich bis dahin noch ändern.</p>'}${NOTE}
     ${!now || !s.items.length ? '' : pending() ? '<p>Du hast noch ein angefangenes Training. Setze es in der Übersicht fort oder verwirf es zuerst.</p>' : `<div class="foot"><button type="button" class="btn main" data-k="start" data-replace="1">${p.date === today ? 'Training starten' : 'Heute schon trainieren'}</button></div>`}`;
 }

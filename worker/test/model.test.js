@@ -118,7 +118,8 @@ test('nicht getragen / nicht erkannt, geschätzt', () => {
   const c = rec({ syncedUntil: at, noMeasureMin: 400 }, 20, { [T]: { sleepEst: { h: 8, q: 'gut' } } });
   eq(c.score, r(0.6 * a.score + 0.4 * (65 + 31.5)));
 });
-test('Teilnacht: Schlaf zählt nicht', () => { const x = rec(night(60, 52, 4, 80, { noMeasureMin: 120 })); eq(x.partial, true); eq(x.parts.length, 2); eq(x.score, 72); });
+test('Teilnacht: Schlaf zählt nicht', () => { const x = rec(night(60, 52, 4, 80, { noMeasureMin: 120 })); eq(x.partial, true); eq(x.parts.length, 2); eq(x.score, 72); assert.match(x.text, /zählt heute nicht mit/);
+  const own = rec(night(60, 52, 4, 80, { noMeasureMin: 120 }), 20, { [T]: { sleepEst: { h: 7.5, q: 'gut' } } }); eq(own.parts.length, 3); assert.match(own.text, /deine eigene Angabe/); assert.doesNotMatch(own.text, /nicht mit/); });
 test('Schlafbedarf begrenzt', () => {
   const d = {}; for (let i = 1; i <= 6; i++) d[M.addDays(T, -i)] = night(60, 50, 5);
   eq(M.baseline(d, T).need, 7 * H); delete d[M.addDays(T, -1)]; delete d[M.addDays(T, -2)]; eq(M.baseline(d, T).need, 8 * H);
@@ -127,6 +128,14 @@ test('Schlafbedarf begrenzt', () => {
 const groups = M.muscleGroups(M.muscleFatigue({ tz: TZ, now: 0 }), null);
 const R = o => M.recommend({ rec: { color: 'green' }, groups, sleepShare: 1, daysSinceStrength: 3, hoursSinceStrength: 72, week: { done: 0, goal: 2 }, ...o });
 const yellow = { color: 'yellow' }, red = { color: 'red' };
+test('Kraft-Empfehlung folgt den Anzeichen und dem Wettkampf', () => {
+  eq(R({ signLevel: 1 }).title, 'Kraft voll'); eq(R({ signLevel: 2 }).title, 'Kraft leicht'); assert.match(R({ signLevel: 2 }).text, /zwei Anzeichen/); eq(R({ signLevel: 3 }).level, 'pause');
+  eq(R({ signLevel: 2, check: { feel: 3, sore: {}, pain: {} } }).level, 'light'); eq(R({ signLevel: 2, daysSinceStrength: 12 }).level, 'return');
+  assert.doesNotMatch(R({ signLevel: 2, check: { health: 'weak', sore: {}, pain: {} } }).text, /zwei Anzeichen/);
+  eq(R({ raceIn: 5 }).level, 'full'); eq(R({ raceIn: 4 }).level, 'pause'); assert.match(R({ raceIn: 1 }).text, /morgen/); assert.match(R({ raceIn: 0 }).text, /Heute ist dein Wettkampf/); eq(R({ raceIn: null }).level, 'full');
+  const of = prio => M.buildSummary({ races: [{ id: 'r', name: 'x', date: M.addDays(T, 2), type: 'sprint', prio }], now: M.localToUtc(T, '09:00', TZ), tz: TZ }).recommendation.title;
+  eq(of('A'), 'Pause vor dem Wettkampf'); eq(of('B'), 'Pause vor dem Wettkampf'); assert.notEqual(of('C'), 'Pause vor dem Wettkampf');
+});
 test('Ring Erholung sinkt mit der Body Battery', () => {
   const r = { status: 'ok', score: 90 }, f = (day, x = r) => M.recoveryNow(x, day);
   assert.deepEqual(f({ bbHigh: 80, bbNow: 40, syncedUntil: 5 }), { score: 45, color: 'yellow', battery: 40, high: 80, at: 5 });
@@ -313,9 +322,11 @@ test('Eigene Trainingsbereiche', () => {
 });
 test('Formkurve', () => {
   const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);
-  eq(c.length, 90); eq(c.at(-1).date, T); eq(c.at(-1).fatigue, 100); eq(c.at(-1).fitness, 99); eq(c.at(-1).form, -1);
+  eq(c.length, 90); eq(c.at(-1).date, T); eq(c.at(-1).fatigue, 100); eq(c.at(-1).fitness, 100); eq(c.at(-1).form, 0);
   const d = M.formCurve(x => (x === first ? 420 : 0), M.addDays(first, 1), first);
-  assert.deepEqual(d.map(x => [x.fitness, x.fatigue, x.form, x.early]), [[10, 60, 0, true], [10, 51, -50, true]]);
+  assert.deepEqual(d.map(x => [x.fitness, x.fatigue, x.form, x.early]), [[215, 240, 0, true], [210, 206, -25, true]]); // Start beim Schnitt 210
+  const same = M.formCurve(() => 100, T, M.addDays(T, -124)); assert.ok(same.every(x => x.fitness === 100 && x.fatigue === 100 && x.form === 0)); // gleiches Training, gleiche Fitness
+  eq(M.formCurve(() => 60, T, T)[0].fitness, 60);
   assert.deepEqual(M.formCurve(() => 1, T, undefined), []);
 });
 
@@ -725,6 +736,8 @@ test('Kraft: Dauer aus dem Kalender', () => {
 test('Kraft: Gewicht', () => {
   const it = { exId: 'goblet', sets: 3, reps: 8 }, last = (reps, kg, rpe, at = 100) => ({ at, rpe, sets: reps.map(r => ({ reps: r, kg })) }), w = (...a) => K.suggestion(it, last(...a)).weight;
   eq(w([8, 8, 8], 20, 7), 22); eq(w([8, 8, 8], 20, 9), 20); eq(w([8, 8, 8], 20, null), 20); eq(w([8, 7, 6], 20, 7), 20); eq(w([8, 6, 5], 20, 9), 18); eq(w([8, 8], 20, 6), 20); eq(w([8, 8, 8], 0, 6), 0); eq(K.suggestion(it, null), null);
+  eq(K.suggestion(it, last([8, 8, 8], 20, 7), true).weight, 20); eq(K.suggestion(it, last([8, 6, 5], 20, 9), true).weight, 18); eq(K.planned(it, last([8, 8, 8], 20, 7), {}, true).weight, 20); // heute nicht steigern
+  const many = { exId: 'leg_press', sets: 3, reps: 12 }; eq(K.suggestion(many, last([5, 5, 5], 60, 7)).weight, 50); eq(K.suggestion(many, last([9, 9, 9], 60, 9)).weight, 55); eq(K.suggestion(many, last([12, 9, 9], 60, 9)).weight, 57.5); eq(K.suggestion(many, last([5, 5, 5], 5, 9)).weight, 2.5);
   eq(K.suggestion({ exId: 'leg_press', sets: 1, reps: 8 }, last([8], 50, 8)).weight, 52.5); eq(K.suggestion({ exId: 'plank', sets: 3, time: 30 }, last([0], 0, 5)), null);
   eq(K.planned(it, last([8, 8, 8], 20, 7), { goblet: { kg: 30, at: 200 } }).weight, 30); eq(K.planned(it, last([8, 8, 8], 20, 7), { goblet: { kg: 30, at: 50 } }).weight, 22); eq(K.planned(it, null).weight, null); eq(K.planned({ exId: 'pushup', sets: 3, reps: 8 }, last([8, 8, 8], 0, 6)).weight, null);
   eq(K.parseNum('22,5'), 22.5); eq(K.parseNum('-3'), 0); eq(K.parseNum('x'), 0);

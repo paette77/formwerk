@@ -9,6 +9,8 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { activity, fakeAI, fitZip, loop, PASSWORD, poolSwim, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
+import { EXERCISES } from '../../app/kraft/data.js';
+import { WEIGHTED } from '../../app/kraft/logic.js';
 
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
 const APP = fileURLToPath(new URL('../../app/', import.meta.url));
@@ -507,6 +509,20 @@ for (const [name, [opts, expected]] of Object.entries(states)) for (const theme 
   await step(name, () => has(page, expected)); await inspect(page, `zustand-${name}-${theme}`);
   await go(page, 'home'); await page.click('.gauge[data-act=sleep]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-schlaf`); await page.click('#sheet [data-act=close]');
   if (name === 'schluessel-abgelaufen') { await page.click('[data-act=keyhelp]'); await page.waitForTimeout(320); await inspect(page, `zustand-${name}-${theme}-hilfe`); }
+  await page.context().close();
+}
+
+// Teilnacht im Fenster „Schlaf“: ohne eigene Angabe kein Vergleich mit dem Ziel, mit Angabe zählt sie. Dazu: heute nicht steigern gilt auch fürs Gewicht.
+if (mine()) {
+  const s = await normal(states.teilnacht[0]), page = await open(s, { width: 375, theme: 'dark' }), sheet = () => page.innerText('#sheet'), look = async () => { await page.goto(HOME); await settle(page); await go(page, 'home'); await page.click('.gauge[data-act=sleep]'); await page.waitForTimeout(320); };
+  const check = extra => s.call('POST', '/v1/checkin', { date: T, scales: { energy: 4, sleep: 4, muscles: 4, calm: 4, drive: 4 }, sore: {}, pain: {}, past: 2, yesterday: [], alc: false, health: 'ok', note: '', sleepEst: null, ...extra });
+  await look(); await step('Teilnacht ohne Angabe', async () => { const t = await sheet(); assert.match(t, /Der Schlaf zählt heute nicht mit/); assert.doesNotMatch(t, /unter 8 Stunden|Ziel erreicht/); });
+  await check({ sleepEst: { h: 6, q: 'okay' } }); await look(); await step('Teilnacht mit Angabe', async () => { const t = await sheet(); assert.match(t, /zählt deine eigene Angabe/); assert.match(t, /2:00 h unter 8 Stunden\. Gerechnet mit deiner eigenen Angabe/); assert.doesNotMatch(t, /nicht mit\./); }); await inspect(page, 'teilnacht-angabe');
+  const heavy = EXERCISES.filter(e => WEIGHTED.has(e.eq) && e.type !== 'time'), at = Date.parse(addDays(T, -4) + 'T17:00:00Z');
+  await s.call('PUT', '/v1/strength', { level: 3, equipment: ['gym', 'kh', 'stange', 'band'] });
+  for (let i = 0; i < heavy.length; i += 10) await s.post('/v1/sessions', { sessions: [{ id: `viel-${i}`, date: addDays(T, -4), start: at + i * 1e3, end: at + 36e5 + i * 1e3, name: 'Viel', sig: '1', rpe: 6, exercises: heavy.slice(i, i + 10).map(e => ({ id: e.id, name: e.name, muscles: { primary: [], secondary: [] }, sets: Array.from({ length: 5 }, () => ({ reps: 15, kg: 20 })) })) }] });
+  const weight = async () => { await page.goto(HOME); await settle(page); await go(page, 'home'); await page.click('[data-kraft=session]'); await page.waitForSelector('#sheet .exrow'); await page.waitForTimeout(300); await page.locator('.exrow[data-list=plan]', { hasText: ' kg' }).first().click(); await page.waitForSelector('#kweight'); return sheet(); };
+  await check({ sleepEst: { h: 8, q: 'gut' }, alc: true }); await step('heute nicht steigern', async () => { const t = await weight(); assert.match(t, /Heute nicht steigern: Bleib bei diesem Gewicht/); assert.doesNotMatch(t, /Vorschlag heute/); assert.equal(await page.inputValue('#kweight [name=kg]'), '20'); }); await inspect(page, 'nicht-steigern');
   await page.context().close();
 }
 

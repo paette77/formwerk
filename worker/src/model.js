@@ -182,7 +182,7 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
   }
   out.provisional = base.nights < 14;
   if (m.score !== null) {
-    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: [m.partial && 'Die Uhr hat nur einen Teil der Nacht gemessen. Der Schlaf zählt heute nicht mit.', m.onlyHrv && 'Von deinen Nachtwerten ist nur die HRV auffällig. Das allein macht den Wert vom Morgen nicht rot.'].filter(Boolean).join(' ') };
+    return { ...out, score: m.score, color: colorOf(m.score), title: { green: 'Gut erholt', yellow: 'Teilweise erholt', red: 'Wenig erholt' }[colorOf(m.score)], text: [m.partial && `Die Uhr hat nur einen Teil der Nacht gemessen. ${checks[date]?.sleepEst ? 'Beim Schlaf zählt deshalb deine eigene Angabe.' : 'Der Schlaf zählt heute nicht mit.'}`, m.onlyHrv && 'Von deinen Nachtwerten ist nur die HRV auffällig. Das allein macht den Wert vom Morgen nicht rot.'].filter(Boolean).join(' ') };
   }
   if (!out.missing) return { ...out, status: 'insufficient', title: 'Zu wenig gemessen', text: 'Für heute fehlen HRV und Ruhepuls.' };
   if (out.missing === 'notSynced') return { ...out, status: 'waiting', title: 'Warte auf die Nacht', text: 'Öffne kurz Garmin Connect, damit die Uhr ihre Daten überträgt.' };
@@ -299,11 +299,12 @@ export function loadRatio(trimpOf, date, firstDate) {
 }
 
 // Formkurve: Fitness = gleitendes Mittel der Tagesbelastung über 42 Tage, Ermüdung über 7 Tage.
-// Beide starten bei null: Die ersten Wochen nach dem ersten Datentag sind deshalb noch zu niedrig.
+// Beide starten beim Schnitt der ersten 28 Tage (seit 1.33.1, Annahme). Von null aus stiege die Fitness monatelang, auch wenn sich am Training nichts ändert.
 export function formCurve(trimpOf, today, firstDate, show = 90) {
   if (!firstDate || firstDate > today) return [];
   const out = [];
-  let fit = 0, tired = 0;
+  const first = Math.min(28, diffDays(today, firstDate) + 1);
+  let fit = mean(Array.from({ length: first }, (_, i) => trimpOf(addDays(firstDate, i)))), tired = fit;
   for (let date = firstDate; date <= today; date = addDays(date, 1)) {
     const load = trimpOf(date), form = fit - tired; // Frische zählt den Stand vom Vorabend
     fit += (load - fit) / 42;
@@ -451,8 +452,10 @@ export function sleepRing({ day, base, est = null }) {
 }
 
 // ---------- Empfehlung ----------
+const RACE_REST = 4; // Tage vor einem A- oder B-Wettkampf ohne Krafttraining (seit 1.33.1, Annahme, passend zur Tapering-Phase in plan.js)
+// signLevel: Stufe aus den Anzeichen für schlechte Erholung (adapt.js). raceIn: Tage bis zum nächsten A- oder B-Wettkampf.
 export function recommend(x) {
-  const { check = null, rec, groups, strained = groups, sleepShare, prevShares = [], strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week } = x;
+  const { check = null, rec, groups, strained = groups, sleepShare, prevShares = [], strengthToday, hoursSinceStrength, daysSinceStrength, recentPain = [], week, signLevel = 0, raceIn = null } = x;
   const notes = [];
   const good = groups.filter(g => g.state === 'ready' && g.pain < 2).map(g => g.label);
   const tired = groups.filter(g => g.state === 'tired').map(g => g.label);
@@ -462,7 +465,9 @@ export function recommend(x) {
   if (check?.sick) return done('pause', 'Krank – Pause', 'Heute kein Training. Erst wieder anfangen, wenn du dich gesund fühlst.');
   if (Math.max(0, ...Object.values(check?.pain || {})) >= 4) return done('pause', 'Pause', 'Bei starken Schmerzen heute nicht trainieren.');
   if (strengthToday) return done('done', 'Kraft erledigt', 'Für heute reicht es. Jetzt zählt die Erholung.');
-  if (rec.color === 'red') return done('pause', 'Pause', 'Dein Körper ist noch nicht erholt. Ein Spaziergang ist in Ordnung.');
+  if (rec.color === 'red') return done('pause', 'Pause', 'Dein Körper ist noch nicht erholt. Lass das Krafttraining heute aus.');
+  if (raceIn !== null && raceIn <= RACE_REST) return done('pause', 'Pause vor dem Wettkampf', raceIn ? `Dein Wettkampf ist ${raceIn === 1 ? 'morgen' : `in ${raceIn} Tagen`}. Krafttraining macht jetzt nur noch müde.` : 'Heute ist dein Wettkampf.');
+  if (signLevel >= 3) return done('pause', 'Pause', 'Heute gibt es mehrere Anzeichen für schlechte Erholung.');
 
   let level = rec.color ? (rec.color === 'green' ? 'full' : 'light') : (isNum(sleepShare) && sleepShare >= 0.8 ? 'full' : 'light');
   const lower = () => { level = level === 'full' ? 'light' : 'pause'; };
@@ -483,13 +488,14 @@ export function recommend(x) {
     if (check?.feel === 3 && level === 'light') level = 'full';
     if (check?.feel === 1 && level === 'full') level = 'light';
   }
+  if (signLevel === 2 && level === 'full') { level = 'light'; if (check?.health !== 'weak') reasons.push('zwei Anzeichen für schlechte Erholung'); }
   if (check?.health === 'weak') { if (level === 'full') level = 'light'; notes.push('Du bist leicht angeschlagen: heute lieber weniger.'); }
   if (check?.alc) notes.push('Alkohol gestern: heute nicht steigern.');
   if (check?.stress) notes.push('Viel Stress: Pausen zwischen den Sätzen ruhig länger machen.');
   if (comeback) return done('return', 'Wiedereinstieg', 'Die letzte Krafteinheit ist länger her. Mach etwa zwei Drittel der Sätze.');
   if (level === 'pause') return done('pause', 'Pause', `Heute besser kein Krafttraining.${why}`);
   if (level === 'full') return done('full', 'Kraft voll', check?.alc ? 'Trainiere wie geplant, aber ohne zu steigern.' : 'Trainiere wie geplant. Steigern ist erlaubt.');
-  return done('light', 'Kraft leicht', `Sätze wie geplant, aber nicht steigern.${why}`);
+  return done('light', 'Kraft leicht', `Sätze wie geplant, aber nicht steigern.${reasons.length ? ` Grund: ${reasons.join(' und ')}.` : ''}`);
 }
 
 // ---------- Gewicht ----------
@@ -744,11 +750,12 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
   for (let i = 0; i < 5; i++) recentPain.push(Math.max(0, ...Object.values(checks[addDays(today, -i)]?.pain || {})));
   const daysSince = strength.length ? diffDays(today, strength[0].date) : (firstDate ? diffDays(today, firstDate) : 0);
 
+  const signs = badSigns({ days, checks, today, share }), nextRace = races.filter(r => r.date >= today && prioOf(r) !== 'C').map(r => r.date).sort()[0];
   const recommendation = recommend({
     check, rec, groups, strained, sleepShare: share(today), prevShares: [share(addDays(today, -1)), share(addDays(today, -2))],
     strengthToday: strengthDates.has(today),
     hoursSinceStrength: strength.length ? (now - strength[0].end) / 3600000 : null,
-    daysSinceStrength: daysSince, recentPain, week: week.strength,
+    daysSinceStrength: daysSince, recentPain, week: week.strength, signLevel: levelOf(signs, check), raceIn: nextRace ? diffDays(nextRace, today) : null,
   });
 
   const history = [];
@@ -777,7 +784,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     return hasSleep(d) && !isPartialNight(d, baseline(days, date, checks)) ? { sleep: d.sleep.total, hrv: d.hrv ?? null, rhr: d.rhr ?? null } : null;
   };
   // Belastungssteuerung: Grenze für heute und Rahmen für die nächsten Tage.
-  const signs = badSigns({ days, checks, today, share }), estimate = estimator({ acts, hr, cal, today });
+  const estimate = estimator({ acts, hr, cal, today });
   const openIds = new Set(cal.flatMap(w => w.days).filter(d => d.date >= today).flatMap(d => d.planned).filter(p => !p.off).map(p => p.id)), open = plans.filter(p => openIds.has(p.id));
   const everyday = d => stepsTrimp(days[d]?.steps), sick = [1, 2].some(i => checks[addDays(today, -i)]?.sick);
   const steer = guide({ trimpOf, everyday, today, firstDate, level: levelOf(signs, check), race: races.some(r => r.date === today), open: open.filter(p => p.date === today), plans: open, races, acts, estimate, sick, color: rec.color });
