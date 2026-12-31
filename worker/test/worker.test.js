@@ -788,6 +788,18 @@ await test('Wettkampf: Laufen, Rennrad, Gravel', async () => {
   let x = first(await post({ type: 'gravel_long', km: 160, goal: { total: 21600 } })); assert.deepEqual([x.peak, x.km, x.pace.ride.kmh, x.pace.run], [11, 160, 26.7, null]);
   x = first(await post({ id: x.id, type: 'gravel_long' })); eq(x.km, 160); x = first(await post({ id: x.id, type: 'run_half', goal: { total: 6330 } })); eq(x.km, undefined); eq(x.pace.run.perKm, 300); eq((await post({ type: 'run_other', km: 5000 })).status, 400);
 });
+await test('Ältere Wochen für den Endloskalender', async () => {
+  const s = setup(), day = addDays(T, -200), get = async before => (await s.get('/v1/weeks?before=' + before)); await s.get('/v1/summary');
+  for (const [d, id] of [[day, 501], [addDays(day, -100), 502]]) await s.storage.put('a:' + d, [activity(id, d, '07:00', 'running', 40)].map(a => ({ id: String(id), date: d, time: '07:00', type: 'running', name: 'Alter Lauf', dur: 2400, dist: 8000, avgHr: 130, zones: [0, 2400, 0, 0, 0] })));
+  await s.storage.put('n:' + addDays(day, 1), [{ id: 'tp1', date: addDays(day, 1), time: '', type: 'road_biking', name: 'Übernommen', dur: 3600, dist: 0, avgHr: null, zones: [0, 0, 0, 0, 0] }]); await s.storage.put('p:alt', { id: 'alt', date: day, sport: 'run', name: 'Alter Plan', dur: 2400, dist: 0, created: 1 });
+  for (const bad of ['', 'x', addDays('2026-03-09', 1), '2027-03-01']) eq((await get(bad)).status, 400);
+  let before = (await s.get('/v1/summary')).data.calendar[0].monday, all = [], n = 0, r;
+  do { r = await get(before); eq(r.status, 200); all = [...r.data.weeks, ...all]; before = addDays(before, -56); } while (r.data.more && ++n < 20);
+  eq(n < 20, true); const days = all.flatMap(w => w.days); days.forEach((d, i) => { if (i) eq(d.date, addDays(days[i - 1].date, 1)); }); // lückenlos
+  const units = days.flatMap(d => d.units.map(u => u.name)); assert.deepEqual(units, ['Alter Lauf', 'Alter Lauf', 'Übernommen']); eq(all[0].days.some(d => d.date === addDays(day, -100)), true);
+  eq(days.find(d => d.date === day).units[0].plan.name, 'Alter Plan'); eq((await s.get('/v1/summary')).data.status.planTo, addDays('2026-03-09', 370));
+  eq((await s.post('/v1/plan', { date: addDays(T, 300), sport: 'run', name: 'Weit weg', dur: 1800 })).status, 200); eq((await setup().get('/v1/weeks?before=2026-03-09')).data.more, false);
+});
 await test('Mitteilungen: Verschlüsselung wie im Beispiel von RFC 8291, Absender', async () => {
   const pub = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8', raw = Push.unb64(pub), jwk = { kty: 'EC', crv: 'P-256', x: Push.b64(raw.slice(1, 33)), y: Push.b64(raw.slice(33)), d: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw' }, EC = { name: 'ECDH', namedCurve: 'P-256' };
   const pair = { publicKey: await crypto.subtle.importKey('raw', raw, EC, true, []), privateKey: await crypto.subtle.importKey('jwk', jwk, EC, false, ['deriveBits']) };
@@ -862,7 +874,7 @@ await test('Planen: anlegen, verschieben, löschen', async () => {
   const found = () => r.data.summary.calendar.flatMap(w => w.days.flatMap(d => d.planned));
   const [p] = found(); assert.deepEqual([p.date, p.name, p.dur, p.dist, 'fremd' in p], [later, 'Dauerlauf', 2700, 8000, false]);
   r = await s.post('/v1/plan', { ...p, date: addDays(T, 5) }); assert.deepEqual(found().map(x => [x.id, x.date]), [[p.id, addDays(T, 5)]]);
-  for (const bad of [{ ...body, sport: 'golf' }, { ...body, date: addDays(T, 120) }, { ...body, date: 'x' }, { ...body, id: 'gibtsnicht' }]) eq((await s.post('/v1/plan', bad)).status, 400);
+  for (const bad of [{ ...body, sport: 'golf' }, { ...body, date: addDays(T, 380) }, { ...body, date: 'x' }, { ...body, id: 'gibtsnicht' }]) eq((await s.post('/v1/plan', bad)).status, 400);
   eq((await s.get('/v1/export')).data.plans.length, 1);
   r = await s.post('/v1/plan', { delete: p.id }); eq(found().length, 0); eq((await s.get('/v1/export')).data.plans.length, 0);
 });

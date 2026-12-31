@@ -61,7 +61,7 @@ const icon = n => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICON
 
 // ---------- Zustand ----------
 const S = {
-  url: OWN ? location.origin : mem.get('url'), pass: OWN ? null : mem.get('pass'), login: OWN && mem.get('login') === '1', note: '', data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', week: 0, calMode: 'week', range: 30,
+  url: OWN ? location.origin : mem.get('url'), pass: OWN ? null : mem.get('pass'), login: OWN && mem.get('login') === '1', note: '', data: null, tab: matchMedia('(min-width: 900px)').matches ? 'cal' : 'home', calMode: 'week', range: 30,
   loading: false, offline: false, auth: true, problem: null, run: 0,
 };
 try { S.data = JSON.parse(mem.get('last')); } catch { S.data = null; }
@@ -127,7 +127,7 @@ async function loadBuilder() {
   if (E) return E;
   try {
     const m = await import('./builder.js');
-    if (!E) { m.init({ S, $, ERR, esc, api, card, toast, submit, render: () => render(), openSheet, closeSheet, forms, decimal, findPlan, allDays, isoToday, savePlan, SPORTS, ZONES, PART, UNIT, span, km, dur, amount, percent, info, lines, detail, hasDetail, sportName, distLabel }); E = m; }
+    if (!E) { m.init({ S, $, ERR, esc, api, card, toast, submit, render: () => render(), openSheet, closeSheet, forms, decimal, findPlan, allDays, lastDay, isoToday, savePlan, SPORTS, ZONES, PART, UNIT, span, km, dur, amount, percent, info, lines, detail, hasDetail, sportName, distLabel }); E = m; }
     return E;
   } catch { throw new Error('Der Baukasten lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
@@ -166,7 +166,7 @@ async function loadPush() {
 // Beim Abmelden gilt die Adresse für Mitteilungen auf diesem Gerät nicht mehr.
 async function endPush() { P?.reset(); try { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* der Server räumt sie selbst auf */ } }
 // Tipp auf eine Mitteilung: zur passenden Ansicht.
-function goTo(tab) { if (!['home', 'cal'].includes(tab) || !signedIn()) return; S.tab = tab; S.more = null; closeSheet(); render(); scrollTo(0, 0); }
+function goTo(tab) { if (!['home', 'cal'].includes(tab) || !signedIn()) return; S.tab = tab; S.more = null; closeSheet(); render(); toTop(); }
 // Übernahme aus TrainingPeaks (tpimport.js), lädt erst beim ersten Öffnen.
 let T = null;
 async function loadImport() {
@@ -428,11 +428,11 @@ function planned(p) {
 }
 const allDays = () => (S.data.calendar || []).flatMap(w => w.days);
 function findUnit(id) {
-  for (const d of allDays()) { const u = d.units.find(x => x.id === id); if (u) return { u, date: d.date }; }
+  for (const d of seenDays()) { const u = d.units.find(x => x.id === id); if (u) return { u, date: d.date }; }
   return null;
 }
 function findPlan(id) {
-  for (const d of allDays()) {
+  for (const d of seenDays()) {
     const p = (d.planned || []).find(x => x.id === id) || d.units.find(u => u.plan?.id === id)?.plan;
     if (p) return p;
   }
@@ -614,7 +614,7 @@ function origBlock(p) {
 const keepButton = p => (E && hasDetail(p) ? `<button type="button" class="btn" data-b="keep" data-id="${esc(p.id)}">In Bibliothek speichern</button>` : '');
 function unitSheet(p) {
   const sport = sportKey(p.sport), live = sport === 'strength' && !p.off && !p.missed, coach = live && !!p.exercises?.length && p.exercises.every(e => e.id), own = live && p.exercises?.length && !coach, auto = live && !own;
-  openSheet(esc(p.name || SPORTS[sport]), `<div class="stack"><p class="soft">${sportName(p)} · ${dayText(p.date, { weekday: 'long', day: 'numeric', month: 'long' })}${info(sport, p) ? ` · ${info(sport, p)}` : ''}</p>${p.off ? '<p><b>Ausgesetzt</b></p>' : ''}${p.note ? `<p>${esc(p.note)}</p>` : ''}${coach ? '' : detail(p)}${own ? '<div class="box stack"><p class="soft small">Diese Übungen stammen noch aus einem früheren KI-Plan. Mit den Übungen der App kannst du die Einheit hier starten.</p><p class="error" role="alert"></p><button class="btn" data-act="planown" data-id="' + esc(p.id) + '">Übungen der App nehmen</button></div>' : ''}${auto ? '<div id="kplan" class="stack"><p class="soft small">Übungen laden …</p></div>' : ''}${origBlock(p)}${keepButton(p)}<button class="btn" data-plan-edit="${esc(p.id)}">${p.off ? 'Ändern und wieder einplanen' : 'Ändern oder verschieben'}</button></div>`);
+  openSheet(esc(p.name || SPORTS[sport]), `<div class="stack"><p class="soft">${sportName(p)} · ${dayText(p.date, { weekday: 'long', day: 'numeric', month: 'long' })}${info(sport, p) ? ` · ${info(sport, p)}` : ''}</p>${p.off ? '<p><b>Ausgesetzt</b></p>' : ''}${p.note ? `<p>${esc(p.note)}</p>` : ''}${coach ? '' : detail(p)}${own ? '<div class="box stack"><p class="soft small">Diese Übungen stammen noch aus einem früheren KI-Plan. Mit den Übungen der App kannst du die Einheit hier starten.</p><p class="error" role="alert"></p><button class="btn" data-act="planown" data-id="' + esc(p.id) + '">Übungen der App nehmen</button></div>' : ''}${auto ? '<div id="kplan" class="stack"><p class="soft small">Übungen laden …</p></div>' : ''}${origBlock(p)}${keepButton(p)}${p.date < allDays()[0]?.date ? '' : `<button class="btn" data-plan-edit="${esc(p.id)}">${p.off ? 'Ändern und wieder einplanen' : 'Ändern oder verschieben'}</button>`}</div>`);
   if (auto) { const el = $('#kplan'); loadKraft().then(k => k.planBox(el, p), e => { el.innerHTML = `<p class="soft small">${esc(e.message)}</p>`; }); }
 }
 
@@ -629,17 +629,18 @@ function pairBox(u) {
   return box(`<h3>Uhr und Übungen</h3><p class="soft small">${joined ? 'Zusammengefügt: Zeit, Dauer und Puls von der Uhr, Übungen und Sätze aus dem Krafttraining.' : 'Getrennt: Die Aufzeichnung deiner Uhr steht als eigene Einheit im Kalender, beide zählen zur Belastung.'}</p>${ERR}<button type="button" class="btn" data-act="pair" data-id="${esc(u.log)}" ${joined ? 'data-apart="1"' : ''}>${joined ? 'Trennen' : 'Wieder zusammenfügen'}</button>`);
 }
 function doneSheet({ u, date }) {
+  const old = date < allDays()[0]?.date; // aus nachgeladenen Wochen: nur ansehen
   const sport = sportKey(u.sport), p = u.plan, tabs = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
   track = { u, date, sport, d: null };
   const wait = '<p class="soft small">Aufzeichnung lädt …</p>';
   openSheet(esc(p?.name || u.name || SPORTS[sport]), `<p class="soft">${p ? sportName(p) : SPORTS[sport]} · ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}${u.time ? `, ${esc(u.time)} Uhr` : ''}</p>
     ${tabs ? `<div class="seg four" role="group" aria-label="Ansicht">${TABS4.map(([k, l], i) => `<button type="button" data-view="${k}" aria-pressed="${!i}">${l}</button>`).join('')}</div>` : ''}
-    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div><button type="button" class="btn" data-act="share">Bild teilen</button>${sport === 'ride' ? bikeBox(u) : ''}${pairBox(u)}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
-      <form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
+    <div class="view" data-panel="over"><div id="over" class="view">${overview()}</div><button type="button" class="btn" data-act="share">Bild teilen</button>${sport === 'ride' && !old ? bikeBox(u) : ''}${old ? '' : pairBox(u)}${u.log ? '<div id="klog" class="view"><p class="soft small">Übungen laden …</p></div>' : ''}${tabs ? `<div id="detail" class="view">${wait}</div>` : ''}
+      ${old ? (u.rpe || u.feel ? box(`<h3>Deine Angaben</h3><p>${[u.rpe && `Anstrengung ${u.rpe} von 10`, u.feel && FEELS[u.feel]].filter(Boolean).join(' · ')}</p>`) : '') : `<form id="rating" class="box stack" data-id="${esc(u.id)}"><fieldset><legend>Wie anstrengend war es?</legend><div class="seg ten">${Array.from({ length: 10 }, (_, i) => i + 1).map(n => `<label aria-label="${n}, ${EFFORTS[n]}"><input type="radio" name="rpe" value="${n}" ${u.rpe === n ? 'checked' : ''}>${n}</label>`).join('')}</div><div class="row ends soft small" aria-hidden="true"><span>1 = sehr leicht</span><span>10 = alles gegeben</span></div></fieldset>
       <fieldset><legend>Wie ging es dir?</legend><div class="chips">${FEELS.slice(1).map((l, i) => `<label class="chip"><input type="radio" name="feel" value="${i + 1}" ${u.feel === i + 1 ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${u.device?.rpe || u.device?.feel ? `<p class="soft small">${u.device?.rpe && u.device?.feel ? 'Beide Angaben kommen' : u.device?.rpe ? 'Die Anstrengung kommt' : 'Das Befinden kommt'} von deinem Garmin-Gerät. Speicherst du hier etwas anderes, gilt deine Angabe.</p>` : ''}
-      ${ERR}<button class="btn main">Speichern</button>${u.own ? '<button type="button" class="btn" data-act="ratingdel">Eigene Angabe löschen</button>' : ''}</form>
-      ${p ? box(`${p.note ? `<p>${esc(p.note)}</p>` : ''}${hasDetail(p) ? `<details><summary class="small">Geplanter Ablauf</summary>${detail(p)}</details>` : ''}${origBlock({ ...p, date: '' })}${keepButton(p)}<button class="btn" data-plan-edit="${esc(p.id)}">Plan ändern</button>`) : ''}</div>
+      ${ERR}<button class="btn main">Speichern</button>${u.own ? '<button type="button" class="btn" data-act="ratingdel">Eigene Angabe löschen</button>' : ''}</form>`}
+      ${p ? box(`${p.note ? `<p>${esc(p.note)}</p>` : ''}${hasDetail(p) ? `<details><summary class="small">Geplanter Ablauf</summary>${detail(p)}</details>` : ''}${origBlock({ ...p, date: '' })}${keepButton(p)}${old ? '' : `<button class="btn" data-plan-edit="${esc(p.id)}">Plan ändern</button>`}`) : ''}</div>
     ${tabs ? TABS4.slice(1).map(([k]) => `<div class="view" data-panel="${k}" id="v-${k}" hidden>${wait}</div>`).join('') : ''}`);
   if (tabs) loadDetail();
   if (u.log) { const el = $('#klog'); loadKraft().then(k => k.fill(el, u.log), () => { el.innerHTML = '<p class="soft small">Die Übungen lassen sich gerade nicht anzeigen.</p>'; }); }
@@ -652,7 +653,7 @@ function showView(k) {
 // Übersicht: erst aus der Wochenliste, mit der Aufzeichnung dann vollständig.
 function overview() {
   const { u, date, sport, d } = track, p = u.plan, c = u.check, title = verdict(u), endurance = ['swim', 'ride', 'run', 'multi'].includes(sport);
-  const easy = u.split ? 100 - Math.round(u.split.hard / u.split.sec * 100) : null, both = c && allDays().find(x => x.date === date).units.filter(x => x.plan?.id === p.id).length > 1;
+  const easy = u.split ? 100 - Math.round(u.split.hard / u.split.sec * 100) : null, both = c && seenDays().find(x => x.date === date).units.filter(x => x.plan?.id === p.id).length > 1;
   const time = v => (v ? longTime(v) : '–'), done = { dur: c ? c.dur : u.dur, dist: c ? c.dist : u.dist }, q = d?.planned, about = q?.about ? 'ca. ' : '', load = d?.load?.points ? d.load : null, w = d?.swim;
   const goal = { dur: p?.dur || 0, dist: p?.dist || (both ? 0 : q?.dist) || 0 }, speed = (m, sec) => (m && sec && !both && sport !== 'multi' ? m / sec : 0), v = w ? w.v : speed(done.dist, done.dur), v0 = q?.v || speed(goal.dist, p?.dist ? goal.dur : q?.dur);
   const diff = (x, y) => { if (!x || !y) return ''; const n = Math.round((y / x - 1) * 100); return `${n > 0 ? '+' : n < 0 ? '−' : ''}${Math.abs(n)} %`; };
@@ -1134,15 +1135,26 @@ function draftSheet() {
 
 const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison'], ['library', 'Bibliothek']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
 
-function calendarView() {
-  const weeks = S.data.calendar;
-  if (!weeks?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
-  const today = S.data.today, found = weeks.findIndex(x => x.days.some(d => d.date === today)), now = found < 0 ? weeks.length - 1 : found;
-  // S.week: Wochen zurück (positiv) oder voraus (negativ).
-  S.week = Math.max(now - weeks.length + 1, Math.min(now, S.week));
-  const w = weeks[now - S.week];
-  const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
-  const sums = Object.entries(SPORTS).filter(([k]) => w.sums[k] && (!['multi', 'other'].includes(k) || w.sums[k].n || w.sums[k].plan)).map(([k, label]) => {
+// ---------- Endloskalender (seit 1.39) ----------
+// Alle Wochen untereinander. Die jüngsten 13 und die nächsten 12 liefert die Übersicht, ältere GET /v1/weeks beim Hochscrollen, spätere leere entstehen hier.
+const plusDays = (iso, n) => new Date(Date.parse(iso + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const past = { weeks: [], done: false, error: '', busy: false }; // nur im Arbeitsspeicher
+let ahead = 0, home = true, moving = 0, touching = false; // home: zeigt noch auf heute, seit dem Öffnen nicht gescrollt
+const endless = () => S.data && S.tab === 'cal' && S.calMode === 'week' && !!S.data.calendar?.length;
+const lastDay = () => { const l = allDays().at(-1)?.date || S.data.today, to = S.data.status.planTo || ''; return to > l ? to : l; }; // so weit lässt sich planen
+const seenDays = () => [...past.weeks.flatMap(w => w.days), ...allDays()];
+function calWeeks() {
+  const l = S.data.calendar;
+  if (past.weeks.length && plusDays(past.weeks.at(-1).monday, 7) !== l[0].monday) Object.assign(past, { weeks: [], done: false }); // neue Woche: Übersicht ist weitergerückt
+  const out = [...past.weeks, ...l];
+  for (let i = 0, m = plusDays(l.at(-1).monday, 7); i < ahead && m <= lastDay(); i++, m = plusDays(m, 7)) out.push(emptyWeek(m));
+  return out;
+}
+const emptyWeek = monday => ({ monday, total: 0, planTotal: 0, sums: {}, days: Array.from({ length: 7 }, (_, i) => ({ date: plusDays(monday, i), units: [], planned: [] })) });
+function weekView(w) {
+  const today = S.data.today, end = w.days[6].date, now = w.monday <= today && end >= today, sunday = dayText(end, { day: 'numeric', month: 'long', ...(end.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
+  const range = w.monday.slice(0, 7) === end.slice(0, 7) ? `${+w.monday.slice(8)}. bis ${sunday}` : `${dayText(w.monday, { day: 'numeric', month: 'long' })} bis ${sunday}`;
+  const sums = Object.entries(SPORTS).filter(([k]) => w.sums[k] && (w.sums[k].n || w.sums[k].plan)).map(([k, label]) => {
     const s = w.sums[k];
     return `<div class="sum s-${k}"><i class="sbadge pc" aria-hidden="true">${icon(SYMBOL[k])}</i><span class="soft small">${label}</span><strong>${dur(s.dur)}</strong><span class="soft small">${s.plan ? `von ${dur(s.plan)}` : `${s.n}×`}</span></div>`;
   }).join('');
@@ -1152,15 +1164,71 @@ function calendarView() {
     const race = (S.data.season?.races || []).filter(r => r.date === d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
     const items = race + d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
     const label = dayText(d.date, { weekday: 'short', day: 'numeric' });
-    const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${label}">+</button>` : '';
-    return `<div class="day ${d.date === today ? 'today' : ''}" data-date="${d.date}"><div class="row"><h3>${label}</h3>${add}</div>${items ? `<ul>${items}</ul>` : d.date <= today ? '<p class="soft small">Keine Einheit</p>' : ''}</div>`;
+    const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}">+</button>` : '';
+    return `<div class="day ${d.date === today ? 'today' : ''} ${items ? '' : 'empty'}" data-date="${d.date}"><div class="row"><h3>${label}</h3>${add}</div>${items ? `<ul>${items}</ul>` : ''}</div>`;
   }).join('');
-  const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
-  const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
-  return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${mix}<div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Coach</button>` : ''}</div>`, 'wide weeksum')
-    + `<div class="week wide">${days}</div>`;
+  const goal = S.data.season?.weeks.find(x => x.monday === w.monday), phase = goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : '';
+  const head = `<div class="row"><h2>${range}</h2>${full ? `<span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span>` : ''}</div>${now ? '<p class="small thisweek">Diese Woche</p>' : ''}${phase}`;
+  return `<section class="wk" data-w="${w.monday}">${now ? draftCard() + (R ? R.card() : '') : ''}${sums ? card(`${head}<div class="sums">${sums}</div>${mix}`, 'weeksum') : `<div class="wkhead">${head}</div>`}<div class="week">${days}</div></section>`;
 }
+const pastText = () => (past.error ? `<p class="soft">${esc(past.error)}</p><button class="btn" data-act="older">Noch einmal versuchen</button>` : past.done ? '<p class="soft small">Davor sind keine Trainings gespeichert.</p>' : '<p class="soft small">Frühere Wochen laden …</p>');
+const monthText = monday => dayText(plusDays(monday, 3), { month: innerWidth < 480 ? 'short' : 'long', year: 'numeric' });
+const thisMonday = () => S.data.calendar.find(w => w.days.some(d => d.date === S.data.today))?.monday || S.data.calendar.at(-1).monday;
+// Kopfzeile bleibt beim Scrollen stehen: Monat, „Heute“, KI-Coach und Ansicht.
+const calHead = () => `<div class="calbar wide"><header class="head"><div>${BRAND}<p class="soft small">${stand()}</p><h1 id="calmonth">${monthText(thisMonday())}</h1></div><button class="btn" id="caltoday" data-act="caltoday" hidden>Heute</button><button class="btn" id="calai" data-ai="${thisMonday()}">KI-Coach</button><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>${calSwitch()}${banner()}</div>`;
+function calendarView() {
+  if (!S.data.calendar?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
+  return `<div id="older" class="wide stack center">${pastText()}</div><div id="weeks" class="wide">${calWeeks().map(weekView).join('')}</div>`;
+}
+// Stelle auf der Seite, auch wenn gerade ein Fenster offen ist und die Seite dahinter feststeht.
+const locked = () => document.body.classList.contains('locked');
+function moveBy(d) { if (Math.abs(d) < 1) return; if (locked()) { scrollPos += d; document.body.style.top = -scrollPos + 'px'; } else scrollTo(0, scrollY + d); }
+const barEnd = () => { const b = $('.calbar'); return b ? parseFloat(getComputedStyle(b).top) + b.offsetHeight + 12 : 0; };
+const topWeek = () => { const y = barEnd() + 24; return [...document.querySelectorAll('.wk')].find(e => e.getBoundingClientRect().bottom > y); };
+// Der oberste sichtbare Tag, sonst die Woche: Er bleibt an seiner Stelle, auch wenn sich darüber etwas ändert.
+const anchor = () => { const y = barEnd(), week = topWeek(), e = [...(week?.querySelectorAll('.day') || [])].find(d => d.getBoundingClientRect().bottom > y) || week; return e && { q: e === week ? `.wk[data-w="${e.dataset.w}"]` : `#weeks [data-date="${e.dataset.date}"]`, top: e.getBoundingClientRect().top }; };
+const holdAt = a => { const e = a && $(a.q); if (e) moveBy(e.getBoundingClientRect().top - a.top); };
+// Zu heute: am Handy zum Tag, am PC und bei einer Karte zum KI-Plan zum Anfang der Woche.
+function toToday() {
+  const week = $(`.wk[data-w="${thisMonday()}"]`); if (!week) return;
+  const day = week.querySelector('.day.today'), e = matchMedia('(min-width: 1180px)').matches || !week.firstElementChild.matches('.weeksum, .wkhead') || !day || day === week.querySelector('.day') ? week : day;
+  moveBy(e.getBoundingClientRect().top - barEnd()); home = true; calSeen();
+}
+function calSeen() {
+  const e = topWeek(), day = $('.day.today'); if (!e || !$('#calmonth')) return;
+  $('#calmonth').textContent = monthText(e.dataset.w);
+  $('#calai').dataset.ai = e.dataset.w > thisMonday() ? e.dataset.w : thisMonday(); // plant die Woche, die gerade oben steht
+  const r = day?.getBoundingClientRect(), away = !r || r.bottom < barEnd() || r.top > innerHeight - 90;
+  $('#caltoday').hidden = !away; $('.calbar').classList.toggle('away', away);
+}
+function calScroll() {
+  if (!endless() || locked() || !$('#weeks')) return;
+  clearTimeout(moving); moving = setTimeout(() => { moving = 0; }, 150); calSeen();
+  if (document.documentElement.scrollHeight - scrollY - innerHeight < 1500) {
+    const from = calWeeks().length; ahead += 8;
+    $('#weeks').insertAdjacentHTML('beforeend', calWeeks().slice(from).map(weekView).join(''));
+  }
+  if (scrollY < 1500) loadPast();
+}
+async function loadPast() {
+  if (past.busy || past.done || past.error) return;
+  past.busy = true; const run = S.run, before = calWeeks()[0].monday;
+  try {
+    const r = await api('GET', '/v1/weeks?before=' + before);
+    // Erst einfügen, wenn die Seite ruht: Sonst springt das iPhone mitten im Schwung.
+    while (endless() && (touching || moving)) await new Promise(ok => setTimeout(ok, 60));
+    if (run !== S.run || !S.data || calWeeks()[0].monday !== before) return;
+    past.weeks = [...r.weeks, ...past.weeks]; past.done = !r.more;
+    if (endless() && $('#weeks')) { const a = anchor(); $('#weeks').insertAdjacentHTML('afterbegin', r.weeks.map(weekView).join('')); $('#older').innerHTML = pastText(); holdAt(a); }
+  } catch (e) {
+    if (e.status === 404) past.done = true; else past.error = 'Frühere Wochen lassen sich gerade nicht laden.'; // 404: älterer Server
+    if ($('#older')) { const a = anchor(); $('#older').innerHTML = pastText(); holdAt(a); }
+  } finally { past.busy = false; }
+}
+for (const t of ['wheel', 'touchmove', 'keydown', 'pointerdown']) addEventListener(t, () => { home = false; }, { passive: true, capture: true });
+addEventListener('touchstart', () => { touching = true; }, { passive: true }); for (const t of ['touchend', 'touchcancel']) addEventListener(t, () => { touching = false; });
+let calFrame = 0; addEventListener('scroll', () => { if (!calFrame && S.tab === 'cal') calFrame = requestAnimationFrame(() => { calFrame = 0; calScroll(); }); }, { passive: true });
+const toTop = () => { if (endless()) toToday(); else scrollTo(0, 0); };
 function todayPlan() {
   const d = allDays().find(x => x.date === S.data.today);
   if (!d?.planned) return '';
@@ -1177,7 +1245,7 @@ function planSheet(p) {
   openSheet(p.id ? 'Einheit ändern' : 'Einheit planen', `<form id="plan" class="stack" data-id="${esc(p.id || '')}">
     ${hasDetail(p) ? '<p class="soft small">Der genaue Ablauf bleibt dabei unverändert. Änderst du die Sportart, wird er entfernt.</p>' : ''}<button type="button" class="btn line" data-b="fromplan">${hasDetail(p) ? 'Ablauf oder Übungen ändern' : 'Ablauf oder Übungen zusammenstellen'}</button>
     <fieldset><legend>Sportart</legend><div class="chips">${Object.entries(SPORTS).map(([k, l]) => `<label class="chip"><input type="radio" name="sport" value="${k}" ${k === sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
-    <label class="field">Tag<input name="date" type="date" value="${esc(p.date)}" min="${span[0]?.date}" max="${span.at(-1)?.date}" required></label>
+    <label class="field">Tag<input name="date" type="date" value="${esc(p.date)}" min="${span[0]?.date}" max="${lastDay()}" required></label>
     <label class="field">Titel (freiwillig)<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Lockerer Dauerlauf" value="${esc(p.name || '')}"></label>
     <div class="pair"><label class="field">Dauer in Minuten<input name="min" type="text" inputmode="numeric" autocomplete="off" value="${p.dur ? Math.round(p.dur / 60) : ''}"></label>
     <label class="field"><span data-dist>${distLabel(sport)}</span><input name="dist" type="text" inputmode="decimal" autocomplete="off" value="${dist}"></label></div>
@@ -1307,7 +1375,7 @@ const CALC = `<div class="text soft">
 // ---------- Reiter ----------
 const AREAS = { week: 'Fortschritt', endurance: 'Ausdauer', strength: 'Kraft', recovery: 'Erholung' };
 const views = {
-  cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
+  cal() { if (endless()) return calHead() + calendarView(); return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
   home() { return head('Übersicht', stand()) + banner() + (K ? K.topCards() : '') + checkCard() + rings() + adaptCard() + draftCard() + (R ? R.card() : '') + todayPlan() + trainCard() + tiles() + raceCard() + checkLine(); },
   stats() {
     const area = AREAS[S.stats] ? S.stats : 'week', only = (...keys) => CHARTS.filter(c => keys.includes(c.key)).map(chart).join('');
@@ -1352,10 +1420,11 @@ function render() {
   const main = $('#main'), start = !signedIn();
   if (start && $('#connect')) return; // Eingaben nicht überschreiben
   const f = document.activeElement?.id === 'find' ? document.activeElement : null, typing = f && [f.selectionStart, f.selectionEnd]; // Suche unter „Mehr“ nicht unterbrechen
-  const open = [...main.querySelectorAll('details')].map(d => d.open);
-  main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty');
+  const open = [...main.querySelectorAll('details')].map(d => d.open), at = $('#weeks') && !home ? anchor() : null;
+  main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty') + (endless() ? ' endless' : '');
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
+  if (endless()) { if (at) holdAt(at); else toToday(); calSeen(); }
   mountLong();
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
   const nav = $('#tabs');
@@ -1568,7 +1637,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { endPush(); L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1674,6 +1743,7 @@ const actions = {
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
   resultdel: async b => { if (await submit(b, sheetErr(), () => putProfile({ results: S.data.profile.results.filter((_, i) => i !== +b.dataset.nr) }, 'Gelöscht'))) closeSheet(); },
+  caltoday: () => toToday(), older: () => { past.error = ''; $('#older').innerHTML = pastText(); loadPast(); },
   seasonview: () => { S.tab = 'cal'; S.calMode = 'season'; render(); scrollTo(0, 0); },
   share() {
     const t = track, { u, date, sport, d } = t, file = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
@@ -1713,7 +1783,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.side) SIDE[d.side]();
-  else if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); scrollTo(0, 0); }
+  else if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); toTop(); }
   else if (d.adapt) adaptPlan(b, d.adapt, d.id).then(ok => { if (ok && !$('#sheet').hidden) closeSheet(); });
   else if (d.planNew) loadBuilder().then(m => m.build({ date: d.planNew, sport: 'run' }, 'plan'), () => planSheet({ date: d.planNew })); // ohne Baukasten bleibt das einfache Fenster
   else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) || p.orig || p.sport === 'strength' ? unitSheet : planSheet)(p); }
@@ -1722,11 +1792,10 @@ document.addEventListener('click', e => {
   else if (d.view) showView(d.view);
   else if (d.swimMode) { drawLengths(d.swimMode); $(`[data-swim-mode=${d.swimMode}]`)?.focus({ preventScroll: true }); }
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
-  else if (d.cal) { S.calMode = d.cal; render(); if (d.cal === 'library') loadBuilder().then(m => { render(); m.refresh(); }, e => toast(e.message)); }
+  else if (d.cal) { S.calMode = d.cal; render(); toTop(); if (d.cal === 'library') loadBuilder().then(m => { render(); m.refresh(); }, e => toast(e.message)); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);
   else if (d.ai) aiSheet(d.ai);
-  else if (d.week) { S.week += +d.week; render(); }
   else if (d.area) { S.tab = 'stats'; S.stats = d.area; closeSheet(); render(); scrollTo(0, 0); }
   else if (d.stats) { S.stats = d.stats; render(); }
   else if (d.kraft) loadKraft().then(k => k.open(d.kraft), e => toast(e.message));

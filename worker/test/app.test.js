@@ -77,7 +77,7 @@ async function inspect(page, name) {
       if (r.right > innerWidth + 1 || r.left < -1) out.push(`ragt heraus: ${e.tagName}.${e.className}`);
       if (e.matches('button, .chip, .seg label, summary') && (r.height < 43.5 || r.width < 43.5)) out.push(`Tippfläche ${Math.round(r.width)}×${Math.round(r.height)}: ${e.textContent.trim() || e.getAttribute('aria-label')}`);
       if (e.matches('input') && parseFloat(getComputedStyle(e).fontSize) < 16) out.push('Eingabefeld unter 16 px');
-      if (e.closest('#tabs, .foot, .rest, header') && !e.closest('.head')) continue;
+      if (e.closest('.calbar') || (e.closest('#tabs, .foot, .rest, header') && !e.closest('.head'))) continue;
       for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) {
         const g = document.createRange(); g.selectNodeContents(n);
         for (const b of g.getClientRects()) texts.push([b, n.textContent.trim().slice(0, 30)]);
@@ -94,7 +94,7 @@ async function inspect(page, name) {
   page.errors.splice(0).forEach(e => bad(name, 'Programmfehler: ' + e));
   if (OUT) {
     const sheet = await page.$('#sheet:not([hidden])');
-    await page.screenshot({ path: join(OUT, name + '.png'), fullPage: !sheet });
+    const y = await page.evaluate(() => scrollY); await page.screenshot({ path: join(OUT, name + '.png'), fullPage: !sheet }); await page.evaluate(y => scrollTo(0, y), y); // das lange Bild verschiebt sonst die Seite
   }
 }
 const step = async (name, fn) => { checks++; try { await fn(); } catch (e) { bad(name, e.message.split('\n').slice(0, 6).join(' ')); } };
@@ -141,10 +141,9 @@ for (const width of [900, 1280]) for (const theme of ['dark', 'light']) {
   if (!mine()) continue;
   const page = await open(await normal(), { width, theme }), tag = `${width}-${theme}`;
   await page.goto(HOME); await settle(page);
-  await step('PC startet im Kalender', async () => { await has(page, /Diese Woche/); assert.equal(await page.locator('.day').count(), 7); });
+  await step('PC startet im Kalender', async () => { await has(page, /Diese Woche/); assert.ok(await page.locator('.day').count() >= 175); });
   await inspect(page, `${tag}-cal`);
-  await page.click('[data-week="1"]');
-  await step('Woche zurück', async () => { await has(page, /Summe der Woche/); assert.ok(await page.locator('.unit').count() > 0); });
+  await step('Alle Wochen untereinander', async () => { await has(page, /Diese Woche/); assert.ok(await page.locator('.wk').count() >= 25); assert.ok(await page.locator('.unit').count() > 0); });
   await inspect(page, `${tag}-cal-davor`);
   for (const tab of ['home', 'stats', 'more']) { await go(page, tab); await page.waitForTimeout(100); await inspect(page, `${tag}-${tab}`); }
   await page.click('[data-act=privacy]'); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
@@ -184,8 +183,7 @@ for (const width of [375, 1280]) {
     await page.locator('button.plan', { hasText: 'Intervalle' }).click(); await page.click('#sheet [data-act=plandel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
     assert.doesNotMatch(await text(page), /Intervalle/);
   });
-  await page.click('[data-week="-1"]'); await inspect(page, `${tag}-naechste`);
-  await page.click('[data-week="1"]');
+  await inspect(page, `${tag}-naechste`);
   await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-home`); await step('Logo genau einmal', async () => assert.equal(await page.locator('svg[aria-label=Triaholic365]:visible').count(), 1));
   await page.context().close();
 }
@@ -347,7 +345,7 @@ if (mine()) {
   for (const w of last.calendar) delete w.sums.multi;
   const page = await open(s, { width: 375, last }); page.net.down = true;
   await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=cal]');
-  await step('Ältere Werte im Kalender', async () => has(page, /Schwimmen/)); await inspect(page, '375-aelterer-server');
+  await step('Ältere Werte im Kalender', async () => has(page, /Diese Woche/)); await inspect(page, '375-aelterer-server');
   await page.context().close();
 }
 
@@ -435,7 +433,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   const s = await normal(), tag = `${width}-rennplan`, ai = fakeAI(s); ai.full = true;
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.call('PUT', '/v1/profile', { perf: { ftp: 200, runPace: 300 } });
   const page = await open(s, { width, theme }), sheet = () => page.innerText('#sheet'), chip = async (name, v) => { const c = page.locator(`#sheet .chip:has([name=${name}][value="${v}"])`); await c.evaluate(e => e.scrollIntoView({ block: 'center' })); await c.click(); };
-  await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); await page.waitForTimeout(300); await step(`${tag}: nur ein Knopf`, async () => assert.deepEqual(await page.locator('.weeksum .btn').allInnerTexts(), ['KI-Coach'])); await inspect(page, `${tag}-woche`); await page.click('[data-ai]'); await page.waitForTimeout(320); await inspect(page, `${tag}-einewoche`);
+  await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); await page.waitForTimeout(300); await step(`${tag}: nur ein Knopf`, async () => assert.deepEqual(await page.locator('.calbar [data-ai]').allInnerTexts(), ['KI-Coach'])); await inspect(page, `${tag}-woche`); await page.click('[data-ai]'); await page.waitForTimeout(320); await inspect(page, `${tag}-einewoche`);
   await page.click('[data-rp=start]'); await step(`${tag}: ohne Rennen`, async () => assert.match(await sheet(), /Trag zuerst das Rennen ein/)); await page.click('[data-rp=newrace]'); await page.waitForTimeout(320);
   await step(`${tag}: Rennen anlegen`, async () => {
     await page.fill('#race [name=name]', 'Herbst <b> Marathon'); await page.fill('#race [name=date]', addDays(T, 33)); assert.equal(await page.inputValue('#race [name=peak]'), '9');
@@ -456,7 +454,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await page.click('[data-rp=stop]'); await page.waitForSelector('[data-rp=go]'); await inspect(page, `${tag}-angehalten`); await page.click('#sheet [data-act=close]'); await step(`${tag}: Karte`, () => has(page, /Plan bis zum Rennen ist angehalten[^]*2 von 5 Wochen/)); await inspect(page, `${tag}-karte`);
   await page.click('[data-rp=show]'); await page.waitForSelector('[data-rp=go]'); await page.click('[data-rp=go]'); await page.waitForSelector('[data-rp=stop]'); for (let i = 0; i < 4; i++) await s.alarm();
   await page.waitForSelector('#rplan .btn.main[data-rp=apply]', { timeout: 20000 }); await page.locator('#rplan summary').first().click(); await page.waitForTimeout(100); await step(`${tag}: Entwurf`, async () => { const t = await sheet(); assert.match(t, /Woche 1 ab 9\. März/); assert.match(t, /Wettkampfwoche/); assert.match(t, /Dauerlauf/); assert.doesNotMatch(t, /Technik <b>|Koppeltraining/); }); await inspect(page, `${tag}-entwurf`);
-  await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: im Kalender`, async () => { await has(page, /Dauerlauf/); assert.equal(await page.locator('.weeksum .btn').count(), 1); assert.equal((await s.get('/v1/summary')).data.goal.style, 'mix'); assert.ok([...s.storage.map.values()].filter(p => p?.ai).length >= 8); }); await inspect(page, `${tag}-kalender`);
+  await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: im Kalender`, async () => { await has(page, /Dauerlauf/); assert.equal(await page.locator('.calbar [data-ai]').count(), 1); assert.equal((await s.get('/v1/summary')).data.goal.style, 'mix'); assert.ok([...s.storage.map.values()].filter(p => p?.ai).length >= 8); }); await inspect(page, `${tag}-kalender`);
   await page.click('[data-cal=season]'); await step(`${tag}: Saison`, () => has(page, /Laufen, Marathon[^]*Ziel 3:30 h \(4:59 min\/km\)/)); await inspect(page, `${tag}-saison`);
   await page.click('[data-cal=week]'); await page.click('[data-ai]'); await page.click('[data-rp=start]'); await page.waitForSelector('#rpstart'); await page.click('#rpstart .btn.main'); await page.waitForSelector('#rplan'); await page.click('[data-rp=discard]'); await page.click('[data-rp=discard]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: verworfen`, () => { assert.equal(s.storage.map.has('rennplan'), false); });
   assert.deepEqual(page.errors, []); await page.context().close();
@@ -957,10 +955,29 @@ for (const [width, theme] of [[320, 'dark'], [390, 'light'], [1280, 'dark']]) {
   await step(`${tag}: gelöscht`, async () => { await page.waitForTimeout(200); assert.equal(await page.locator('[data-tp=ask]').count(), 0); assert.ok(![...s.storage.map.keys()].some(k => /^[mn]:/.test(k))); });
   assert.deepEqual(page.errors, []); await page.context().close();
 }
+if (mine()) for (const width of [320, 390, 1440]) { // Endloskalender: vor, zurück, „Heute“, Stelle halten, Fehler beim Nachladen
+  const s = await normal(), page = await open(s, { width, theme: width === 390 ? 'dark' : 'light' }), tag = `${width}-endlos`, old = addDays(T, -200);
+  await s.storage.put('a:' + old, [{ id: '777', date: old, time: '07:00', type: 'running', name: 'Uralter Lauf', dur: 2400, dist: 8000, avgHr: 130, zones: [0, 2400, 0, 0, 0] }]);
+  await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForTimeout(200);
+  const top = q => page.evaluate(q => Math.round(document.querySelector(q).getBoundingClientRect().top), q), seen = async q => { const y = await top(q); return y > 0 && y < 800; }, wheel = async (dy, n) => { for (let i = 0; i < n; i++) { await page.mouse.wheel(0, dy); await page.waitForTimeout(60); } };
+  await step(`${tag}: beginnt bei heute`, async () => { assert.ok(await seen('.day.today')); assert.equal(await page.isVisible('#caltoday'), false); }); await page.mouse.move(width / 2 + 50, 450);
+  await wheel(3000, 25); await step(`${tag}: ein Jahr voraus`, async () => { const l = await page.evaluate(() => [...document.querySelectorAll('.wk')].at(-1).dataset.w); assert.equal(l, addDays('2026-03-09', 364)); assert.equal(await page.isVisible('#caltoday'), true); }); 
+  await step(`${tag}: KI-Coach für die gezeigte Woche`, async () => assert.ok(await page.getAttribute('#calai', 'data-ai') > T));
+  const w = await page.evaluate(() => [...document.querySelectorAll('.wk')].find(e => e.getBoundingClientRect().top > 150).dataset.w), y0 = await top(`[data-w="${w}"]`); await page.evaluate(() => render()); await step(`${tag}: Stelle bleibt beim Neuzeichnen`, async () => assert.ok(Math.abs(await top(`[data-w="${w}"]`) - y0) < 2));
+  await page.click('#caltoday'); await step(`${tag}: Heute`, async () => assert.ok(await seen('.day.today')));
+  page.net.fail = 'GET'; await wheel(-3000, 14); await page.waitForSelector('#older [data-act=older]'); page.net.fail = null; const count = await page.locator('.wk').count(); await page.click('#older [data-act=older]');
+  await page.waitForFunction(n => document.querySelectorAll('.wk').length > n, count); await step(`${tag}: Stelle bleibt beim Nachladen`, async () => assert.ok(await page.evaluate(() => scrollY) > 1000));
+  for (let i = 0; i < 12 && !/keine Trainings/.test(await page.innerText('#older')); i++) { await wheel(-3000, 8); await page.waitForTimeout(250); }
+  await step(`${tag}: Anfang`, async () => assert.match(await page.innerText('#older'), /Davor sind keine Trainings/)); await page.locator(`[data-date="${old}"] .unit`).click(); await page.waitForTimeout(320);
+  await step(`${tag}: ältere Einheit nur ansehen`, async () => { assert.match(await page.innerText('#sheet'), /Uralter Lauf/); assert.equal(await page.locator('#rating').count(), 0); }); await page.click('#sheet [data-act=close]'); await step(`${tag}: Stelle nach dem Fenster`, async () => assert.ok(await seen(`[data-date="${old}"]`)));
+  if (OUT) await page.screenshot({ path: join(OUT, `${tag}.png`) }); await step(`${tag}: nichts ragt heraus`, async () => assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)));
+  await page.click('#main [data-cal=season]'); await has(page, /Saison/); await page.click('#main [data-cal=week]'); await step(`${tag}: wieder heute`, async () => assert.ok(await seen('.day.today')));
+  page.errors.splice(0).filter(e => !/500|Failed to load/.test(e)).forEach(e => bad(tag, e)); await page.context().close();
+}
 if (mine()) for (const width of [375, 1000, 1440]) { // Leiste und Wochenkarten am PC, am Handy unverändert
   const s = await normal(), page = await open(s, { width, theme: width === 1440 ? 'light' : 'dark' }), tag = `${width}-pc`, step1 = (part, repeat, seconds, zone, rest = 0) => ({ part, sport: 'run', repeat, seconds, meters: 0, zone, rest, text: '' });
   await s.post('/v1/plan', { build: true, date: T, sport: 'run', name: 'Tempolauf', steps: [step1('warmup', 1, 900, 1), step1('main', 3, 480, 4, 120)] }); await page.goto(HOME); await settle(page); await go(page, 'cal'); await inspect(page, `${tag}-kalender`);
-  await step(`${tag}: nur am PC`, async () => { const n = async q => page.locator(q + ':visible').count(); assert.deepEqual([await n('#tabs button'), await n('.sum .sbadge') > 0, await n('.weekmix'), await n('.flowbars'), await n('.utop') > 0], width < 900 ? [4, false, 0, 0, false] : [8, true, 1, width < 1180 ? 0 : 1, width >= 1180]); });
+  await step(`${tag}: nur am PC`, async () => { const n = async q => page.locator(q + ':visible').count(); assert.deepEqual([await n('#tabs button'), await n('.sum .sbadge') > 0, await n('.weekmix') > 0, await n('.flowbars'), await n('.utop') > 0], width < 900 ? [4, false, false, 0, false] : [8, true, true, width < 1180 ? 0 : 1, width >= 1180]); });
   await step(`${tag}: Ablauf`, async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.flowbars rect')].map(r => r.getAttribute('class'))), ['z1', 'z4', 'z0', 'z4', 'z0', 'z4', 'z0']));
   if (width > 900) {
     await page.click('#tabs [data-side=find]'); await step(`${tag}: Suche`, async () => assert.equal(await page.evaluate(() => document.activeElement.id), 'find'));

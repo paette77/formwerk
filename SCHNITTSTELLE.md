@@ -17,6 +17,7 @@ Aus dem Browser ist nur die Adresse in `ALLOWED_ORIGIN` erlaubt. Liegt die Train
 |---|---|
 | `GET /v1/ping` | Verbindungstest: Version, Garmin-Schlüssel vorhanden, letzter Abruf, Speicherort |
 | `GET /v1/summary[?force=1]` | alles für die App |
+| `GET /v1/weeks?before=2025-12-15` | acht ältere Kalenderwochen vor diesem Montag: `weeks` wie `calendar` in der Übersicht, `more` = davor gibt es noch etwas |
 | `GET /v1/today` | kleine Fassung für andere Apps: Erholung, Empfehlung, Muskelgruppen |
 | `POST /v1/sessions` | Krafteinheiten schicken, ändern, löschen |
 | `GET /v1/checkin[?date=]`, `POST /v1/checkin` | Morgen-Check |

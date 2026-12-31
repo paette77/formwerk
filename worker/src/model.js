@@ -553,6 +553,8 @@ export const CALENDAR_AHEAD = 12;
 export const SPORTS = ['swim', 'ride', 'run', 'multi', 'strength', 'other'];
 // Erster und letzter Tag, den der Kalender zeigt. Nur darin lässt sich planen.
 // until: Reicht ein Plan weiter (KI-Plan bis zum Rennen), geht der Kalender bis zu dieser Woche.
+export const PLAN_AHEAD = 52; // Wochen voraus, in denen sich planen lässt. Weiter als calendarSpan reicht der Kalender erst mit einem Plan.
+export const planEnd = today => addDays(mondayOf(today), 7 * PLAN_AHEAD + 6);
 export const calendarSpan = (today, until = '') => { const from = addDays(mondayOf(today), -7 * (CALENDAR_WEEKS - 1)), to = addDays(mondayOf(today), 7 * CALENDAR_AHEAD + 6); return { from, to: until > to ? addDays(mondayOf(until), 6) : to }; };
 // Wochen ab Montag, neueste zuletzt: Einheiten und Geplantes je Tag, Summen je Sportart.
 // Das Rad einer Fahrt: von Hand gewählt, sonst nach der Art der Fahrt. auto = was ohne Auswahl gilt.
@@ -561,8 +563,9 @@ export function bikeOf(a, bikes, rides) {
   const own = chosen === '' || bikes.some(b => b.id === chosen);
   return { id: own ? chosen : auto, auto, own };
 }
-export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, pulse = {}, bikes = [], rides = {}, today, tz, until = '' }) {
-  const { from: first, to: end } = calendarSpan(today, plans.reduce((m, p) => (p.date > m ? p.date : m), until));
+export const withPlanTargets = (plans, z) => plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) }));
+export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, pulse = {}, bikes = [], rides = {}, today, tz, until = '', span = null }) { // span: ältere Wochen statt der üblichen
+  const { from: first, to: end } = span || calendarSpan(today, plans.reduce((m, p) => (p.date > m ? p.date : m), until));
   return Array.from({ length: (diffDays(end, first) + 1) / 7 }, (_, w) => {
     const monday = addDays(first, 7 * w);
     const sums = Object.fromEntries(SPORTS.map(s => [s, { n: 0, dur: 0, dist: 0, plan: 0 }]));
@@ -786,7 +789,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     });
   }
 
-  const cal = calendar({ acts, sessions, plans: plans.map(p => ({ ...withTargets(p, z), ...(p.orig ? { orig: withTargets(p.orig, z) } : {}) })), ratings, pulse, bikes, rides: chosenBikes, today, tz, until });
+  const cal = calendar({ acts, sessions, plans: withPlanTargets(plans, z), ratings, pulse, bikes, rides: chosenBikes, today, tz, until });
   addChecks(cal);
   const plan = season({ races, targets, cal, today, time: profile?.time }), weeks = balance(cal, today), gaps = zoneGap(hr, z);
   const night = date => {

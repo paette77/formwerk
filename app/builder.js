@@ -213,7 +213,7 @@ function sheet() {
   const span = F.allDays(), kinds = Object.entries(F.SPORTS).map(([k, l]) => [k, k === 'multi' ? 'Koppeltraining' : l]);
   F.openSheet(B.mode === 'lib' ? (B.id ? 'Einheit ändern' : 'Neue Einheit') : !B.id ? 'Einheit planen' : B.sport === 'strength' ? 'Übungen zusammenstellen' : 'Ablauf zusammenstellen', `<form id="build" class="stack"><div class="bhead stack">
     <fieldset><legend>Sportart</legend><div class="chips">${kinds.map(([k, l]) => `<label class="chip"><input type="radio" name="bsport" value="${k}" ${k === B.sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
-    ${B.mode === 'plan' ? `<label class="field">Tag<input name="date" type="date" value="${esc(B.date)}" min="${span[0]?.date}" max="${span.at(-1)?.date}" required></label>` : ''}
+    ${B.mode === 'plan' ? `<label class="field">Tag<input name="date" type="date" value="${esc(B.date)}" min="${span[0]?.date}" max="${F.lastDay()}" required></label>` : ''}
     <label class="field">Titel${B.mode === 'plan' ? ' (freiwillig)' : ''}<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Schwelle 5 × 4" value="${esc(B.name)}"></label>
     </div><section id="bwork" class="stack" hidden><div id="bpal" class="bpal" role="group" aria-label="Block hinzufügen"></div><div id="bchart"></div></section>
     <p id="bsum" class="bsum" aria-live="polite"></p><div id="bsteps" class="stack"></div><div class="bside stack">
@@ -305,9 +305,9 @@ export function view() {
 }
 const find = id => items?.find(u => u.id === id);
 function openUnit(u) {
-  const span = F.allDays(), today = F.isoToday();
+  const today = F.isoToday();
   F.openSheet(esc(u.name), `<div class="stack"><p class="soft">${F.sportName(u)}${F.info(u.sport, u) ? ` · ${F.info(u.sport, u)}` : ''}${u.ai ? ' · Von der KI' : ''}</p>${u.note ? `<p>${esc(u.note)}</p>` : ''}${F.hasDetail(u) ? F.detail(u) : ''}
-    <form id="libplan" class="box stack" data-id="${esc(u.id)}"><label class="field">Tag<input name="date" type="date" value="${today}" min="${today}" max="${span.at(-1)?.date}" required></label>${F.ERR}<button class="btn main">In den Kalender</button></form>
+    <form id="libplan" class="box stack" data-id="${esc(u.id)}"><label class="field">Tag<input name="date" type="date" value="${today}" min="${today}" max="${F.lastDay()}" required></label>${F.ERR}<button class="btn main">In den Kalender</button></form>
     <div class="pair"><button class="btn" data-b="change" data-id="${esc(u.id)}">Ändern</button><button class="btn" data-b="copy" data-id="${esc(u.id)}">Kopieren</button></div>
     <button class="btn t-red" data-b="remove" data-id="${esc(u.id)}">Aus der Bibliothek löschen</button></div>`);
 }
