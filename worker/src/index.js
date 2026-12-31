@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, raceSport, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, PAST_OLD, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { withPlanTargets, planEnd, BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, raceSport, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, PAST_OLD, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchOlder, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -12,7 +12,7 @@ import { cleanTimes, mergeProfile, zones } from './profile.js';
 import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, CONCEPTS, conceptFor, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
-import { ownZones } from './analysis.js';
+import { addChecks, ownZones } from './analysis.js';
 import { cleanImport, overlay } from './imported.js';
 import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
@@ -21,11 +21,12 @@ import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } f
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.38.0';
+const VERSION = '1.39.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
 const KEEP_SESSIONS = 400;
+const OLD_WEEKS = 8; // so viele ältere Wochen je Abruf
 const SHOW_DAYS = 125; // so weit zurück rechnet die Übersicht
 const FILES = 5, FILES_GAP = 20000, FILE_TRIES = 3; // Originaldateien je Durchgang, Abstand der Durchgänge, Versuche je Datei
 const OLDER_YEARS = 3, OLDER_STEP = 28, OLDER_GAP = 20000, OLDER_TRIES = 3; // ältere Daten: Kalenderjahre zurück, Tage je Schritt, Abstand der Schritte, Versuche je Schritt
@@ -119,7 +120,7 @@ function cleanCheck(b, date) {
   };
 }
 function cleanPlan(b, today, until) {
-  const { from, to } = calendarSpan(today, until); // until: letzter Tag mit Plan
+  const { from, to: last } = calendarSpan(today, until), end = planEnd(today), to = last > end ? last : end; // until: letzter Tag mit Plan
   if (!goodDate(b.date, to) || b.date < from) throw new BadRequest('An diesem Tag lässt sich nichts planen.');
   if (!SPORTS.includes(b.sport)) throw new BadRequest('Bitte eine Sportart wählen.');
   return {
@@ -193,15 +194,16 @@ export class Store {
   today() { return localDate(this.now(), this.tz); }
 
   // Höchstens 100 Schlüssel je Aufruf.
-  async listAll(prefix, from = '') {
+  // to: erster Schlüssel, der nicht mehr dazugehört.
+  async listAll(prefix, from = '', to = '') {
     const out = {};
-    let opts = { prefix, limit: 100, ...(from ? { start: prefix + from } : {}) };
+    const end = to ? { end: prefix + to } : {}; let opts = { prefix, limit: 100, ...(from ? { start: prefix + from } : {}), ...end };
     for (;;) {
       const part = await this.db.list(opts);
       let last = null;
       for (const [k, v] of part) { out[k.slice(prefix.length)] = v; last = k; }
       if (part.size < 100) return out;
-      opts = { prefix, limit: 100, startAfter: last };
+      opts = { prefix, limit: 100, startAfter: last, ...end };
     }
   }
   async putAll(entries) {
@@ -318,6 +320,7 @@ export class Store {
     },
     'POST /v1/sessions': (q, b) => this.saveSessions(b),
     'GET /v1/progress': q => this.progress(q),
+    'GET /v1/weeks': q => this.weeks(q),
     'GET /v1/older': async () => { await this.filesSoon(); return json(await this.olderState()); },
     'POST /v1/older': (q, b) => this.setOlder(b),
     'GET /v1/import': async () => json(await this.importState()),
@@ -692,11 +695,25 @@ export class Store {
         ownApp: true, logins: (await this.logins()).length, push: (await this.db.list({ prefix: 'q:', limit: MAX_DEVICES })).size, // die App gibt es auch unter der Server-Adresse
         ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), racePlan: await this.racePlanState(), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
         files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
-        privacy: showPrivacy(privat),
+        privacy: showPrivacy(privat), planTo: planEnd(today),
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
         syncedUntil: synced, stale: !!synced && now - synced > 14 * 60 * MIN,
       },
     };
+  }
+
+  // Ältere Wochen für den Endloskalender, neueste zuletzt. before: Montag, vor dem sie enden. more: Davor gibt es noch etwas.
+  async weeks(q) {
+    const today = this.today(), before = q.get('before') || '';
+    if (!goodDate(before, today) || mondayOf(before) !== before) throw new BadRequest('Diese Wochen gibt es nicht.');
+    const from = addDays(before, -7 * OLD_WEEKS), inside = x => x.date >= from && x.date < before;
+    const [acts, impActs, pulse, sess, plans, ratings, bikes, rides, profile, a1, n1] = await Promise.all([this.listAll('a:', from, before), this.listAll('n:', from, before), this.listAll('h:', from, before), this.listAll('s:'), this.listAll('p:'), this.listAll('e:'), this.db.get('raeder'), this.listAll('b:'), this.db.get('profile'), this.edge('a:'), this.edge('n:')]);
+    const z = zones(profile?.perf, profile?.areas), sessions = Object.values(sess), all = overlay({ days: {}, acts: ownZones(acts, pulse, z), sessions: sessions.filter(inside), weights: {}, impDays: {}, impActs }).acts;
+    const list = calendar({ acts: all, sessions: sessions.filter(inside), plans: withPlanTargets(Object.values(plans).filter(inside), z), ratings, pulse, bikes: bikes || [], rides, today, tz: this.tz, span: { from, to: addDays(before, -1) } });
+    addChecks(list);
+    const first = [a1, n1, ...sessions.map(s => s.date), ...Object.values(plans).map(p => p.date)].filter(Boolean).sort()[0];
+    const more = !!first && first < from;
+    return json({ weeks: more ? list : list.filter(w => first && w.days[6].date >= first), more }); // leere Wochen vor dem ersten Training fallen weg
   }
 
   // Fortschritt über einen Zeitraum, nur beim Öffnen gerechnet.
@@ -914,7 +931,7 @@ export class Store {
   // Tage der Woche, die noch geplant werden können.
   async lastPlan() { return Object.values(await this.listAll('p:')).reduce((m, p) => (p.date > m ? p.date : m), ''); }
   async planDays(monday) {
-    const today = this.today(), { to } = calendarSpan(today, await this.lastPlan());
+    const today = this.today(), last = calendarSpan(today, await this.lastPlan()).to, end = planEnd(today), to = last > end ? last : end;
     if (!goodDate(monday, to) || mondayOf(monday) !== monday || addDays(monday, 6) < today) throw new BadRequest('Diese Woche lässt sich nicht planen.');
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter(d => d >= today);
   }

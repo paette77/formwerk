@@ -143,7 +143,7 @@ summary { min-height: 44px; display: flex; align-items: center; justify-content:
 .stack.tight { gap: 6px; } .box.area { border-left: 4px solid var(--r0); } .box.area.l2 { border-left-color: var(--r1); } .box.area.l3 { border-left-color: var(--r2); } .box.area.l4 { border-left-color: var(--r3); } .box.area.l5 { border-left-color: var(--r4); } .area .btn { min-height: 44px; padding: 8px 6px; }
 /* Kalender */
 .s-swim { --s: var(--light); } .s-ride { --s: var(--accent); } .s-run { --s: var(--yellow); } .s-multi { --s: var(--green); } .s-strength { --s: var(--rem); } .s-other { --s: var(--soft); }
-.weeknav h2 { text-align: center; } .weeknav .icon { font-size: 24px; text-align: center; } .icon:disabled { opacity: .35; cursor: default; }
+.icon:disabled { opacity: .35; cursor: default; }
 /* Summe der Woche: klein gehalten, eine Zeile Sportarten und eine Zeile Knöpfe */
 .weeksum { padding: 12px 14px; } .weeksum .row { font-size: 15px; } .nowrap { white-space: nowrap; }
 .sums { display: flex; flex-wrap: wrap; gap: 8px 7px; margin-top: 8px; }
@@ -186,6 +186,15 @@ button.chip[aria-pressed=true] { background: var(--btn); color: #fff; }
 .chart path.line.f-fitness, .chart path.line.f-fatigue, .chart path.line.f-form { stroke: var(--f); }
 .formnow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; } .formnow div { display: grid; } .formnow strong { font-size: 24px; } .formnow .key { background: var(--f); margin-right: 6px; }
 
+/* Endloskalender: Kopfzeile bleibt stehen, die Wochen laufen darunter durch */
+main { overflow-anchor: none; }
+.calbar { position: sticky; top: 0; z-index: 4; display: grid; gap: 8px; margin: calc(-16px - env(safe-area-inset-top)) -16px 0; padding: calc(8px + env(safe-area-inset-top)) 16px 10px; background: var(--bar); border-bottom: 1px solid var(--line); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.calbar .head { gap: 8px; padding: 0; } .calbar .head > div { flex: 1; } .calbar .head p { display: none; } .calbar h1 { font-size: 18px; white-space: nowrap; } .calbar .head .brand { margin-bottom: 6px; font-size: 12px; gap: 6px; } .calbar .head .brand-logo { height: 13px; }
+.calbar .head .btn { width: auto; flex: none; min-height: 44px; padding: 8px 12px; font-size: 15px; white-space: nowrap; } .calbar.away [data-act=reload] { display: none; } #caltoday { color: var(--accent-text); }
+@media (max-width: 359px) { .calbar .head .brand { font-size: 10px; gap: 4px; } .calbar .head .brand-logo { height: 10px; } }
+#weeks { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); } .wk { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); } #older { padding: 8px 0; justify-items: center; } #older .btn { width: auto; }
+.wkhead { padding: 0 4px; } .wk h2 { font-size: 18px; } .thisweek { color: var(--accent-text); font-weight: 650; }
+.day.empty { padding: 0 12px; } .day.empty h3 { color: var(--soft); font-weight: 550; } .day.empty.today h3 { color: var(--accent-text); } .day.empty .row { min-height: 44px; } .day.empty .add { margin: 0 -6px 0 0; }
 .utop, .flowbars { display: none; } @media (max-width: 899.98px) { .pc, .side { display: none !important; } }
 /* Ab hier PC (seit 1.38, vom Nutzer nach dem Vorbild von pushinglimits.club gewünscht): schwebende Leiste, Farbverlauf, Karten ohne Rand, runde Knöpfe */
 @media (min-width: 900px) {
@@ -218,11 +227,11 @@ button.chip[aria-pressed=true] { background: var(--btn); color: #fff; }
   main:not(.v-empty) .head .brand { display: none; } #tabs .brand { display: grid; justify-items: start; gap: 6px; margin: 4px 12px 18px; } #tabs .brand-logo { width: auto; height: 22px; }
 
   /* Kalender: Woche als Reihe von Karten */
-  .weeknav { justify-content: flex-start; gap: 8px; } .weeknav h2 { font-size: 20px; padding: 0 6px; }
+  .calbar { top: 12px; margin: -8px 0 0; padding: 10px 12px 10px 20px; border: 1px solid var(--line); border-radius: 28px; background: var(--glass); box-shadow: var(--lift); }
+  .calbar .head p { display: block; } .calbar h1 { font-size: 26px; } #weeks { gap: 36px; } .wk { gap: 14px; } .wk h2 { font-size: 20px; }
   .weeksum .row { justify-content: flex-start; gap: 12px; font-size: 17px; }
   .sums { gap: 14px 36px; margin-top: 16px; } .sum { flex: none; border: 0; padding: 0; grid-template-columns: auto auto; column-gap: 12px; align-items: center; } .sum .sbadge { display: grid; grid-row: 1 / 4; }
   .weekmix { display: flex; gap: 2px; height: 8px; margin-top: 20px; border-radius: 9px; overflow: hidden; background: var(--track); } .weekmix i { background: var(--s); }
-  .weeksum { position: relative; } .weeksum .mini { position: absolute; top: 14px; right: 18px; margin: 0; }
   .unit.plan { border: 1px solid var(--line); border-left: 4px solid var(--s); border-radius: 14px; padding: 10px 14px; }
   .day { background: var(--card1); border-color: transparent; border-radius: 20px; }
 
@@ -232,6 +241,7 @@ button.chip[aria-pressed=true] { background: var(--btn); color: #fff; }
 }
 /* Umschalter der Ansicht neben der Überschrift */
 @media (min-width: 1100px) {
+  .calbar { display: flex; flex-wrap: wrap; align-items: center; } .calbar .head { flex: 1; } .calbar .seg { grid-auto-columns: auto; } .calbar .seg button { padding: 0 20px; } .calbar .banner { flex: 1 0 100%; }
   main.v-cal > .head, main.v-stats > .head { grid-row: 1; }
   main.v-cal > .head + .seg.wide, main.v-stats > .head + .seg.wide { grid-row: 1; justify-self: end; align-self: center; margin-right: 60px; grid-auto-columns: auto; } main > .head + .seg.wide button { padding: 0 20px; }
 }
@@ -242,9 +252,10 @@ button.chip[aria-pressed=true] { background: var(--btn); color: #fff; }
 /* Sieben Tage nebeneinander erst, wenn Platz für ganze Wörter ist */
 @media (min-width: 1180px) {
   .week { grid-template-columns: repeat(7, minmax(0, 1fr)); }
-  .day { min-height: 240px; padding: 0; background: none; border: 0; }
+  .day { min-height: 120px; padding: 0; background: none; border: 0; }
   .day > .row { padding: 0 4px; min-height: 44px; } .day > p { padding: 0 4px; } .day.today h3 { color: var(--accent-text); }
   .day .unit { border: 0; border-radius: 18px; background: var(--card1); padding: 12px 11px; } .day .unit:hover { box-shadow: var(--lift); } .day .unit b { font-size: 15px; }
+  .day.empty { padding: 0; min-height: 90px; }
   .day.today .unit { box-shadow: 0 0 0 1.5px var(--accent); }
   .utop { display: flex; justify-content: space-between; align-items: center; color: var(--s); margin-bottom: 6px; } .utop .ic { width: 22px; height: 22px; } .utop i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--green-t); color: var(--card1); font: 700 12px/1 Inter, system-ui, sans-serif; }
   .flowbars { display: block; width: 100%; height: 26px; margin-top: 8px; } .flowbars .z0 { fill: var(--track); } .flowbars .z1 { fill: var(--r0); } .flowbars .z2 { fill: var(--r1); } .flowbars .z3 { fill: var(--r2); } .flowbars .z4 { fill: var(--r3); } .flowbars .z5 { fill: var(--r4); }
