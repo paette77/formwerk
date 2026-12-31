@@ -20,6 +20,8 @@ const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 const GERMAN = ['Kompensationsbereich (KB)', 'Grundlagenausdauer 1 (GA1)', 'Grundlagenausdauer 2 (GA2)', 'Entwicklungsbereich (EB)', 'Spitzenbereich (SB)'], THREE = ['Locker', 'Mittel', 'Hart'];
 // Beginn von Zone 2 bis 5 in Prozent, passend zu den Richtwerten des Servers (Pace als Tempo, CSS bei 1:40). Alles Richtwerte, keine Messung.
 const FIVE = { ftp: [56, 76, 91, 106], lthrRide: [81, 90, 94, 100], runPace: [77.5, 87.7, 94.3, 101], lthrRun: [85, 90, 95, 100], css: [89.3, 94.3, 98, 103.1] };
+// 3 Zonen nach Puls: Beginn von „Mittel“ und „Hart“ nahe der ersten und zweiten Atemschwelle (seit 1.40.1, Quellen in CLAUDE.md).
+const THREE_HR = { lthrRide: { max: [82, 92], hrr: [75, 88] }, lthrRun: { max: [85, 93], hrr: [75, 88] } };
 const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'Maximalpuls'], ['hrr', 'Maximal- und Ruhepuls']] : [])];
 // Methoden je Typ. Der Nutzer möchte nur Modelle mit 3 und 5 Zonen (31.12.2026).
 function methods(key, type) {
@@ -29,7 +31,7 @@ function methods(key, type) {
     return [m('five', `5 Zonen${by}`, NAMES, s), ...(key === 'lthrRide' ? [m('coggan', '5 Zonen nach Coggan', NAMES, [69, 84, 95, 106])] : []), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, [s[1], 100])];
   }
   const s = [60, 70, 80, 90];
-  return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, type === 'max' ? [82, 87] : [75, 82])];
+  return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, THREE_HR[key][type])];
 }
 // Stufen für so viele Bereiche, wie aufeinander folgen.
 const SPREAD = { 1: [2], 2: [2, 4], 3: [2, 3, 5], 4: [1, 2, 3, 5] }, spread = n => SPREAD[n] || Array.from({ length: n }, (_, i) => Math.min(i + 1, 5));
