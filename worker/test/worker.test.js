@@ -632,6 +632,7 @@ await test('KI-Coach: Krafteinheiten, Beschwerden, neue Übungen', async () => {
   assert.doesNotMatch(sent, /Achilles.*schwach|weak|\b33\b|angaben/i); eq(body(-1).output_config.format.schema.properties.units.items.properties.exercises.items.properties.id.enum.length, all.übungen.length);
   // Schwerpunkte: nur bekannte, sie gehen in den Wochenplan.
   r = await draft({ focus: ['knie', 'quatsch', 'rumpf'] }); assert.deepEqual(user(-1).krafttraining.schwerpunkte, ['Knie', 'Rumpf']); assert.deepEqual(r.data.focus, ['Knie', 'Rumpf']); assert.doesNotMatch(JSON.stringify(body(-1).messages), /quatsch/);
+  await draft({ focus: ['hand', 'beweglich', 'maxkraft'] }); assert.deepEqual(user(-1).krafttraining.schwerpunkte, ['Maximalkraft', 'Beweglichkeit', 'Handgelenk']); assert.match(body(-1).system, /"Maximalkraft": schwere/);
   // Freitext zu Beschwerden und Ergänzungen nur mit Zustimmung.
   const note = 'zieht beim Treppensteigen', focus = ['knie']; n = ai.calls.length;
   for (const o of [{ focus, note }, { focus: 'knie' }]) eq((await draft(o)).status, 400);
@@ -748,6 +749,21 @@ await test('KI-Plan bis zum Rennen: Laufen, Woche für Woche, Übernehmen', asyn
   const ids = stored('p:'); eq(ids.includes('p:own') && ids.includes('p:vor') && !ids.includes('p:alt'), true); const cal = r.data.summary.calendar; eq(wide, 25); eq(cal.at(-1).days.some(d => d.planned.length), true); eq(cal.at(-1).monday, p.weeks.findLast(w => w.units.length).monday); eq(r.data.summary.status.aiPlan.to > addDays(T, 90), true);
   // Eine späte Woche lässt sich danach einzeln neu planen, mit den Schwerpunkten des Rennens.
   const late = cal.at(-2).monday; eq((await s.post('/v1/ai-draft', { monday: late, hours: 6, focus: [] })).status, 200); eq(input(-1).schwerpunkte_prozent.run, 75); eq('plan' in input(-1), false); eq((await s.post('/v1/ai-clear', {})).data.summary.status.aiPlan.n, 0); eq(stored('p:').length, 1);
+});
+await test('KI-Plan bis zum Rennen: Freitext nur mit Zustimmung, nur in der Prüfung', async () => {
+  const s = setup(), ai = fakeAI(s), go = b => s.post('/v1/ai-race', b), plan = async () => (await s.get('/v1/ai-race')).data.plan, note = 'zieht beim Treppensteigen', stored = k => JSON.stringify([...s.storage.map].filter(([x]) => x.startsWith(k)));
+  ai.full = true; await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });
+  const race = (await s.post('/v1/race', { name: 'Geheimlauf', date: addDays(T, 20), type: 'olympic', prio: 'A' })).data.summary.season.races[0].id;
+  eq((await go({ action: 'start', race, note })).status, 400); eq(await plan(), null);
+  eq((await go({ action: 'start', race, start: 'next', strength: ['sprung', 'knie'], note: note + 'x'.repeat(600), noteOk: true })).status, 200); eq((await s.get('/v1/export')).data.racePlan.note.length, 500);
+  await s.alarm(); eq(ai.calls.length, 2); const [a, b] = ai.calls.map(c => c.body), sent = JSON.parse(b.messages[0].content);
+  assert.doesNotMatch(JSON.stringify(a), /Treppensteigen/); assert.match(sent.angaben, /Treppensteigen/); assert.deepEqual(sent.schwerpunkte, ['Sprungkraft', 'Knie']); assert.doesNotMatch(JSON.stringify(b.messages), /Geheim|wettkampf|2026/i);
+  eq('new_exercises' in b.output_config.format.schema.properties, false); assert.doesNotMatch(b.system, /new_exercises|neu_1/);
+  let w = (await plan()).weeks[0], k = w.units.find(u => u.sport === 'strength'); assert.match(w.check, /Druck/); assert.deepEqual(k.exercises.map(e => e.id), ['cat_cow', 'glute_bridge', 'plank']); assert.doesNotMatch(stored('j:'), /Treppensteigen/);
+  // Prüfung klappt nicht: Die Krafteinheiten fehlen, nie ungeprüft.
+  ai.checkFails = true; for (let i = 0; i < 9 && (await plan()).state === 'run'; i++) await s.alarm();
+  const p = await plan(); eq(p.state, 'ready'); w = p.weeks[1]; eq(w.units.some(u => u.sport === 'strength'), false); assert.match(w.hints.join(), /einzeln neu/); assert.doesNotMatch(stored(''), /Treppensteigen/); // fertig: Der Text ist weg
+  await go({ action: 'discard' }); await go({ action: 'start', race, note, noteOk: true }); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.doesNotMatch(stored(''), /Treppensteigen/);
 });
 await test('KI-Plan bis zum Rennen: verwerfen, ändern, löschen, Triathlon', async () => {
   const s = setup(), ai = fakeAI(s), go = b => s.post('/v1/ai-race', b), plan = async () => (await s.get('/v1/ai-race')).data.plan, race = async (name, days, type = 'olympic', prio = 'A') => (await s.post('/v1/race', { name, date: addDays(T, days), type, prio })).data.summary.season.races.find(r => r.name === name);

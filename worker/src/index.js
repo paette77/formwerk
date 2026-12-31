@@ -961,33 +961,33 @@ export class Store {
     const draft = await weekDraft({ ...ask, input, dates, ids: frame && frame.all.map(e => e.id), sport, plan: !!plan, sports });
     let units = this.cleanUnits(list(draft.units, 20).map(u => (isObj(u) ? { ...u, exercises: undefined, ex: u.exercises } : u)), dates, null, true).filter(u => sports.includes(u.sport)), check = {};
     units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
-    if (frame) ({ units, check } = await this.coach({ units, frame, first, focus, note, ask }));
+    if (frame) ({ units, check } = await this.coach({ units, frame, first, focus, note, ask, plan: !!plan }));
     else units = units.map(({ ex, ...u }) => u); // Kraftübungen wählt die App
     return { summary: text(draft.summary, 800), units, own, phase, swims: sports.includes('swim'), ...check };
   }
 
   // Prüft die Übungen der Krafteinheiten. Mit Freitext (Beschwerden, Ergänzungen zum Krafttraining) sieht sie ein zweiter KI-Aufruf durch. Klappt er nicht, fallen die Krafteinheiten weg statt ungeprüft zu bleiben.
-  async coach({ units, frame, first, focus, note, ask }) {
+  async coach({ units, frame, first, focus, note, ask, plan = false }) {
     const minutes = (ex, extra = []) => coachedMinutes(ex, id => extra.find(e => e.id === id) || frame.find(id)) * 60, notes = [];
     const power = units.filter(u => u.sport === 'strength'), rest = units.filter(u => u.sport !== 'strength').map(({ ex, ...u }) => u);
     const back = (l, check = {}) => ({ units: [...rest, ...l.map(({ ex, ...u }) => u)].sort((a, b) => a.date.localeCompare(b.date)), check: { focus, note, notes, ...check } });
     let ready = power.map((u, i) => { const exercises = fitCoached(u.ex, frame, first + i); return { ...u, exercises, dur: exercises.length ? minutes(exercises) : u.dur }; }).filter(u => u.exercises.length);
     if (ready.length < power.length) notes.push('Eine Krafteinheit hatte keine passenden Übungen und fehlt deshalb im Entwurf.');
     if (!note) return back(ready);
-    if (rest.length) notes.push('Dein Text gilt nur fürs Krafttraining. Hast du Beschwerden, lass beim Schwimmen, Rad und Laufen weg, was wehtut.');
-    if (!ready.length) { notes.push('Es ist keine Krafteinheit geplant. Dein Text ging deshalb nicht an die KI.'); return back(ready); }
+    if (rest.length && !plan) notes.push('Dein Text gilt nur fürs Krafttraining. Hast du Beschwerden, lass beim Schwimmen, Rad und Laufen weg, was wehtut.');
+    if (!ready.length) { if (!plan) notes.push('Es ist keine Krafteinheit geplant. Dein Text ging deshalb nicht an die KI.'); return back(ready); }
     const input = { angaben: note, ...strengthInput(frame, first, focus), einheiten: ready.map((u, i) => ({ nr: i + 1, minuten: u.dur / 60, übungen: u.exercises.map(e => ({ id: e.id, name: e.name, part: e.part, sets: e.sets, reps: e.count || 0, seconds: e.time || 0, rest: e.rest })) })) };
     let r;
-    try { r = await physioCheck({ ...ask, input, ids: input.übungen.map(e => e.id), nrs: ready.map((_, i) => i + 1) }); } catch (e) {
+    try { r = await physioCheck({ ...ask, input, ids: input.übungen.map(e => e.id), nrs: ready.map((_, i) => i + 1), fresh: !plan }); } catch (e) {
       if (!(e instanceof AiError)) throw e;
       console.error('KI-Fehler: ' + e.kind);
-      notes.push('Die Prüfung der Krafteinheiten hat nicht geklappt. Sie fehlen deshalb im Entwurf. Erstelle ihn später noch einmal.');
+      notes.push('Die Prüfung der Krafteinheiten hat nicht geklappt. Sie fehlen deshalb im Entwurf. ' + (plan ? 'Plane diese Woche später einzeln neu.' : 'Erstelle ihn später noch einmal.'));
       return back([]);
     }
     // Die KI nennt, welche Stellen stark wehtun. Was sie belastet, nimmt der Server selbst heraus.
     const hurt = spots(r.strong_spots);
     if (hurt.length) notes.push(`Starke Beschwerden (${spotNames(hurt).join(', ')}): Lass das bitte ärztlich abklären. Übungen, die diese Stelle belasten, sind nicht im Plan.`);
-    const { ids, made } = cleanNew(r.new_exercises, frame, hurt, this.now(), () => crypto.randomUUID()), seen = r.units.filter(isObj);
+    const { ids, made } = cleanNew(plan ? [] : r.new_exercises, frame, hurt, this.now(), () => crypto.randomUUID()), seen = r.units.filter(isObj);
     ready = ready.map((u, i) => {
       const answer = seen.find(x => x.nr === i + 1), exercises = fitCoached(list(answer?.exercises, 20).map(e => (isObj(e) ? { ...e, id: ids[e.id] || e.id } : e)), frame, first + i, hurt, made);
       return { ...u, exercises, gone: u.exercises.filter(e => !exercises.some(x => x.id === e.id)).map(e => e.name), dur: minutes(exercises, made) };
@@ -1100,6 +1100,7 @@ export class Store {
     if (r.state === 'stop' && more.state === undefined) v.next = null; // inzwischen angehalten
     if (v.state === 'run' && v.weeks.every(w => w.done)) Object.assign(v, { state: 'ready', next: null });
     else if (v.state === 'stop' && v.weeks.every(w => w.done)) Object.assign(v, { state: 'ready', message: null });
+    if (v.state === 'ready') delete v.note; // der Freitext wird nicht mehr gebraucht
     await this.db.put('rennplan', v);
     return v;
   }
@@ -1115,7 +1116,7 @@ export class Store {
     const target = (await this.summary(null, race.date)).season.weeks.find(w => w.monday === monday)?.target, hours = Math.max(0.5, Math.min(40, (target || 0) / 3600));
     const before = Object.values(await this.listAll('j:')).filter(w => w.monday < monday).sort((a, b) => a.monday.localeCompare(b.monday));
     try {
-      const { notes, focus, note, ...week } = await this.draftWeek({ monday, hours, dates, goal, focus: r.focus, note: '', epoch, plan: { nr: i + 1, total: r.weeks.length, left: r.weeks.length - 1 - i, before: recap(before) } });
+      const { notes, focus, note, ...week } = await this.draftWeek({ monday, hours, dates, goal, focus: r.focus, note: r.note || '', epoch, plan: { nr: i + 1, total: r.weeks.length, left: r.weeks.length - 1 - i, before: recap(before) } });
       if (epoch !== this.epoch || (await this.db.get('rennplan'))?.id !== r.id) return null; // inzwischen verworfen oder gelöscht
       await this.db.put('j:' + monday, { monday, hours, dates, notes: notes || [], style: goal.style || '', ...week });
       return this.racePlanSave(r.id, { tries: 0, next: this.now() }, monday);
@@ -1136,6 +1137,8 @@ export class Store {
     const { km, focus, time, ...rest } = old, race = { ...rest, ...cleanRace({ name: old.name, date: old.date, type: old.type, peak: old.peak, ...Object.fromEntries(['type', 'km', 'peak', 'focus', 'time'].filter(k => k in b).map(k => [k, b[k]])), prio: 'A' }, today, old) };
     const other = races.find(r => r.id !== race.id && r.main && mondayOf(r.date) === mondayOf(race.date) && r.date <= race.date);
     if (other) throw new BadRequest(`„${other.name}“ ist in derselben Woche auch ein A-Wettkampf. Setze ihn erst auf B oder C.`);
+    const note = text(b.note, 500);
+    if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
     // Das Konzept steht beim Ziel und gilt damit auch für einzelne Wochen und die Auswertung.
     const style = STYLES.includes(b.style) ? b.style : goal.style || '';
     const from = b.start === 'next' ? addDays(mondayOf(today), 7) : mondayOf(today), weeks = planWeeks(from, race.date);
@@ -1145,7 +1148,7 @@ export class Store {
     if (this.job || (await this.db.get('rennplan'))?.state === 'run') return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     await this.dropRacePlan();
     const now = this.now();
-    await this.db.put({ ['r:' + race.id]: race, goal: { ...goal, style }, rennplan: { id: crypto.randomUUID(), state: 'run', race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], weeks, at: now, tries: 0, next: now } });
+    await this.db.put({ ['r:' + race.id]: race, goal: { ...goal, style }, rennplan: { id: crypto.randomUUID(), state: 'run', race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], ...(note ? { note } : {}), weeks, at: now, tries: 0, next: now } });
     await this.db.setAlarm(now);
     return json({ ok: true, summary: await this.summary() });
   }
@@ -1183,7 +1186,7 @@ export class Store {
     return { ...state, weeks: r.weeks.map(({ monday, done: ready }) => {
       const w = done[monday], s = season.find(x => x.monday === monday), share = w && intensity(w.units);
       if (!w) return { monday, done: ready, hours: (s?.target || 0) / 3600, phase: s ? (s.easy && s.phase !== 'recover' ? 'Entlastung' : s.phase) : null, units: [], hints: [] };
-      return { monday, done: true, hours: w.hours, phase: w.phase, summary: w.summary, intensity: share, units: w.units.map(u => withTargets(u, z)), hints: [...w.notes, ...draftHints({ units: w.units, own: w.own, time: w.swims ? profile?.time : noSwim(profile?.time), dates: w.dates }), ...styleHints(w.style, share, w.phase)] };
+      return { monday, done: true, hours: w.hours, phase: w.phase, summary: w.summary, check: w.check || '', intensity: share, units: w.units.map(u => withTargets(u, z)), hints: [...w.notes, ...draftHints({ units: w.units, own: w.own, time: w.swims ? profile?.time : noSwim(profile?.time), dates: w.dates }), ...styleHints(w.style, share, w.phase)] };
     }) };
   }
 

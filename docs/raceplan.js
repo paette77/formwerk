@@ -19,6 +19,7 @@ export function init(f) {
     else if (e.target.name === 'rsport') { const m = MIX[e.target.value]; f.querySelector('[data-own]').hidden = !m; f.querySelector('[data-goalmix]').hidden = !!m; if (m) KEYS.forEach(k => { f['m_' + k].value = m[k]; }); }
     else if (e.target.name === 'rpfrom') amount(f);
   });
+  document.addEventListener('input', e => { if (e.target.name === 'note' && e.target.form?.id === 'rpstart') amount(e.target.form); });
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button[data-rp]'); if (!b || b.disabled) return;
     ({ start: () => (state() ? show(b) : start()), show: () => show(b), newrace: () => F.raceSheet({}, true), stop: () => act(b, 'stop', 'Angehalten'), go: () => act(b, 'go', 'Es geht weiter'), apply: () => act(b, 'apply', 'Übernommen'),
@@ -41,7 +42,7 @@ const bar = s => `<div class="bar"><i style="width:${Math.max(3, s.done / s.tota
 const radio = (name, value, label, on) => `<label class="chip"><input type="radio" name="${name}" value="${esc(value)}" ${on ? 'checked' : ''}>${label}</label>`;
 const count = f => Math.max(0, Math.round((Date.parse(monday(f.dataset.date)) - Date.parse(monday(F.S.data.today))) / 6048e5) + (f.rpfrom.value === 'next' ? 0 : 1));
 function amount(f) {
-  const n = count(f), ai = F.S.data.status.ai, each = ai?.avg || COST;
+  const n = count(f), ai = F.S.data.status.ai, each = (ai?.avg || COST) * (f.elements.note.value.trim() ? 2 : 1); // mit Freitext zwei Anfragen je Woche
   F.$('#rpcost').textContent = `${weeksOf(n)}, geschätzt etwa ${F.usd(n * each)}`;
   F.$('#rpsum').innerHTML = `<p class="soft small">${ai?.avg ? 'Gerechnet mit deinen bisherigen Kosten je KI-Anfrage.' : 'Grobe Schätzung, weil es noch keine eigenen Werte gibt.'} Deine Kostengrenze unter „Mehr“ gilt auch hier. Die KI braucht meist ein bis fünf Minuten je Woche. Du kannst die App dabei schließen.</p>`;
 }
@@ -60,10 +61,11 @@ export function start(id) {
     <p class="soft small" data-goalmix ${own ? 'hidden' : ''}>Schwerpunkte und Zielzeit kommen aus „Ziel und Schwerpunkte“ im Kalender unter „Saison“.</p>
     <div class="stack" data-own ${own ? '' : 'hidden'}><label class="field">Zielzeit oder Zusatz (freiwillig)<input name="rptime" type="text" maxlength="40" autocomplete="off" placeholder="z. B. unter 4 Stunden" value="${esc(r.time || '')}"></label>
       <fieldset><legend>Schwerpunkte in Prozent (zusammen 100)</legend><div class="pair">${KEYS.map(k => `<label class="field">${F.SPORTS[k]}<input name="m_${k}" type="text" inputmode="numeric" autocomplete="off" value="${mix[k]}"></label>`).join('')}</div><p class="soft small">Eine Sportart mit 0 plant die KI nicht.</p></fieldset></div>
-    <details><summary>Schwerpunkte im Krafttraining (freiwillig)</summary><div class="chips">${Object.entries(F.FOCUS).map(([k, l]) => `<label class="chip"><input type="checkbox" name="focus" value="${k}">${l}</label>`).join('')}</div></details>
+    ${F.focusPick()}
+    ${F.noteField(true)}
     ${F.prio(r) === 'A' ? '' : '<p class="banner info small">Dieses Rennen wird dabei zum A-Wettkampf, damit Phasen und Stunden darauf zulaufen.</p>'}
     <div id="rpsum"></div>
-    <p class="soft small">Es entsteht erst ein Entwurf. Beschwerden berücksichtigt er nicht: Dafür planst du oben „Eine Woche“.</p>
+    <p class="soft small">Es entsteht erst ein Entwurf.</p>
     <p class="soft small">An Anthropic (USA) gehen für jede Woche: Sportart, Distanz und Datum des Rennens, Ziel, Zielzeit, Trainingskonzept, Schwerpunkte, Wünsche, Phase, Wochenstunden, deine Trainingszeiten der letzten Wochen, selbst geplante Einheiten (Tag, Sportart, Dauer, Distanz) und was die KI für die Wochen davor geplant hat. Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Nicht der Name des Rennens, keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>
     ${F.aiRemove()}
     <div class="foot">${F.ERR}<p id="rpcost" class="small"></p><button class="btn main">Plan erstellen</button></div></form>`);
@@ -76,7 +78,9 @@ async function send(f, btn) {
   const mix = Object.fromEntries(KEYS.map(k => [k, Number(d.get('m_' + k).trim() || 0)]));
   if (own && (!Object.values(mix).every(v => Number.isInteger(v) && v >= 0) || KEYS.reduce((a, k) => a + mix[k], 0) !== 100)) return say('Die Schwerpunkte müssen ganze Zahlen sein und zusammen 100 ergeben.');
   if (!count(f)) return say('Bis zum Rennen ist es weniger als eine Woche. Beginne mit dieser Woche.');
-  const body = { action: 'start', race: d.get('rprace'), type: d.get('type'), peak, start: d.get('rpfrom'), style: d.get('style') || '', strength: d.getAll('focus'), ...(own ? { km: km ? F.decimal(km) : null, focus: mix, time: d.get('rptime') } : {}) };
+  const note = d.get('note').trim();
+  if (note && !d.has('noteok')) return say('Bitte stimme zu, dass dein Text an Anthropic geht, oder lösche ihn.');
+  const body = { action: 'start', race: d.get('rprace'), type: d.get('type'), peak, start: d.get('rpfrom'), style: d.get('style') || '', strength: d.getAll('focus'), note, noteOk: !!note, ...(own ? { km: km ? F.decimal(km) : null, focus: mix, time: d.get('rptime') } : {}) };
   if (await F.submit(btn, err, () => F.post('/v1/ai-race', body, 'Die KI plant'))) { plan = null; draw(); watch(); refresh().catch(() => { /* der nächste Durchgang versucht es wieder */ }); }
 }
 
@@ -111,8 +115,8 @@ const total = w => w.units.reduce((n, u) => n + u.dur, 0);
 function week(w, i) {
   const head = `<span><b>Woche ${i + 1}</b> <span class="soft small">ab ${day(w.monday, { day: 'numeric', month: 'short' })}${w.phase ? ` · ${F.PHASES[w.phase] || w.phase}` : ''}</span></span><span class="small nowrap">${w.done ? `${F.dur(total(w))} h` : 'offen'}</span>`;
   if (!w.done) return `<li class="rpweek"><div class="row soft">${head}</div></li>`;
-  const units = w.units.map(u => `<li class="unit s-${F.sportKey(u.sport)}">${F.lines(F.sportKey(u.sport), u.name, `${day(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${F.info(u.sport, u)}`, esc(u.note))}${F.hasDetail(u) ? `<details><summary class="small">${u.exercises?.length ? 'Übungen' : 'Ablauf'}</summary>${F.detail(u)}</details>` : ''}</li>`).join('');
-  return `<li class="rpweek"><details data-w="${w.monday}"><summary>${head}</summary><div class="stack">${w.summary ? `<p>${esc(w.summary)}</p>` : ''}<p class="soft small">Vorgabe ${F.plain(Math.round(w.hours * 10) / 10)} h für die ganze Woche${w.intensity ? ` · ${w.intensity.easy} % locker, ${100 - w.intensity.easy} % intensiv` : ''}</p>${w.hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${w.hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}${units ? `<ul class="units">${units}</ul>` : '<p class="soft">Keine Einheiten von der KI.</p>'}</div></details></li>`;
+  const units = w.units.map(u => `<li class="unit s-${F.sportKey(u.sport)}">${F.lines(F.sportKey(u.sport), u.name, `${day(u.date, { weekday: 'long', day: 'numeric', month: 'short' })} · ${F.info(u.sport, u)}`, esc(u.note))}${u.gone?.length ? `<p class="small">Nicht mehr dabei: ${u.gone.map(esc).join(', ')}</p>` : ''}${F.hasDetail(u) ? `<details><summary class="small">${u.exercises?.length ? 'Übungen' : 'Ablauf'}</summary>${F.detail(u)}</details>` : ''}</li>`).join('');
+  return `<li class="rpweek"><details data-w="${w.monday}"><summary>${head}</summary><div class="stack">${w.summary ? `<p>${esc(w.summary)}</p>` : ''}<p class="soft small">Vorgabe ${F.plain(Math.round(w.hours * 10) / 10)} h für die ganze Woche${w.intensity ? ` · ${w.intensity.easy} % locker, ${100 - w.intensity.easy} % intensiv` : ''}</p>${w.hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${w.hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}${w.check ? `<div><p><b>Prüfung der Krafteinheiten</b></p><p class="small">${esc(w.check)}</p><p class="soft small">Von einer KI, keine Behandlung.</p></div>` : ''}${units ? `<ul class="units">${units}</ul>` : '<p class="soft">Keine Einheiten von der KI.</p>'}</div></details></li>`;
 }
 function draw() {
   const s = state(); if (!s) return;
@@ -121,7 +125,7 @@ function draw() {
   const text = { run: 'Die KI plant gerade, meist ein bis fünf Minuten je Woche. Du kannst die App schließen.', ready: 'Alle Wochen sind geplant. Tippe auf eine Woche, um sie anzusehen.', stop: esc(s.message) || 'Angehalten. Du kannst weiterplanen oder die fertigen Wochen übernehmen.' }[s.state];
   const main = s.state === 'run' ? '<button class="btn" data-rp="stop">Anhalten</button>' : `${s.state === 'stop' ? '<button class="btn main" data-rp="go">Weiterplanen</button>' : ''}${some ? `<button class="btn ${s.state === 'ready' ? 'main' : ''}" data-rp="apply">${s.state === 'ready' ? 'In den Kalender übernehmen' : 'Fertige Wochen übernehmen'}</button>` : ''}`;
   const html = `<div id="rplan" class="stack" data-mark="${esc(mark)}"><div><h3 class="names">${esc(s.name)}</h3><p class="soft small">${day(s.date)}</p></div><p>${text}</p>${s.state === 'ready' ? '' : `${bar(s)}<p class="soft small">${s.done} von ${weeksOf(s.total)} fertig</p>`}<ul class="rpweeks">${weeks.map(week).join('')}</ul>
-    <p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten in diesen Wochen ab heute werden ersetzt, selbst geplante bleiben. Einzelne Wochen kannst du später mit „KI-Plan erstellen“ neu planen.</p><div class="foot">${F.ERR}${main}<button class="btn" data-rp="discard">Verwerfen</button></div></div>`;
+    <p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten in diesen Wochen ab heute werden ersetzt, selbst geplante bleiben. Einzelne Wochen kannst du später unter „KI-Coach“ neu planen.</p><div class="foot">${F.ERR}${main}<button class="btn" data-rp="discard">Verwerfen</button></div></div>`;
   if (sheet()) body.innerHTML = html; else F.openSheet('Plan bis zum Rennen', html); // offen: nur den Inhalt tauschen, sonst blendet das Fenster jedes Mal neu ein
   for (const d of document.querySelectorAll('#rplan details[data-w]')) d.open = open.includes(d.dataset.w);
   if (top) F.$('#sheet .body').scrollTop = top;

@@ -12,6 +12,8 @@ export const SPOTS = {
   oberschenkel: ['Oberschenkel', ['squat', 'hinge', 'single_leg', 'plyo'], ['beinbeuger']], knie: ['Knie', ['squat', 'single_leg', 'plyo'], ['knie']],
   wade: ['Wade/Achillessehne', ['calf', 'foot', 'plyo'], ['achilles']], fuss: ['Fuß/Sprunggelenk', ['calf', 'foot', 'single_leg', 'plyo'], ['balance', 'achilles']], rumpf: ['Rumpf', ['core_anti_ext', 'core_lat', 'core_rot'], ['rumpf']],
 };
+// Trainingsziele als Schwerpunkt (seit 1.36). Was sie bedeuten, steht in COACH in ai.js. Rumpf und Hüfte sind zugleich Körperstellen.
+export const AIMS = { maxkraft: 'Maximalkraft', sprung: 'Sprungkraft', zug: 'Zugkraft', beweglich: 'Beweglichkeit' };
 export const MUSCLE_KEYS = ['quad', 'ham', 'glute', 'gmed', 'add', 'calf', 'abs', 'lowback', 'chest', 'back', 'delt', 'bic', 'tri', 'fore'];
 export const NEW_PATTERNS = Object.keys(PATTERNS);
 export const EX_PARTS = ['warm', 'act', 'main', 'cool'];
@@ -22,10 +24,10 @@ const MAX_NEW = 3, MAX_EX = 14, MAX_CUSTOM = 60;
 export function cleanFocus(v) {
   if (v === undefined) return null;
   if (!Array.isArray(v)) throw new BadRequest('Die Schwerpunkte sind nicht lesbar.');
-  return spots(v);
+  return [...Object.keys(AIMS), ...Object.keys(SPOTS)].filter(k => list(v, 20).includes(k));
 }
 export const spots = v => Object.keys(SPOTS).filter(k => list(v, 20).includes(k));
-export const spotNames = keys => keys.map(k => SPOTS[k][0]);
+export const spotNames = keys => keys.map(k => AIMS[k] || SPOTS[k][0]);
 // Bei starken Beschwerden fällt alles weg, was die Stelle belastet oder gezielt an ihr arbeitet.
 export const blocked = (ex, hurt) => hurt.some(k => { const [, patterns, weak] = SPOTS[k]; return patterns.includes(ex.pattern) || (ex.targets || []).some(t => weak.includes(t)); });
 

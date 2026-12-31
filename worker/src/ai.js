@@ -92,7 +92,7 @@ Nenne nirgends Gewichte in Kilogramm, die schlägt die App vor.`;
 const COACH = `Bei "strength" planst du auch die Übungen, passend zu "krafttraining": Phase, Erfahrung und Geräte. Bei allen anderen Sportarten ist "exercises" leer.
 ${DOSE}
 Richte dich nach Sätzen, Wiederholungen und Pausen der "kraftphase". Übungen fürs Halten, Mobilisieren und Aktivieren brauchen weniger Sätze. Nicht mehr Krafteinheiten als "höchstens_einheiten", zusammen mit den schon trainierten und geplanten.
-Gibt es "schwerpunkte", bekommen diese Körperstellen mehr Übungen oder Sätze. Der Rest des Körpers bleibt trotzdem dabei, und die Einheit wird dadurch nicht länger.
+Gibt es "schwerpunkte", bekommen diese Trainingsziele und Körperstellen mehr Übungen oder Sätze. "Maximalkraft": schwere Grundübungen für die Beine (Kniebeuge, Hüftstreckung, einbeinig) am Anfang des Hauptteils, mit langen Pausen. "Sprungkraft": ein bis zwei Sprungübungen direkt nach dem Aktivieren, wenige Wiederholungen, nicht am Tag vor einer harten Laufeinheit. "Zugkraft": Zugübungen und Schulterstabilität fürs Schwimmen. "Hüfte": Gesäß und seitliche Hüfte. "Beweglichkeit": mehr Mobilisieren und Dehnen. Die "kraftphase" bleibt dabei der Rahmen. Der Rest des Körpers bleibt trotzdem dabei, und die Einheit wird dadurch nicht länger.
 Gibt es "geräte_je_krafteinheit", gilt der erste Eintrag für deine erste Krafteinheit der Woche und so weiter, der letzte auch für alle danach.
 Verteile über die Woche Kniebeuge, Hüftstreckung, einbeinige Übungen, Zug, Druck, Schulter, Rumpf und Wade. Nimm für den Hauptteil gängige Übungen, damit sie von Woche zu Woche gleich bleiben können. Stimme das Krafttraining auf harte Ausdauertage ab.
 "minutes" passt zu den Übungen, meist 30 bis 60. Nenne in "title" und "note" keine einzelnen Übungen, sie können sich noch ändern.`;
@@ -180,9 +180,11 @@ ${DOSE}
 "new_exercises" ist meist leer. Nur wenn in "übungen" nichts Passendes steht, beschreibst du höchstens drei neue, bewährte Übungen mit den Kennungen "neu_1" bis "neu_3" und verwendest sie in den Einheiten. "eq" ist das Gerät und muss zu den vorhandenen Geräten passen ("koerper" ist Körpergewicht), "level" 1 einfach bis 3 schwer, "type" "reps" oder "time". "cue" beschreibt die Ausführung in drei bis fünf klaren Sätzen, "why" den Zweck. "muscles" nennt zuerst den Hauptmuskel.
 "summary" erklärt in zwei oder drei Sätzen, was du geändert hast.
 Stelle keine Diagnose, nenne keine möglichen Ursachen oder Krankheiten, versprich keine Heilung oder Linderung und behaupte nicht, dass eine Übung ungefährlich ist.`;
-export function physioCheck({ ids, nrs, ...o }) {
-  return ask({ ...o, system: CHECK, schema: obj({
-    summary: str, strong_spots: many(oneOf(Object.keys(SPOTS))), units: many(obj({ nr: { type: 'integer', enum: nrs }, exercises: many(obj({ ...exercise([...ids, 'neu_1', 'neu_2', 'neu_3']), why: str })) })),
-    new_exercises: many(obj({ id: oneOf(['neu_1', 'neu_2', 'neu_3']), name: str, pattern: oneOf(NEW_PATTERNS), eq: oneOf(Object.keys(EQUIPMENT)), level: { type: 'integer', enum: [1, 2, 3] }, type: oneOf(['reps', 'time']), per_side: { type: 'boolean' }, cue: str, why: str, targets: many(oneOf(Object.keys(WEAK_SPOTS))), muscles: many(oneOf(MUSCLE_KEYS)) })),
+// fresh false: ohne neue Übungen. Im Plan bis zum Rennen könnte sie niemand einzeln freigeben.
+export function physioCheck({ ids, nrs, fresh = true, ...o }) {
+  const made = ['neu_1', 'neu_2', 'neu_3'];
+  return ask({ ...o, system: fresh ? CHECK : CHECK.replace(/"new_exercises" ist meist leer.*\n/, '').replace(', auch keine neue Übung dafür', ''), schema: obj({
+    summary: str, strong_spots: many(oneOf(Object.keys(SPOTS))), units: many(obj({ nr: { type: 'integer', enum: nrs }, exercises: many(obj({ ...exercise(fresh ? [...ids, ...made] : ids), why: str })) })),
+    ...(fresh ? { new_exercises: many(obj({ id: oneOf(made), name: str, pattern: oneOf(NEW_PATTERNS), eq: oneOf(Object.keys(EQUIPMENT)), level: { type: 'integer', enum: [1, 2, 3] }, type: oneOf(['reps', 'time']), per_side: { type: 'boolean' }, cue: str, why: str, targets: many(oneOf(Object.keys(WEAK_SPOTS))), muscles: many(oneOf(MUSCLE_KEYS)) })) } : {}),
   }) });
 }

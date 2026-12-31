@@ -160,10 +160,10 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
     // Prüfung bei Beschwerden: tauscht die Kniebeuge und schlägt eine neue Übung vor.
     const check = () => ({ summary: 'Weniger Druck aufs Knie <b>.', strong_spots: ai.strong || [], units: [{ nr: 1, exercises: rows(ai.checked || [['cat_cow', 'warm', 1, 8, 0, 15], ['glute_bridge', 'main', 3, 12, 0, 60, 'Belastet das Knie wenig.'], ['neu_1', 'main', 3, 0, 30, 45, 'Ruhiges Halten.'], ['plank', 'main', 3, 0, 40]]) }],
       new_exercises: [{ id: 'neu_1', name: 'Brücke halten <i>', pattern: 'hinge', eq: 'koerper', level: 1, type: 'time', per_side: false, cue: 'Rückenlage, Füße aufstellen. Becken heben und halten.', why: 'Kräftigt Gesäß und Beinrückseite.', targets: ['beinbeuger'], muscles: ['glute', 'ham'] }, ...(ai.more || [])] });
-    if (props.new_exercises && ai.checkFails) return new Response('{}', { status: 529 });
-    const days = props.new_exercises ? [] : body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
+    if (props.strong_spots && ai.checkFails) return new Response('{}', { status: 529 });
+    const days = props.strong_spots ? [] : body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
     const coached = !!props.units.items.properties.exercises;
-    const plan = props.new_exercises ? check() : { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
+    const plan = props.strong_spots ? check() : { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', units: ai.empty ? [] : [
       { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 0, note: 'Saubere Technik.', exercises: [], steps: [
         step('warmup', 'swim', { meters: 300 }), step('main', 'swim', { repeat: 12, meters: 100, zone: 4, rest: 20, text: 'gleichmäßig <i>' }), step('cooldown', 'swim', { meters: 300, zone: 0 })] },
       { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.', exercises: [], steps: [step('main', 'run', { seconds: 2400, zone: 2 })] },
