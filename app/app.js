@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.34.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.35.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -102,6 +102,7 @@ async function load(force) {
     if (run !== S.run) return; // inzwischen getrennt oder gelöscht
     take(d); S.offline = false; S.auth = true; S.problem = null;
     if (d.status.draft?.state === 'running') watchDraft();
+    R?.watch();
   } catch (e) {
     if (run !== S.run) return;
     S.offline = !!e.offline; S.auth = e.status !== 401; S.problem = e.offline || e.status === 401 ? null : e.message;
@@ -145,6 +146,15 @@ async function loadLong() {
 function mountLong() {
   if (!$('#longterm')) return;
   if (L) L.mount(); else loadLong().then(m => m.mount(), e => { if ($('#ltop')) { $('#ltop').innerHTML = `<p class="soft">${esc(e.message)}</p>`; $('#lbody').innerHTML = weekCard(); } });
+}
+// KI-Plan bis zum Rennen (raceplan.js), lädt im Hintergrund.
+let R = null;
+async function loadRacePlan() {
+  if (R) return R;
+  const m = await import('./raceplan.js');
+  if (!R) { m.init({ S, $, ERR, esc, api, card, toast, submit, post, render: () => render(), openSheet, closeSheet, forms, decimal, plain, dur, dayText, info, lines, detail, hasDetail, sportKey, usd, aiSheet, raceSheet, raceKind, raceName, sportOfRace, prio, SPORTS, PHASES, FOCUS }); R = m; }
+  R.watch();
+  return R;
 }
 // Übernahme aus TrainingPeaks (tpimport.js), lädt erst beim ersten Öffnen.
 let T = null;
@@ -404,7 +414,20 @@ function findPlan(id) {
   return null;
 }
 // ---------- Saison ----------
-const RACES = { sprint: ['Sprint', 7], olympic: ['Olympisch', 9], middle: ['Mitteldistanz', 12], long: ['Langdistanz', 16], other: ['Andere', 8] };
+// Name, Stunden der stärksten Woche, Sportart. Gleich halten mit RACE_TYPES in worker/src/model.js.
+const TRI_RACES = { sprint: ['Sprint', 7], olympic: ['Olympisch', 9], middle: ['Mitteldistanz', 12], long: ['Langdistanz', 16], other: ['Andere', 8] };
+const rideRaces = s => ({ [`${s}_short`]: ['Bis 70 km', 7, s], [`${s}_mid`]: ['70 bis 120 km', 9, s], [`${s}_long`]: ['120 bis 180 km', 11, s], [`${s}_ultra`]: ['Über 180 km', 13, s] });
+const RACES = { ...TRI_RACES, run_5: ['5 km', 5, 'run'], run_10: ['10 km', 6, 'run'], run_half: ['Halbmarathon', 7, 'run'], run_marathon: ['Marathon', 9, 'run'], run_other: ['Andere', 7, 'run'], ...rideRaces('road'), ...rideRaces('gravel') };
+const RACE_SPORTS = { tri: 'Triathlon', run: 'Laufen', road: 'Rennrad', gravel: 'Gravel' }, FIRST_RACE = { tri: 'olympic', run: 'run_10', road: 'road_mid', gravel: 'gravel_mid' };
+const sportOfRace = type => RACES[type]?.[2] || 'tri';
+const raceName = r => { const s = sportOfRace(r.type), l = RACES[r.type]?.[0] || ''; return s === 'tri' ? l : `${RACE_SPORTS[s]}, ${r.km ? `${plain(r.km)} km` : l === 'Andere' ? 'andere Distanz' : l}`; };
+// Sportart und Distanz eines Wettkampfs. Beim Wechsel der Sportart zeichnet das Ereignis unten nur den Teil mit der Distanz neu.
+const raceDist = (type, km) => `<fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).filter(([k]) => sportOfRace(k) === sportOfRace(type)).map(([k, [l]]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>${sportOfRace(type) === 'tri' ? '' : `<label class="field" data-km ${needsKm(type) ? '' : 'hidden'}>Genaue Strecke in km (freiwillig)<input name="km" type="text" inputmode="decimal" autocomplete="off" value="${plain(km)}"></label>`}`;
+const needsKm = type => /_other$|^(road|gravel)_/.test(type);
+function raceKind(r) {
+  const type = RACES[r.type] ? r.type : 'olympic', sport = sportOfRace(type);
+  return `<fieldset><legend>Sportart</legend><div class="chips">${Object.entries(RACE_SPORTS).map(([k, l]) => `<label class="chip"><input type="radio" name="rsport" value="${k}" ${k === sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset><div class="stack" data-racedist>${raceDist(type, r.km)}</div>`;
+}
 const PHASES = { recover: 'Erholung', base: 'Grundlage', build: 'Aufbau', taper: 'Tapering', race: 'Wettkampfwoche' };
 const PRIO = { A: ['Hauptziel', 'Der Plan läuft darauf zu, mit Tapering davor und Erholung danach.'], B: ['Wichtig', 'Nur die Wettkampfwoche wird leichter, danach geht der Plan weiter.'], C: ['Training', 'Der Plan ändert sich nicht.'] };
 const prio = r => (PRIO[r.prio] ? r.prio : r.main === false ? 'C' : 'A'); // ältere Server kennen nur „main“
@@ -430,25 +453,26 @@ function seasonView() {
   const s = S.data.season;
   if (!s) return card('<p class="soft">Der Saisonplan erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
   const main = mainRace(), planned = new Set(s.weeks.map(w => w.race ?? s.main)), upcoming = s.races.filter(r => r.date >= S.data.today);
-  const races = upcoming.map(r => `<li><button class="unit ${planned.has(r.id) ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${RACES[r.type]?.[0] || ''}</span><span class="soft small">${countdown(r.date)} · ${prio(r)}-Wettkampf</span>${(x => `<span class="small ${x.warn ? '' : 'soft'}">${x.warn ? '⚠️ ' : ''}${esc(x.text)}</span>`)(raceRole(r, s))}${paceText(r) ? `<span class="soft small">${paceText(r)}</span>` : ''}</button></li>`).join('');
+  const races = upcoming.map(r => `<li><button class="unit ${planned.has(r.id) ? 's-ride' : 's-other'}" data-race="${esc(r.id)}"><b class="names">${esc(r.name)}</b><span class="soft small">${dayText(r.date, { day: 'numeric', month: 'long', year: 'numeric' })} · ${raceName(r)}</span><span class="soft small">${countdown(r.date)} · ${prio(r)}-Wettkampf</span>${(x => `<span class="small ${x.warn ? '' : 'soft'}">${x.warn ? '⚠️ ' : ''}${esc(x.text)}</span>`)(raceRole(r, s))}${paceText(r) ? `<span class="soft small">${paceText(r)}</span>` : ''}</button></li>`).join('');
   const top = Math.max(1, ...s.weeks.map(w => Math.max(w.target, w.done)));
   const rows = id => s.weeks.filter(w => (w.race ?? s.main) === id).map(w => {
     const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
     return `<li><button class="sweek ${current ? 'now' : ''}" data-target="${w.monday}"><span class="row"><span><b>${dayText(w.monday)}</b> <span class="soft small">${phaseName(w)}</span></span><span class="small">${w.monday <= S.data.today ? `${hours(w.done)} von ` : ''}${hours(w.target)}${w.own ? ' ✎' : ''}</span></span><span class="sbar" aria-hidden="true"><i class="goal" style="width:${w.target / top * 100}%"></i><i style="width:${w.done / top * 100}%"></i></span></button></li>`;
   }).join('');
-  return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt die App Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide')
+  return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt die App Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide') + (R ? R.card() + R.seasonCard() : '')
     + (main ? upcoming.filter(r => planned.has(r.id)).map((r, i) => card(`<div class="stack"><h2>Wochen bis ${esc(r.name)}</h2>${i ? '' : `<p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).${S.data.profile?.time?.max ? ` Deine Obergrenze: ${plain(S.data.profile.time.max)} h.` : ''}</p>`}<ul class="units">${rows(r.id)}</ul></div>`, 'wide names')).join('') : '');
 }
-function raceSheet(r = {}) {
-  const type = RACES[r.type] ? r.type : 'olympic', chosen = r.id ? prio(r) : S.data.season?.races.some(x => x.date >= S.data.today && prio(x) === 'A') ? '' : 'A'; // gibt es schon einen A-Wettkampf, soll bewusst gewählt werden
-  openSheet(r.id ? 'Wettkampf ändern' : 'Wettkampf eintragen', `<form id="race" class="stack" data-id="${esc(r.id || '')}">
+// back: danach geht es zurück zum KI-Plan bis zum Rennen.
+function raceSheet(r = {}, back = false) {
+  const type = RACES[r.type] ? r.type : 'olympic', chosen = back ? 'A' : r.id ? prio(r) : S.data.season?.races.some(x => x.date >= S.data.today && prio(x) === 'A') ? '' : 'A'; // gibt es schon einen A-Wettkampf, soll bewusst gewählt werden
+  openSheet(r.id ? 'Wettkampf ändern' : 'Wettkampf eintragen', `<form id="race" class="stack" data-id="${esc(r.id || '')}" ${back ? 'data-back' : ''}>
     <label class="field">Name<input name="name" type="text" maxlength="80" autocomplete="off" value="${esc(r.name || '')}" required></label>
     <label class="field">Tag<input name="date" type="date" value="${esc(r.date || '')}" required></label>
-    <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="type" value="${k}" ${k === type ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+    ${raceKind({ ...r, type })}
     <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${num(r.peak ?? RACES[type][1], (r.peak ?? 0) % 1 ? 1 : 0)}"></label>
     <fieldset><legend>Wie wichtig ist er?</legend><div class="chips">${Object.entries(PRIO).map(([k, [l]]) => `<label class="chip"><input type="radio" name="prio" value="${k}" ${k === chosen ? 'checked' : ''}>${k} · ${l}</label>`).join('')}</div>
       ${Object.entries(PRIO).map(([k, [, t]]) => `<p class="soft small"><b>${k}</b> ${t}</p>`).join('')}<p class="soft small">Du kannst mehrere A-Wettkämpfe haben. Der Plan läuft der Reihe nach auf jeden zu.</p></fieldset>
-    <details ${r.goal ? 'open' : ''}><summary>Zielzeiten (freiwillig)</summary>${timeFields(r.goal)}</details>
+    <details ${r.goal ? 'open' : ''}><summary>Zielzeiten (freiwillig)</summary>${timeFields(r.goal, sportOfRace(type) !== 'tri')}</details>
     <div class="foot">${ERR}<button class="btn main">Speichern</button>${r.id ? `<button type="button" class="btn t-red" data-act="racedel" data-id="${esc(r.id)}">Löschen</button>` : ''}</div></form>`);
 }
 function targetSheet(monday) {
@@ -466,10 +490,11 @@ const andList = l => (l.length > 1 ? `${l.slice(0, -1).join(', ')} und ${l.at(-1
 function paceText(r) {
   const p = r.pace, g = r.goal;
   if (!p || !g) return '';
+  if (sportOfRace(r.type) !== 'tri') { const v = p.run?.perKm ? `${mss(p.run.perKm)} min/km` : p.ride?.kmh ? `${num(p.ride.kmh, 1)} km/h` : ''; return g.total ? `Ziel ${hms(g.total)} h${v ? ` (${v})` : ''}` : ''; }
   const legs = [p.swim && `Schwimmen ${hms(p.swim.sec)}${p.swim.per100 ? ` (${mss(p.swim.per100)} min/100 m)` : ''}`, p.ride && `Rad ${hms(p.ride.sec)}${p.ride.kmh ? ` (${num(p.ride.kmh, 1)} km/h)` : ''}`, p.run && `Laufen ${hms(p.run.sec)}${p.run.perKm ? ` (${mss(p.run.perKm)} min/km)` : ''}`];
   return [g.total && `Ziel ${hms(g.total)} h`, ...legs, p.rest > 0 && p.missing.length < 4 && p.missing.length && `übrig für ${andList(p.missing.map(k => LEGS[k][0]))}: ${hms(p.rest)} h`].filter(Boolean).join(' · ');
 }
-const timeFields = t => `<div class="stack"><p class="soft small">Als Stunden:Minuten oder Stunden:Minuten:Sekunden, zum Beispiel 0:38 oder 2:45:30. Leer lassen, was du nicht weißt.</p><div class="pair">${Object.entries(LEGS).map(([k, [l]]) => `<label class="field">${l}<input name="t_${k}" type="text" autocomplete="off" value="${t?.[k] ? hms(t[k]) : ''}"></label>`).join('')}</div></div>`;
+const timeFields = (t, one = false) => `<div class="stack"><p class="soft small">Als Stunden:Minuten oder Stunden:Minuten:Sekunden, zum Beispiel 0:38 oder 2:45:30. Leer lassen, was du nicht weißt.</p><div class="pair">${Object.entries(LEGS).map(([k, [l]]) => `<label class="field" ${k === 'total' ? '' : 'data-leg'} ${one && k !== 'total' ? 'hidden' : ''}>${l}<input name="t_${k}" type="text" autocomplete="off" value="${t?.[k] ? hms(t[k]) : ''}"></label>`).join('')}</div></div>`;
 // „2:45“ sind Stunden:Minuten. Passt das nicht zur Strecke (z. B. 12:30 beim Schwimmen), sind es Minuten:Sekunden.
 function readTime(v, maxHours) {
   const p = v.trim().split(':');
@@ -480,7 +505,7 @@ function readTime(v, maxHours) {
 function readTimes(d) {
   const out = {};
   for (const [k, [l, max]] of Object.entries(LEGS)) {
-    const v = d.get('t_' + k).trim(), sec = v ? readTime(v, max) : null;
+    const v = k !== 'total' && (d.get('rsport') || 'tri') !== 'tri' ? '' : d.get('t_' + k).trim(), sec = v ? readTime(v, max) : null;
     if (v && !(sec > 0 && sec <= max * 3600)) { sheetErr().textContent = `${l}: Bitte die Zeit so angeben: 2:45 oder 2:45:30.`; return null; }
     out[k] = sec;
   }
@@ -522,7 +547,7 @@ const profileSheets = {
   result(nr) {
     const r = nr === undefined ? {} : S.data.profile.results[nr];
     openSheet(nr === undefined ? 'Ergebnis eintragen' : 'Ergebnis ändern', `<form id="presult" class="stack" data-nr="${nr ?? ''}">${field('name', 'Wettkampf', r.name || '')}${field('year', 'Jahr', plain(r.year), { mode: 'numeric' })}
-      <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="kind" value="${k}" ${k === (r.type || 'middle') ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+      <fieldset><legend>Distanz</legend><div class="chips">${Object.entries(TRI_RACES).map(([k, [l]]) => `<label class="chip"><input type="radio" name="kind" value="${k}" ${k === (r.type || 'middle') ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
       ${timeFields(r.times)}${save(nr === undefined ? '' : `<button type="button" class="btn t-red" data-act="resultdel" data-nr="${nr}">Löschen</button>`)}</form>`);
   },
   body() {
@@ -979,13 +1004,13 @@ function aiSheet(monday) {
   if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`);
   if (!S.data.goal) return goalSheet();
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
-  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText(S.data.goal.focus)}${S.data.goal.style ? ` · Prinzip ${STYLES[S.data.goal.style]}` : ''}</p>
+  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText((R && R.mixOf(S.data.season?.races.find(r => r.id === (S.data.season.weeks.find(x => x.monday === monday)?.race ?? S.data.season.main)))) || S.data.goal.focus)}${S.data.goal.style ? ` · Prinzip ${STYLES[S.data.goal.style]}` : ''}</p>
     <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
     <fieldset><legend>Welche Schwerpunkte willst du setzen?</legend><p class="soft small">Fürs Krafttraining, mehrere sind möglich. Ohne Auswahl plant die KI ausgewogen.</p><div class="chips">${Object.entries(FOCUS).map(([k, l]) => `<label class="chip"><input type="checkbox" name="focus" value="${k}">${l}</label>`).join('')}</div></fieldset>
     <label class="field">Beschwerden oder Ergänzungen zum Krafttraining (freiwillig)<textarea name="note" rows="3" maxlength="500" placeholder="z. B. Rücken: vor allem unterer Rücken. Knie zieht beim Treppensteigen."></textarea></label>
     <div id="hurts" class="banner" hidden><div class="stack"><p class="small">Eine zweite KI-Anfrage passt damit die Krafteinheiten an, bei Beschwerden aus Sicht der Physiotherapie. Dein Text gilt nur fürs Krafttraining. Das ist eine KI, keine echte Physiotherapie und keine Behandlung. Lass starke oder anhaltende Schmerzen untersuchen.</p>
       <label class="check"><input type="checkbox" name="noteok"><span>Ich stimme zu: Mein Text geht für diesen Entwurf an Anthropic (USA), auch Angaben zu Beschwerden. Ich schreibe keine Namen hinein.</span></label></div></div>
-    <p class="soft small">An Anthropic (USA) gehen: Ziel, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Trainingsprinzip, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
 }
 const usd = v => `${num(v, 2)} US-Dollar`;
 function costLine() {
@@ -1070,7 +1095,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan erstellen</button>` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide weeksum')
+    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan erstellen</button>${R ? R.button() : ''}` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide weeksum')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -1211,7 +1236,7 @@ const CALC = `<div class="text soft">
 const AREAS = { week: 'Fortschritt', endurance: 'Ausdauer', strength: 'Kraft', recovery: 'Erholung' };
 const views = {
   cal() { return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
-  home() { return head('Übersicht', stand()) + banner() + (K ? K.topCards() : '') + checkCard() + rings() + adaptCard() + draftCard() + todayPlan() + trainCard() + tiles() + raceCard() + checkLine(); },
+  home() { return head('Übersicht', stand()) + banner() + (K ? K.topCards() : '') + checkCard() + rings() + adaptCard() + draftCard() + (R ? R.card() : '') + todayPlan() + trainCard() + tiles() + raceCard() + checkLine(); },
   stats() {
     const area = AREAS[S.stats] ? S.stats : 'week', only = (...keys) => CHARTS.filter(c => keys.includes(c.key)).map(chart).join('');
     const rows = S.data.history.slice(-S.range).reverse();
@@ -1391,11 +1416,14 @@ const forms = {
   },
   async race(f, btn) {
     const d = new FormData(f), peak = d.get('peak').trim() ? decimal(d.get('peak')) : null;
+    const km = d.get('km')?.trim() && needsKm(d.get('type')) ? decimal(d.get('km')) : null;
+    if (km !== null && !(km >= 1 && km <= 2000)) { sheetErr().textContent = 'Bitte die Strecke in Kilometern angeben.'; return; }
     if (peak !== null && !(peak >= 1 && peak <= 40)) { sheetErr().textContent = 'Bitte zwischen 1 und 40 Stunden angeben.'; return; }
     if (!d.get('prio')) { sheetErr().textContent = 'Bitte wähle A, B oder C.'; return; }
-    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), peak, prio: d.get('prio'), main: d.get('prio') === 'A', goal: readTimes(d) };
+    const body = { id: f.dataset.id || undefined, name: d.get('name'), date: d.get('date'), type: d.get('type'), km, peak, prio: d.get('prio'), main: d.get('prio') === 'A', goal: readTimes(d) };
     if (!body.goal) return;
-    if (await submit(btn, sheetErr(), () => post('/v1/race', body))) closeSheet();
+    const back = 'back' in f.dataset;
+    if (await submit(btn, sheetErr(), () => post('/v1/race', body))) { closeSheet(); if (back) R.start(S.data.season.races.find(x => x.name === body.name.trim() && x.date === body.date)?.id); }
   },
   async target(f, btn) {
     const h = decimal(f.hours.value);
@@ -1483,9 +1511,9 @@ function changeGoal(key, d) {
 const PRIVACY = `<div class="text">
   <p>TRI[A]HOLIC365 Coach ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
-  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Beim Einrichten die letzten 120 Tage. Nur wenn du im Fortschritt darauf tippst, lädt und speichert dein Server auch ältere Daten, höchstens drei Kalenderjahre zurück: HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten. Aus TrainingPeaks, wenn du Dateien davon auswählst: Trainings mit Name, Sportart, Dauer, Distanz, Durchschnittspuls und Zeit je Pulszone sowie Ruhepuls, HRV, Schlaf und Gewicht. Die Dateien liest die App auf deinem Gerät, Beschreibungen und Kommentare verlassen es nicht. Diese Daten kannst du unter „Mehr“ getrennt löschen. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, beim Schwimmen im Becken jede Bahn mit Zeit, Zügen und Schwimmstil, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zu Vortag und Nacht: Alkohol, Koffein, spätes Essen, langer Arbeitstag, Reise, Mittagsschlaf, Reboots, Wärme, Störungen, in älteren Einträgen auch zu wenig gegessen oder getrunken und Entspannung), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel, Notiz und Ablauf), deine Trainingsbibliothek, Wettkämpfe mit Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), eigene Trainingsbereiche mit Namen und Grenzen, Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus dem Krafttraining: jede Einheit mit Übungen, Sätzen, Wiederholungen, Gewichten, Dauer, Anstrengung und Notiz, deine Ausrüstung, Erfahrung und schwächste Disziplin, getauschte Übungen, eingetragene Gewichte und, wenn du sie angibst, körperliche Schwachstellen und Ergebnisse der Athletik-Tests. Übungen, die die KI vorgeschlagen hat und die du aufgenommen hast. Schwerpunkte und dein Text zu Beschwerden und Ergänzungen im Krafttraining für den KI-Plan stehen nur im Entwurf und verschwinden mit ihm. In geplanten Krafteinheiten, nicht in der Bibliothek, kann ein kurzer Grund für eine Übung stehen bleiben, der deine Beschwerden erwähnt. Dasselbe gilt für Daten, die du aus der Athletik-App übernimmst. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
+  <h3>Welche Daten</h3><p>Von Garmin: HRV, Ruhepuls, Schlaf, Schritte, Stress, Body Battery, Aktivitäten (auch Name, Dauer, Distanz, Höhenmeter, Puls und Leistung), Pulszonen und Gewicht. Beim Einrichten die letzten 120 Tage. Nur wenn du im Fortschritt darauf tippst, lädt und speichert dein Server auch ältere Daten, höchstens drei Kalenderjahre zurück: HRV, Ruhepuls, Schlaf, Zeiten ohne Messung und Aktivitäten. Aus TrainingPeaks, wenn du Dateien davon auswählst: Trainings mit Name, Sportart, Dauer, Distanz, Durchschnittspuls und Zeit je Pulszone sowie Ruhepuls, HRV, Schlaf und Gewicht. Die Dateien liest die App auf deinem Gerät, Beschreibungen und Kommentare verlassen es nicht. Diese Daten kannst du unter „Mehr“ getrennt löschen. Aus der Originaldatei einer Einheit speichert dein Server den Verlauf von Puls, Tempo, Watt und Trittfrequenz, die Runden, beim Schwimmen im Becken jede Bahn mit Zeit, Zügen und Schwimmstil, die Kalorien, deine Angaben am Gerät zu Anstrengung und Befinden und deine Strecke (GPS) mit Höhe, etwa alle zehn Sekunden einen Punkt. Die Datei selbst verwirft er. Bereiche um Start, Ziel und deine privaten Orte speichert er in der Strecke nicht, auch keine Höhe dort, solange du das so eingestellt hast. Die Mitte deiner privaten Orte speichert er, um sie ausblenden zu können. Strecken kannst du unter „Mehr“ ganz abschalten, dann werden sie gelöscht. Von dir: Morgen-Check (Energie, Schlaf, Muskeln, Stress, Lust, Gesundheit, Schmerzen, Muskelkater, Notiz und Angaben zu Vortag und Nacht: Alkohol, Koffein, spätes Essen, langer Arbeitstag, Reise, Mittagsschlaf, Reboots, Wärme, Störungen, in älteren Einträgen auch zu wenig gegessen oder getrunken und Entspannung), wie anstrengend eine Einheit war und wie es dir dabei ging, die Namen deiner Räder und welches du gefahren bist, Gewicht, Ziele, geplante Einheiten (mit Titel, Notiz und Ablauf), deine Trainingsbibliothek, Wettkämpfe mit Sportart, Strecke, Schwerpunkten und Zielzeiten und Wochenziele. Dein Trainingsziel mit Schwerpunkten und Wünschen. Dein Athletenprofil, soweit du es ausfüllst: Trainingszeit, Erfahrung, Ergebnisse, Leistungswerte (FTP, Schwellen, CSS, Puls), eigene Trainingsbereiche mit Namen und Grenzen, Geburtsjahr, Größe, Krafterfahrung und Geräte. Aus dem Krafttraining: jede Einheit mit Übungen, Sätzen, Wiederholungen, Gewichten, Dauer, Anstrengung und Notiz, deine Ausrüstung, Erfahrung und schwächste Disziplin, getauschte Übungen, eingetragene Gewichte und, wenn du sie angibst, körperliche Schwachstellen und Ergebnisse der Athletik-Tests. Übungen, die die KI vorgeschlagen hat und die du aufgenommen hast. Schwerpunkte und dein Text zu Beschwerden und Ergänzungen im Krafttraining für den KI-Plan stehen nur im Entwurf und verschwinden mit ihm. In geplanten Krafteinheiten, nicht in der Bibliothek, kann ein kurzer Grund für eine Übung stehen bleiben, der deine Beschwerden erwähnt. Dasselbe gilt für Daten, die du aus der Athletik-App übernimmst. Aus einer verbundenen Trainings-App: Krafteinheiten. Das sind überwiegend Gesundheitsdaten, sie sind besonders geschützt (Art. 9 DSGVO).</p>
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung oder zu hoher Belastung eine leichtere Einheit vorzuschlagen. Dafür rechnet er jeden Tag eine persönliche Belastungsgrenze aus, sie wird nicht gespeichert. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf, deinen Fortschritt über Wochen, Monate und Jahre und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
-  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Art und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster etwas zu Beschwerden oder Ergänzungen zum Krafttraining und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, keine eigenen Trainingsbereiche, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
+  <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster etwas zu Beschwerden oder Ergänzungen zum Krafttraining und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, keine eigenen Trainingsbereiche, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Beim Plan bis zum Rennen tippst du einmal auf „Plan erstellen“. Dein Server schickt dann für jede Woche bis zum Rennen eine Anfrage mit denselben Angaben, auch wenn die App geschlossen ist. Dazu kommt, was die KI für die Wochen davor geplant hat (Sportart, Titel, Dauer). Einen Text zu Beschwerden gibt es dort nicht. Du kannst den Plan jederzeit anhalten. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist, ein Plan bis zum Rennen längstens bis zum Renntag. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Bild teilen</h3><p>Das Bild einer Einheit und ein Foto dafür verarbeitet nur dein Gerät, sie werden nicht hochgeladen und nicht gespeichert. Erst wenn du es teilst, bekommt die gewählte App das Bild, zum Beispiel Instagram (Meta). Dort gelten deren Regeln. Puls und Kalorien sind anfangs nicht auf dem Bild, Start, Ziel und private Orte fehlen so wie in deiner Strecke.</p>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
@@ -1650,6 +1678,12 @@ document.addEventListener('change', e => {
   if (e.target.name === 'q_muscles' && +e.target.value <= 3) $('#sheet [data-sore]').open = true;
   if (e.target.name?.startsWith('pain_')) $(`#sheet [data-painrow="${e.target.name.slice(5)}"]`).hidden = !e.target.checked;
   if ((e.target.name === 'weak' || e.target.name === 'strong') && e.target.form.strong) { const f = e.target.form, v = suggestFocus(f.weak.value, f.strong.value); TRI.forEach(s => { f['f_' + s].value = v[s]; }); }
+  if (e.target.name === 'rsport') {
+    const f = e.target.form, type = FIRST_RACE[e.target.value], v = f.peak.value.trim();
+    f.querySelector('[data-racedist]').innerHTML = raceDist(type); f.querySelectorAll('[data-leg]').forEach(l => { l.hidden = e.target.value !== 'tri'; });
+    if (!v || Object.values(RACES).some(r => String(r[1]) === v)) f.peak.value = RACES[type][1];
+  }
+  if (e.target.name === 'type') { const l = e.target.form.querySelector('[data-km]'); if (l) l.hidden = !needsKm(e.target.value); }
   if (e.target.name === 'type') { const f = e.target.form, v = f.peak.value.trim(); if (!v || Object.values(RACES).some(r => String(r[1]) === v)) f.peak.value = RACES[e.target.value][1]; } if (e.target.name === 'sport') { const l = $('#sheet [data-dist]'); if (l) l.textContent = distLabel(e.target.value); } });
 
 document.addEventListener('input', e => { if (e.target.id === 'find') { S.find = e.target.value; findRows(); } });
@@ -1669,6 +1703,7 @@ addEventListener('online', () => { if (signedIn()) load(); });
 
 if (mem.get('kraft_lauf')) S.tab = 'home'; // angefangenes Training: Die Übersicht bietet „Weiter trainieren“ an
 loadBuilder().then(render, () => { /* neuer Versuch beim Öffnen der Bibliothek */ });
+loadRacePlan().then(render, () => { /* neuer Versuch beim nächsten Start */ });
 loadAreas().then(render, () => { /* neuer Versuch beim Öffnen der Seite */ });
 loadKraft().then(render, () => { /* neuer Versuch beim nächsten Tippen */ });
 render();

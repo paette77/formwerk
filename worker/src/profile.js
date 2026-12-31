@@ -15,8 +15,15 @@ export function cleanTimes(b) {
   return Object.values(t).some(v => v !== null) ? t : null;
 }
 // Tempo je Teilstrecke. Fehlt nur eine Sportart, ergibt sie sich aus der Gesamtzeit.
-export function paces(type, times) {
+// Reine Lauf- und Radrennen (seit 1.35) haben nur die Gesamtzeit.
+const RUNS = { run_5: 5000, run_10: 10000, run_half: 21097.5, run_marathon: 42195 };
+export function paces(type, times, km = null) {
   if (!times) return null;
+  const one = /^(run|road|gravel)_/.exec(type)?.[1];
+  if (one) {
+    const sec = times.total, m = km ? km * 1000 : RUNS[type], none = { derived: null, rest: null, missing: [], swim: null, ride: null, run: null, change: null };
+    return !sec ? none : one === 'run' ? { ...none, run: { sec, perKm: m ? Math.round(sec / m * 1000) : null } } : { ...none, ride: { sec, kmh: m ? Math.round(m / sec * 36) / 10 : null } };
+  }
   const known = { ...times }, missing = PARTS.filter(k => !known[k]);
   let rest = known.total ? known.total - PARTS.reduce((s, k) => s + (known[k] || 0), 0) : null, derived = null;
   if (rest > 0 && missing.length === 1 && missing[0] !== 'change') { derived = missing.pop(); known[derived] = rest; rest = 0; }

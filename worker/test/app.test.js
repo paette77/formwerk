@@ -420,6 +420,37 @@ for (const width of [375, 1280]) {
   await page.context().close();
 }
 
+// ---------- KI-Plan bis zum Rennen ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const s = await normal(), tag = `${width}-rennplan`, ai = fakeAI(s); ai.full = true;
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.call('PUT', '/v1/profile', { perf: { ftp: 200, runPace: 300 } });
+  const page = await open(s, { width, theme }), sheet = () => page.innerText('#sheet'), chip = async (name, v) => { const c = page.locator(`#sheet .chip:has([name=${name}][value="${v}"])`); await c.evaluate(e => e.scrollIntoView({ block: 'center' })); await c.click(); };
+  await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-rp=start]'); await inspect(page, `${tag}-woche`);
+  await page.click('[data-rp=start]'); await step(`${tag}: ohne Rennen`, async () => assert.match(await sheet(), /Trag zuerst das Rennen ein/)); await page.click('[data-rp=newrace]'); await page.waitForTimeout(320);
+  await step(`${tag}: Rennen anlegen`, async () => {
+    await page.fill('#race [name=name]', 'Herbst <b> Marathon'); await page.fill('#race [name=date]', addDays(T, 33)); assert.equal(await page.inputValue('#race [name=peak]'), '9');
+    await chip('rsport', 'road'); assert.equal(await page.locator('#race [name=km]:visible').count(), 1); await inspect(page, `${tag}-rennrad`); await chip('rsport', 'run'); assert.equal(await page.inputValue('#race [name=peak]'), '6'); assert.equal(await page.locator('#race [name=km]:visible').count(), 0); await chip('type', 'run_marathon'); assert.equal(await page.inputValue('#race [name=peak]'), '9');
+    await page.locator('#race details summary').click(); assert.equal(await page.locator('#race [name=t_swim]:visible').count(), 0); await page.fill('#race [name=t_total]', '3:30'); await inspect(page, `${tag}-rennen`); await page.click('#race .btn.main'); await page.waitForSelector('#rpstart');
+  });
+  await page.waitForTimeout(320); await inspect(page, `${tag}-wahl`);
+  await step(`${tag}: Vorgaben`, async () => {
+    let t = await sheet(); assert.match(t, /Herbst <b> Marathon/); assert.match(t, /Laufen, Marathon/); assert.match(t, /5 Wochen, geschätzt etwa 1,00 US-Dollar/); assert.equal(await page.inputValue('#rpstart [name=m_run]'), '70');
+    await chip('rpfrom', 'next'); assert.match(await sheet(), /4 Wochen, geschätzt/); await chip('rpfrom', 'this'); assert.match(await sheet(), /5 Wochen, geschätzt/);
+    await chip('rsport', 'tri'); assert.equal(await page.locator('#rpstart [name=m_run]:visible').count(), 0); await chip('rsport', 'gravel'); assert.equal(await page.inputValue('#rpstart [name=m_ride]'), '85'); await page.fill('#rpstart [name=km]', '95'); await chip('rsport', 'run'); await chip('type', 'run_marathon');
+    await page.fill('#rpstart [name=m_run]', '60'); await page.click('#rpstart .btn.main'); assert.match(await page.innerText('#sheet .error'), /100/); await page.fill('#rpstart [name=m_run]', '70');
+  });
+  await page.click('#rpstart .btn.main'); await page.waitForSelector('#rplan'); await step(`${tag}: läuft`, async () => { await page.waitForFunction(() => /0 von 5 Wochen fertig[^]*Woche 5/.test(document.querySelector('#sheet').innerText)); }); await inspect(page, `${tag}-laeuft`);
+  await s.alarm(); await s.alarm(); await step(`${tag}: Fortschritt`, () => page.waitForFunction(() => /2 von 5 Wochen fertig/.test(document.querySelector('#sheet').innerText)));
+  await page.click('[data-rp=stop]'); await page.waitForSelector('[data-rp=go]'); await inspect(page, `${tag}-angehalten`); await page.click('#sheet [data-act=close]'); await step(`${tag}: Karte`, () => has(page, /Plan bis zum Rennen ist angehalten[^]*2 von 5 Wochen/)); await inspect(page, `${tag}-karte`);
+  await page.click('[data-rp=show]'); await page.waitForSelector('[data-rp=go]'); await page.click('[data-rp=go]'); await page.waitForSelector('[data-rp=stop]'); for (let i = 0; i < 4; i++) await s.alarm();
+  await page.waitForSelector('#rplan .btn.main[data-rp=apply]', { timeout: 20000 }); await page.locator('#rplan summary').first().click(); await page.waitForTimeout(100); await step(`${tag}: Entwurf`, async () => { const t = await sheet(); assert.match(t, /Woche 1 ab 9\. März/); assert.match(t, /Wettkampfwoche/); assert.match(t, /Dauerlauf/); assert.doesNotMatch(t, /Technik <b>|Koppeltraining/); }); await inspect(page, `${tag}-entwurf`);
+  await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: im Kalender`, async () => { await has(page, /Dauerlauf/); assert.equal(await page.locator('[data-rp=start]').count(), 1); assert.ok([...s.storage.map.values()].filter(p => p?.ai).length >= 8); }); await inspect(page, `${tag}-kalender`);
+  await page.click('[data-cal=season]'); await step(`${tag}: Saison`, () => has(page, /Laufen, Marathon[^]*Ziel 3:30 h \(4:59 min\/km\)[^]*KI-Plan bis zum Rennen/)); await inspect(page, `${tag}-saison`);
+  await page.click('[data-rp=start]'); await page.waitForSelector('#rpstart'); await page.click('#rpstart .btn.main'); await page.waitForSelector('#rplan'); await page.click('[data-rp=discard]'); await page.click('[data-rp=discard]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: verworfen`, () => { assert.equal(s.storage.map.has('rennplan'), false); });
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Uhr und Krafttraining zusammengefügt ----------
 if (mine()) {
   const y = addDays(T, -1), at = t => localToUtc(y, t, 'Europe/Berlin'), s = await normal({ garmin: { acts: [activity(77, y, '18:00', 'strength_training', 55, { name: 'Oberkörper' })] } });
@@ -912,7 +943,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 95); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 96); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -948,7 +979,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 95); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 96); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
