@@ -1,6 +1,7 @@
 // Eine Einheit im Detail: Verlauf, Intervalle, Ausdauer bei langen Einheiten und Strecke ohne private Orte.
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Nichts davon geht an die KI.
 import { BadRequest, isObj, list, numIn, text } from './input.js';
+import { countRows } from './profile.js';
 import { paceZones, swimFactor } from './swim.js';
 
 export const STEP = 5; // Sekunden je Wert im Verlauf
@@ -178,7 +179,7 @@ const share = (values, rows, level) => { const sec = rows.map(() => 0); for (con
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 // Zeit je Zone. Puls nach dem Profil (own), sonst nach der Uhr. Tempo nur beim Laufen und Schwimmen (pace: Sekunden je Tempo), Watt nur beim Rad.
 export function zoneTimes({ stream, sec, pace: swum, sport, zones, act }) {
-  const rows = key => { const g = zones.find(z => z.key === key); return g?.own?.rows || g?.rows; }, out = {}; // eigene Bereiche zuerst (level: ihre Stufe)
+  const rows = key => { const g = zones.find(z => z.key === key); return g?.own ? countRows(g.own.rows) : g?.rows; }, out = {}; // eigene Bereiche zuerst (level: ihre Stufe)
   const pulse = (sport === 'run' ? ['lthrRun', 'lthrRide', 'hrMax'] : ['lthrRide', 'lthrRun', 'hrMax']).map(rows).find(Boolean), hr = Object.entries(sec || {});
   const up = r => v => Math.max(0, r.findLastIndex(z => z.from === null || v >= z.from));
   if (pulse && hr.length) out.hr = { own: true, rows: share(hr.map(([v, s]) => [+v, s]), pulse, up(pulse)) };
@@ -226,7 +227,7 @@ export function planned(plan, sport, perf) {
   if (!plan || plan.sport !== sport) return null;
   const out = { dist: plan.dist || null, dur: plan.dur || null, about: false, factor: null, points: null }, mid = MID[sport], steps = plan.steps || [], pace = sport === 'run' && perf?.runPace ? 1000 / perf.runPace : sport === 'swim' && perf?.css ? 100 / perf.css : null;
   if (!mid || !steps.length || steps.some(s => !s.seconds && !(s.meters && pace))) return out;
-  const parts = steps.flatMap(s => { const f = s.pct ? (s.pct[0] + s.pct[1]) / 200 : mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, sport === 'swim' ? 0 : mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
+  const parts = steps.flatMap(s => { const f = s.pct ? (s.pct[0] + s.pct[1]) / 200 : mid[Math.max(1, s.zone) - 1]; return [[s.repeat * (s.seconds || s.meters / (pace * f)), f], [(s.repeat - 1) * s.rest, sport === 'swim' ? 0 : s.restPct ? (s.restPct[0] + s.restPct[1]) / 200 : mid[0]]]; }), sec = parts.reduce((n, [t]) => n + t, 0);
   const sum = parts.reduce((n, [t, f]) => n + t * f * f, 0), work = parts.reduce((n, [t, f]) => n + (f ? t : 0), 0);
   if (!out.dist && pace) { out.dist = Math.round(parts.reduce((n, [t, f]) => n + t * f * pace, 0)); out.about = true; if (Math.abs(sec - (out.dur || sec)) > 60) out.dur = Math.round(sec); }
   return { ...out, factor: round(Math.sqrt(sum / work), 2), points: points(work, Math.sqrt(sum / work)), ...(sport === 'swim' && pace ? { v: round(parts.reduce((n, [t, f]) => n + t * f * pace, 0) / work, 3) } : {}) };
