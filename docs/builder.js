@@ -30,7 +30,7 @@ const areaAt = v => { const [key, n] = v.split(':'), g = n && (F.S.data.zones ||
 // Gespeicherter Bereich, solange er noch zur Stufe passt. Für neue Blöcke der erste Bereich mit dieser Stufe, sonst die Stufe.
 const areaValue = s => (s.area && areaAt(s.area)?.row.level === s.zone ? s.area : String(s.zone));
 const areaFor = (sport, level) => { const g = groups(sport)[0], i = g?.own ? g.own.rows.findIndex(r => !r.extra && r.level >= level) : -1; return i < 0 ? String(level) : `${g.key}:${i + 1}`; };
-// Fertige Blöcke zum Antippen (seit 1.39, vom Nutzer nach dem Vorbild von TrainingPeaks gewünscht). Je Schritt: Abschnitt, Stufe, Minuten, Meter beim Schwimmen, Wiederholungen, Pause in Minuten.
+// Fertige Blöcke zum Antippen (seit 1.40, vom Nutzer nach dem Vorbild von TrainingPeaks gewünscht). Je Schritt: Abschnitt, Stufe, Minuten, Meter beim Schwimmen, Wiederholungen, Pause in Minuten.
 const BLOCKS = {
   warm: ['Aufwärmen', [['warmup', 1, 10, 200]]], steady: ['Dauerblock', [['main', 2, 20, 400]]], calm: ['Erholung', [['main', 1, 5, 100]]], cool: ['Ausklang', [['cooldown', 1, 10, 200]]],
   long: ['Intervalle', [['main', 4, 8, 200, 4, 4]]], short: ['Kurze Intervalle', [['main', 5, 1, 50, 8, 1]]], up: ['Stufen hoch', [1, 2, 3, 4].map(z => ['main', z, 3, 100])], down: ['Stufen runter', [4, 3, 2, 1].map(z => ['main', z, 3, 100])],

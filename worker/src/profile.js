@@ -77,8 +77,8 @@ export function mergeProfile(old, b, today) {
 
 // ---------- Eigene Trainingsbereiche (seit 1.27) ----------
 // Je Messgröße: { name, basis, rows: [{ name, from, level }] }. from ist der Beginn, beim ersten Bereich null (nach unten offen).
-// basis: thr = Prozent der Schwelle, max = Prozent des Maximalpulses, hrr = Prozent zwischen Ruhe- und Maximalpuls (seit 1.39), abs = feste Werte (Watt, Puls, Sekunden).
-// Seit 1.39 mit festen Werten zusätzlich: to (Ende, freiwillig), Beginn des ersten Bereichs und extra: ein Zusatzbereich, der sich mit anderen überschneiden darf (z. B. Kraftausdauer).
+// basis: thr = Prozent der Schwelle, max = Prozent des Maximalpulses, hrr = Prozent zwischen Ruhe- und Maximalpuls (seit 1.40), abs = feste Werte (Watt, Puls, Sekunden).
+// Seit 1.40 mit festen Werten zusätzlich: to (Ende, freiwillig), Beginn des ersten Bereichs und extra: ein Zusatzbereich, der sich mit anderen überschneiden darf (z. B. Kraftausdauer).
 // Gerechnet wird nur mit den Bereichen ohne extra, dort entscheidet allein der Beginn. method: zuletzt gewählte Methode, nur zur Anzeige.
 // Prozent meint bei Pace das Tempo: mehr ist immer schneller, wie im Baukasten.
 // level (1 bis 5) ist die Stufe, mit der die App rechnet (Belastung, 80:20, KI-Plan). Sie steigt nie ab.

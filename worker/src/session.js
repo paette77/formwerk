@@ -28,7 +28,7 @@ const pctZone = (p, sport, zones) => { const m = middle(p, sport, zones); return
 // Gibt es den Bereich nicht mehr oder ist er anders eingestuft, gilt nur noch die Stufe.
 const AREA = /^(ftp|lthrRide|runPace|lthrRun|css):([1-9]|10)$/;
 const cleanArea = (s, zone) => (zone && AREA.test(s.area) && SCALES[s.sport]?.includes(s.area.split(':')[0]) ? { area: s.area } : {});
-// Vorgabe für die Pausen einer Serie in Prozent wie pct (seit 1.39), nur Rad und Laufen. Ohne sie zählt die Pause als locker.
+// Vorgabe für die Pausen einer Serie in Prozent wie pct (seit 1.40), nur Rad und Laufen. Ohne sie zählt die Pause als locker.
 const cleanRest = s => { const p = ['ride', 'run'].includes(s.sport) && s.rest > 0 && s.repeat > 1 && cleanPct(s.restPct, s.sport); return p ? { restPct: p } : {}; };
 function findArea(s, zones) {
   const [key, n] = (s.area || '').split(':'), g = zones.find(z => z.key === key && z.own), i = n - 1;

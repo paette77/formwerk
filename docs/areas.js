@@ -1,4 +1,4 @@
-// Trainingsbereiche (seit 1.27, Fenster seit 1.39 nach dem Vorbild von TrainingPeaks): Seite „Mehr“ → „Trainingsbereiche“ und das Fenster dazu.
+// Trainingsbereiche (seit 1.27, Fenster seit 1.40 nach dem Vorbild von TrainingPeaks): Seite „Mehr“ → „Trainingsbereiche“ und das Fenster dazu.
 // Oben die Schwellenwerte, darunter eine Methode zum Berechnen (nur 3 oder 5 Zonen), darunter die Bereiche mit Anfang und Ende.
 // Die Vorschau rechnet hier, geprüft und verbindlich gerechnet wird im Server (worker/src/profile.js).
 let F; // Hilfen aus app.js
