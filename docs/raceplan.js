@@ -21,7 +21,7 @@ export function init(f) {
   });
   document.addEventListener('click', e => {
     const b = e.target.closest?.('button[data-rp]'); if (!b || b.disabled) return;
-    ({ start: () => start(), show: () => show(b), newrace: () => F.raceSheet({}, true), stop: () => act(b, 'stop', 'Angehalten'), go: () => act(b, 'go', 'Es geht weiter'), apply: () => act(b, 'apply', 'Übernommen'),
+    ({ start: () => (state() ? show(b) : start()), show: () => show(b), newrace: () => F.raceSheet({}, true), stop: () => act(b, 'stop', 'Angehalten'), go: () => act(b, 'go', 'Es geht weiter'), apply: () => act(b, 'apply', 'Übernommen'),
       discard: () => { if (b.dataset.sure) return act(b, 'discard', 'Verworfen'); b.dataset.sure = '1'; b.textContent = 'Wirklich verwerfen?'; } })[b.dataset.rp]?.();
   });
 }
@@ -33,8 +33,8 @@ export function card() {
   const [title, text] = { run: ['Die KI plant bis zum Rennen', `${s.done} von ${weeksOf(s.total)} fertig`], ready: ['Dein Plan bis zum Rennen ist fertig', 'Sieh ihn dir an und übernimm ihn in den Kalender.'], stop: ['Der Plan bis zum Rennen ist angehalten', esc(s.message) || `${s.done} von ${weeksOf(s.total)} fertig`] }[s.state];
   return F.card(`<div class="stack"><div><h2>${title}</h2><p class="soft small names">${esc(s.name)}, ${day(s.date)}</p><p class="small">${text}</p></div>${s.state === 'ready' ? '' : bar(s)}<button class="btn main" data-rp="show">Plan ansehen</button></div>`, 'wide');
 }
-export const button = () => (state() || !F.S.data.season || !('racePlan' in F.S.data.status) ? '' : '<button class="btn" data-rp="start">Plan bis zum Rennen</button>');
-export const seasonCard = () => (button() ? F.card(`<div class="stack"><div><h2>KI-Plan bis zum Rennen</h2><p class="soft">Wähle ein Rennen. Die KI plant alle Wochen bis dahin.</p></div>${button()}</div>`, 'wide') : '');
+// Gibt es den Plan bis zum Rennen auf diesem Server?
+export const ready = () => !!F.S.data.season && 'racePlan' in F.S.data.status;
 const bar = s => `<div class="bar"><i style="width:${Math.max(3, s.done / s.total * 100)}%"></i></div>`;
 
 // ---------- Rennen und Vorgaben wählen ----------
@@ -48,9 +48,10 @@ function amount(f) {
 export function start(id) {
   if (!F.S.data.status.aiKey || !F.S.data.goal) return F.aiSheet(monday(F.S.data.today)); // erklärt den Schlüssel oder fragt das Ziel ab
   const races = F.S.data.season.races.filter(r => r.date > F.S.data.today), r = races.find(x => x.id === id) || races.find(x => x.id === F.S.data.season.main) || races[0];
-  if (!r) return F.openSheet('Plan bis zum Rennen', '<p>Trag zuerst das Rennen ein, auf das du trainieren willst.</p><button class="btn main" data-rp="newrace">Rennen eintragen</button>');
+  if (!r) return F.planSwap(`<div class="stack" data-aiplan>${F.aiHead(true)}<p>Trag zuerst das Rennen ein, auf das du trainieren willst.</p><button class="btn main" data-rp="newrace">Rennen eintragen</button>${F.aiRemove()}</div>`);
   const own = MIX[F.sportOfRace(r.type)], mix = own ? mixOf(r) : MIX.run;
-  F.openSheet('Plan bis zum Rennen', `<form id="rpstart" class="stack" style="gap:20px" data-date="${r.date}">
+  F.planSwap(`<form id="rpstart" class="stack" style="gap:20px" data-date="${r.date}">
+    ${F.aiHead(true)}
     <fieldset><legend>Für welches Rennen?</legend><div class="racepick">${races.map(x => `<label class="chip"><input type="radio" name="rprace" value="${esc(x.id)}" ${x.id === r.id ? 'checked' : ''}><b class="names">${esc(x.name)}</b><span class="small">${day(x.date)} · ${F.raceName(x)}</span></label>`).join('')}</div><button type="button" class="btn" data-rp="newrace">Neues Rennen eintragen</button></fieldset>
     ${F.raceKind(r)}
     <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${F.plain(r.peak)}"></label>
@@ -62,8 +63,9 @@ export function start(id) {
     <details><summary>Schwerpunkte im Krafttraining (freiwillig)</summary><div class="chips">${Object.entries(F.FOCUS).map(([k, l]) => `<label class="chip"><input type="checkbox" name="focus" value="${k}">${l}</label>`).join('')}</div></details>
     ${F.prio(r) === 'A' ? '' : '<p class="banner info small">Dieses Rennen wird dabei zum A-Wettkampf, damit Phasen und Stunden darauf zulaufen.</p>'}
     <div id="rpsum"></div>
-    <p class="soft small">Es entsteht erst ein Entwurf. Beschwerden berücksichtigt er nicht: Dafür planst du die Woche einzeln mit „KI-Plan erstellen“.</p>
+    <p class="soft small">Es entsteht erst ein Entwurf. Beschwerden berücksichtigt er nicht: Dafür planst du oben „Eine Woche“.</p>
     <p class="soft small">An Anthropic (USA) gehen für jede Woche: Sportart, Distanz und Datum des Rennens, Ziel, Zielzeit, Trainingskonzept, Schwerpunkte, Wünsche, Phase, Wochenstunden, deine Trainingszeiten der letzten Wochen, selbst geplante Einheiten (Tag, Sportart, Dauer, Distanz) und was die KI für die Wochen davor geplant hat. Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Nicht der Name des Rennens, keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>
+    ${F.aiRemove()}
     <div class="foot">${F.ERR}<p id="rpcost" class="small"></p><button class="btn main">Plan erstellen</button></div></form>`);
   amount(F.$('#rpstart'));
 }

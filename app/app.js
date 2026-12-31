@@ -152,7 +152,7 @@ let R = null;
 async function loadRacePlan() {
   if (R) return R;
   const m = await import('./raceplan.js');
-  if (!R) { m.init({ S, $, ERR, esc, api, card, toast, submit, post, render: () => render(), openSheet, closeSheet, forms, decimal, plain, dur, dayText, info, lines, detail, hasDetail, sportKey, usd, aiSheet, raceSheet, stylePick, raceKind, raceName, sportOfRace, prio, SPORTS, PHASES, FOCUS }); R = m; }
+  if (!R) { m.init({ S, $, ERR, esc, api, card, toast, submit, post, render: () => render(), openSheet, closeSheet, forms, decimal, plain, dur, dayText, info, lines, detail, hasDetail, sportKey, usd, aiSheet, raceSheet, planSwap, aiHead, aiRemove, stylePick, raceKind, raceName, sportOfRace, prio, SPORTS, PHASES, FOCUS }); R = m; }
   R.watch();
   return R;
 }
@@ -459,7 +459,7 @@ function seasonView() {
     const current = w.monday <= S.data.today && daysTo(w.monday) > -7;
     return `<li><button class="sweek ${current ? 'now' : ''}" data-target="${w.monday}"><span class="row"><span><b>${dayText(w.monday)}</b> <span class="soft small">${phaseName(w)}</span></span><span class="small">${w.monday <= S.data.today ? `${hours(w.done)} von ` : ''}${hours(w.target)}${w.own ? ' ✎' : ''}</span></span><span class="sbar" aria-hidden="true"><i class="goal" style="width:${w.target / top * 100}%"></i><i style="width:${w.done / top * 100}%"></i></span></button></li>`;
   }).join('');
-  return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt die App Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide') + (R ? R.card() + R.seasonCard() : '')
+  return goalCard() + card(`<div class="stack"><h2>Wettkämpfe</h2>${races ? `<ul class="units">${races}</ul>` : '<p class="soft">Trag deinen Wettkampf ein, dann schlägt die App Phasen und Wochenstunden vor.</p>'}<button class="btn" data-act="race">Wettkampf eintragen</button></div>`, 'wide') + (R ? R.card() : '')
     + (main ? upcoming.filter(r => planned.has(r.id)).map((r, i) => card(`<div class="stack"><h2>Wochen bis ${esc(r.name)}</h2>${i ? '' : `<p class="soft small">Die Stunden sind ein Vorschlag. Tippe auf eine Woche, um deinen eigenen Wert einzutragen (✎).${S.data.profile?.time?.max ? ` Deine Obergrenze: ${plain(S.data.profile.time.max)} h.` : ''}</p>`}<ul class="units">${rows(r.id)}</ul></div>`, 'wide names')).join('') : '');
 }
 // back: danach geht es zurück zum KI-Plan bis zum Rennen.
@@ -969,19 +969,19 @@ function habitCard() {
 // ---------- KI-Trainingsplan ----------
 const STYLES = { '': 'Keine Vorgabe', 8020: 'Polarisiert (80:20)', pyr: 'Pyramidal', mix: 'Pyramidal, dann polarisiert', thr: 'Schwelle' };
 const STYLE_ORDER = ['8020', 'pyr', 'mix', 'thr', ''], AIM_TEXT = { 8020: 'rund 80 % locker', pyr: 'rund 75 bis 80 % locker', mix: 'rund 75 bis 80 % locker', thr: 'rund 60 bis 70 % locker' };
-// Balken: Anteil locker, mittel (Zone 3 und 4) und sehr hart (Zone 5), nur zur Veranschaulichung.
+// Kurz erklärt. Balken: Anteil locker, mittel (Zone 3 und 4) und sehr hart (Zone 5), nur zur Veranschaulichung.
+const POL = [80, 5, 15], PYR = [78, 17, 5];
 const STYLE_INFO = {
-  8020: ['Viel ganz locker, dazu wenige harte Intervalle, kaum mittleres Tempo.', 'Passt, wenn du schon länger trainierst und genug Zeit für viel Lockeres hast.', [80, 5, 15]],
-  pyr: ['Viel locker, etwas Tempo und Schwelle, wenig sehr Hartes.', 'Passt vielen Freizeitsportlern, auch für lange Distanzen.', [78, 17, 5]],
-  mix: ['In der Grundlage pyramidal, ab dem Aufbau polarisiert.', 'Passt zu einem Plan bis zum Rennen, am besten ab etwa 16 Wochen.', null],
-  thr: ['Mehr Zeit in Tempo und Schwelle, auch „Sweet Spot“ genannt.', 'Passt bei wenigen Stunden pro Woche. Dafür ist ein größerer Teil davon anstrengend.', [65, 32, 3]],
-  '': ['Die KI verteilt das Intensive selbst nach Ziel und Phase.', '', null],
+  8020: ['Viel locker, dazu kurze, harte Intervalle, kaum mittleres Tempo. Gut mit Trainingserfahrung.', POL],
+  pyr: ['Viel locker, etwas mittleres Tempo, wenig Hartes. Gut für viele Freizeitsportler und lange Strecken.', PYR],
+  mix: ['Erst pyramidal, ab der Aufbauphase polarisiert. Gut ab etwa 16 Wochen bis zum Rennen.', PYR, POL],
+  thr: ['Weniger locker, viel mittleres Tempo rund um die Schwelle. Gut bei wenig Zeit, aber anstrengender.', [65, 32, 3]],
+  '': ['Die KI verteilt locker und hart selbst.'],
 };
 const mixBar = v => `<span class="mixbar" aria-hidden="true">${v.map((n, i) => `<i class="m${i}" style="width:${n}%"></i>`).join('')}</span>`;
-const styleRows = { 8020: [80, 5, 15], pyr: [78, 17, 5] };
-const stylePick = cur => `<fieldset><legend>Trainingskonzept</legend><div class="racepick">${STYLE_ORDER.map(k => { const [what, fit, v] = STYLE_INFO[k]; return `<label class="chip"><input type="radio" name="style" value="${k}" ${k === (cur || '') ? 'checked' : ''}><b>${STYLES[k]}</b><span class="small">${what}</span>${fit ? `<span class="small">${fit}</span>` : ''}${v ? mixBar(v) : k === 'mix' ? mixBar(styleRows.pyr) + mixBar(styleRows[8020]) : ''}</label>`; }).join('')}</div>
-  <p class="soft small mixkey"><span><i class="m0"></i>locker (Zone 1 und 2)</span><span><i class="m1"></i>mittel (Zone 3 und 4)</span><span><i class="m2"></i>sehr hart (Zone 5)</span></p>
-  <p class="soft small">Ein Konzept, das für alle das beste ist, zeigen die Studien nicht. Mehr dazu unter „Mehr“, „So wird gerechnet“.</p></fieldset>`;
+const stylePick = cur => `<fieldset><legend>Trainingskonzept</legend><p class="soft small">Sie unterscheiden sich darin, wie viel du locker, mittel und hart trainierst. Das eine beste für alle gibt es nicht.</p>
+  <p class="soft small mixkey"><span><i class="m0"></i>locker</span><span><i class="m1"></i>mittel</span><span><i class="m2"></i>sehr hart</span></p>
+  <div class="racepick">${STYLE_ORDER.map(k => { const [what, ...bars] = STYLE_INFO[k]; return `<label class="chip"><input type="radio" name="style" value="${k}" ${k === (cur || '') ? 'checked' : ''}><b>${STYLES[k]}</b><span class="small">${what}</span>${bars.map(mixBar).join('')}</label>`; }).join('')}</div></fieldset>`;
 const AIMS = { finish: 'Gut ankommen', time: 'Zielzeit erreichen', improve: 'In einer Disziplin besser werden' };
 const TRI = ['swim', 'ride', 'run', 'strength'];
 // Vorschlag für die Schwerpunkte: die schwächste Sportart bekommt mehr, die stärkste weniger.
@@ -1013,18 +1013,27 @@ function goalSheet() {
 }
 // Körperstellen wie in worker/src/coach.js.
 const FOCUS = { nacken: 'Nacken', schulter: 'Schulter', ellbogen: 'Ellbogen', hand: 'Handgelenk', ruecken: 'Rücken', rumpf: 'Rumpf', huefte: 'Hüfte', leiste: 'Leiste', oberschenkel: 'Oberschenkel', knie: 'Knie', wade: 'Wade/Achillessehne', fuss: 'Fuß/Sprunggelenk' };
+// Alles zum KI-Plan steht unter einem Knopf: oben die Wahl, unten das Entfernen.
+const aiHead = race => (R?.ready() ? `<div class="seg" role="group" aria-label="Was soll die KI planen?"><button type="button" data-ai="${aiWeek || S.data.calendar.find(w => w.days[6].date >= S.data.today).monday}" aria-pressed="${!race}">Eine Woche</button><button type="button" data-rp="start" aria-pressed="${race}">Bis zum Rennen</button></div>` : '');
+const aiRemove = () => (S.data.status.aiPlan?.n ? '<button type="button" class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : '');
+// Wechselt den Inhalt, ohne das Fenster neu einzublenden.
+function planSwap(html) {
+  const b = $('#sheet .body');
+  if (b?.querySelector('#ai, #rpstart, [data-aiplan]')) { b.innerHTML = html; b.scrollTop = 0; } else openSheet('KI-Plan erstellen', html);
+}
 function aiSheet(monday) {
   aiWeek = monday;
-  if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`);
+  if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>${aiRemove()}`);
   if (!S.data.goal) return goalSheet();
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
-  openSheet('KI-Plan erstellen', `<form id="ai" class="stack"><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText((R && R.mixOf(S.data.season?.races.find(r => r.id === (S.data.season.weeks.find(x => x.monday === monday)?.race ?? S.data.season.main)))) || S.data.goal.focus)}${S.data.goal.style ? ` · Konzept: ${STYLES[S.data.goal.style]}` : ''}</p>
+  planSwap(`<form id="ai" class="stack" style="gap:20px">${aiHead(false)}<div><p>Woche ab ${dayText(monday)}</p><p class="soft small">${focusText((R && R.mixOf(S.data.season?.races.find(r => r.id === (S.data.season.weeks.find(x => x.monday === monday)?.race ?? S.data.season.main)))) || S.data.goal.focus)}</p></div>
     <label class="field">Stunden in dieser Woche<input name="hours" type="text" inputmode="decimal" autocomplete="off" value="${goal ? num(goal / 3600, goal % 3600 ? 1 : 0) : '6'}"></label>
+    ${stylePick(S.data.goal.style)}
     <fieldset><legend>Welche Schwerpunkte willst du setzen?</legend><p class="soft small">Fürs Krafttraining, mehrere sind möglich. Ohne Auswahl plant die KI ausgewogen.</p><div class="chips">${Object.entries(FOCUS).map(([k, l]) => `<label class="chip"><input type="checkbox" name="focus" value="${k}">${l}</label>`).join('')}</div></fieldset>
     <label class="field">Beschwerden oder Ergänzungen zum Krafttraining (freiwillig)<textarea name="note" rows="3" maxlength="500" placeholder="z. B. Rücken: vor allem unterer Rücken. Knie zieht beim Treppensteigen."></textarea></label>
     <div id="hurts" class="banner" hidden><div class="stack"><p class="small">Eine zweite KI-Anfrage passt damit die Krafteinheiten an, bei Beschwerden aus Sicht der Physiotherapie. Dein Text gilt nur fürs Krafttraining. Das ist eine KI, keine echte Physiotherapie und keine Behandlung. Lass starke oder anhaltende Schmerzen untersuchen.</p>
       <label class="check"><input type="checkbox" name="noteok"><span>Ich stimme zu: Mein Text geht für diesen Entwurf an Anthropic (USA), auch Angaben zu Beschwerden. Ich schreibe keine Namen hinein.</span></label></div></div>
-    <p class="soft small">An Anthropic (USA) gehen: Ziel, Trainingskonzept, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}${ERR}<button class="btn main">Entwurf erstellen</button><button type="button" class="btn" data-act="goal">Ziel ändern</button></form>`);
+    <p class="soft small">An Anthropic (USA) gehen: Ziel, Trainingskonzept, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Phase, deine Trainingszeiten der letzten Wochen und selbst geplante Einheiten dieser Woche (Tag, Sportart, Dauer, Distanz). Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>${costLine()}<button type="button" class="btn" data-act="goal">Ziel ändern</button>${aiRemove()}<div class="foot">${ERR}<button class="btn main">Entwurf erstellen</button></div></form>`);
 }
 const usd = v => `${num(v, 2)} US-Dollar`;
 function costLine() {
@@ -1109,7 +1118,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan erstellen</button>${R ? R.button() : ''}` : ''}${S.data.status.aiPlan?.n ? '<button class="btn" data-act="aiclearask">KI-Plan entfernen</button>' : ''}</div>`, 'wide weeksum')
+    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Plan erstellen</button>` : ''}</div>`, 'wide weeksum')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -1222,7 +1231,7 @@ const CALC = `<div class="text soft">
         <p class="small">Quellen (PubMed): ${[['Dalen-Lorentsen 2021', '10.1136/bjsports-2020-103003'], ['Impellizzeri 2020', '10.1123/ijspp.2019-0864'], ['Foster 1998', '10.1097/00005768-199807000-00023'], ['Frandsen 2025', '10.1136/bjsports-2024-109380']].map(([n, d]) => `<a href="https://doi.org/${d}" target="_blank" rel="noopener noreferrer">${n}</a>`).join(', ')}</p>
         <h3>Formkurve</h3><p>Fitness ist das gleitende Mittel deiner Belastung über 42 Tage, Ermüdung das über 7 Tage, Frische die Differenz vom Vortag. Gerechnet wird aus Puls, Dauer und Schritten, nicht aus Watt oder Tempo. Die Zahlen sind deshalb nicht mit anderen Programmen vergleichbar. Startwert ist der Schnitt der ersten vier Wochen, die ersten sechs Wochen sind geschätzt.</p>
         <h3>Saisonplan</h3><p>Ein Vorschlag, rückwärts vom A-Wettkampf: Grundlage, acht Wochen Aufbau, ein bis zwei Wochen Tapering. Jede vierte Woche ist leichter, die Stunden steigen höchstens um 10 % je Woche. Er beginnt bei deinem Schnitt der letzten vier Wochen. Nach einem A-Wettkampf folgen ein bis drei Wochen Erholung, dann geht es auf den nächsten zu. In der Woche eines B-Wettkampfs sind es etwa 30 % weniger Stunden (eine Annahme), eine Entlastungswoche direkt daneben entfällt dafür. C-Wettkämpfe ändern nichts. Deine Obergrenze aus dem Profil gilt für jede Woche. Er ersetzt keinen Trainer.</p>
-        <h3>Trainingskonzepte</h3><p>Du wählst das Konzept beim Ziel oder beim Plan bis zum Rennen. Die KI richtet die Verteilung danach aus, dein Server zählt nach: Zone 1 und 2 und die Pausen zwischen Wiederholungen gelten als locker, Zone 3 bis 5 als intensiv. Bei Strecken ohne Zeitangabe schätzt er die Minuten. Kraft, selbst geplante und schon trainierte Einheiten zählen im KI-Entwurf nicht mit, für trainierte Einheiten gilt die Trainingsanalyse.</p>
+        <h3>Trainingskonzepte</h3><p>Du wählst das Konzept unter „KI-Plan erstellen“ oder beim Ziel. Die KI richtet die Verteilung danach aus, dein Server zählt nach: Zone 1 und 2 und die Pausen zwischen Wiederholungen gelten als locker, Zone 3 bis 5 als intensiv. Bei Strecken ohne Zeitangabe schätzt er die Minuten. Kraft, selbst geplante und schon trainierte Einheiten zählen im KI-Entwurf nicht mit, für trainierte Einheiten gilt die Trainingsanalyse.</p>
         <p><b>Was Studien zeigen:</b> Ein Konzept, das für alle das beste ist, gibt es bisher nicht. In zwei großen Auswertungen (17 Studien mit 437 und 13 Studien mit 348 Sportlern) waren polarisiertes Training und die anderen Konzepte im Zeitfahren gleich gut.</p>
         <p><b>Polarisiert (80:20):</b> Die maximale Sauerstoffaufnahme stieg damit etwas mehr, vor allem bei gut Trainierten und in Studien unter zwölf Wochen.</p>
         <p><b>Pyramidal:</b> Freizeitsportler verbesserten ihre maximale Sauerstoffaufnahme damit eher mehr als mit 80:20. Bei rund 120.000 Marathonläufern war es die häufigste Verteilung, besonders bei den schnellsten. Das ist ein Zusammenhang, kein Beweis.</p>
@@ -1420,7 +1429,7 @@ const forms = {
     if (note && !f.noteok.checked) { box.textContent = 'Bitte stimme zu, dass dein Text an Anthropic geht, oder lösche ihn.'; return; }
     btn.disabled = true; btn.textContent = 'Einen Moment …'; box.textContent = '';
     try {
-      const r = await api('POST', '/v1/ai-draft', { monday: aiWeek, hours, focus: new FormData(f).getAll('focus'), note, noteOk: !!note, async: true }, { wait: 180000 });
+      const r = await api('POST', '/v1/ai-draft', { monday: aiWeek, hours, focus: new FormData(f).getAll('focus'), style: f.elements.style.value, note, noteOk: !!note, async: true }, { wait: 180000 });
       if (r.running) { S.data.status.draft = { state: 'running', monday: aiWeek }; render(); if (box.isConnected) waitSheet(); watchDraft(); return; }
       if (!box.isConnected) return; // Fenster inzwischen geschlossen
       aiDraft = { ...r, monday: aiWeek }; draftSheet();

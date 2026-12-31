@@ -924,7 +924,7 @@ export class Store {
     const hours = numIn(b.hours, 0.5, 40);
     if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
     await this.checkMax(hours);
-    const goal = await this.db.get('goal'), focus = cleanFocus(b.focus), note = focus ? text(b.note, 500) : ''; // focus null: ältere App, dann wählt die App die Übungen
+    const old = await this.db.get('goal'), goal = old && STYLES.includes(b.style) ? { ...old, style: b.style } : old, focus = cleanFocus(b.focus), note = focus ? text(b.note, 500) : ''; // focus null: ältere App, dann wählt die App die Übungen
     if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
     if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
@@ -933,6 +933,7 @@ export class Store {
     const n = used?.date === today ? used.n : 0;
     if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
     if (this.job || (await this.db.get('rennplan'))?.state === 'run') return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+    if (goal !== old) await this.db.put('goal', goal); // Das Konzept gilt auch für die Auswertung und den nächsten Plan.
     const job = this.runDraft({ monday: b.monday, hours, dates, goal, focus, note, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
     this.job = job;
     if (b.async === true) { job.catch(e => console.error(e?.stack)); this.ctx.waitUntil?.(job.catch(() => {})); return json({ ok: true, running: true }); }

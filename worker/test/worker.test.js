@@ -712,6 +712,7 @@ await test('Trainingsprinzip 80:20', async () => {
   const s = setup(), ai = fakeAI(s), goal = { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }, monday = '2026-03-16', draft = () => s.post('/v1/ai-draft', { monday, hours: 10 }), input = () => JSON.parse(ai.calls.at(-1).body.messages[0].content); ai.full = true;
   await s.call('PUT', '/v1/goal', goal); let r = await draft(); eq('trainingskonzept' in input(), false); eq(r.data.style, ''); assert.deepEqual(Object.keys(r.data.intensity.sports), ['swim', 'ride', 'run']);
   await s.call('PUT', '/v1/goal', { ...goal, style: '8020' }); r = await draft(); eq(input().trainingskonzept, 'polarisiert 80:20'); eq(r.data.style, '8020'); eq('phase' in r.data, false);
+  r = await s.post('/v1/ai-draft', { monday, hours: 10, style: 'thr' }); eq(input().trainingskonzept, 'schwelle'); eq(r.data.style, 'thr'); await s.post('/v1/ai-draft', { monday, hours: 10, style: 'x' }); eq((await s.get('/v1/summary')).data.goal.style, 'thr'); await s.post('/v1/ai-draft', { monday, hours: 10, style: '8020' });
   eq((await s.call('PUT', '/v1/goal', goal)).data.summary.goal.style, '8020'); // ältere App schickt das Feld nicht mit
   eq((await s.call('PUT', '/v1/goal', { ...goal, style: 'x' })).data.summary.goal.style, '8020'); eq((await s.call('PUT', '/v1/goal', { ...goal, style: '' })).data.summary.goal.style, '');
 });
