@@ -1,5 +1,5 @@
 // Bei jedem Update hochzählen (zusammen mit VERSION in app.js).
-const CACHE = 'formwerk-v58';
+const CACHE = 'formwerk-v59';
 // „index.html“ liegt unter „./“, weil Cloudflare die lange Adresse dorthin umleitet.
 const FILES = ['./', 'style.css', 'app.js', 'builder.js', 'areas.js', 'longterm.js', 'tpimport.js', 'raceplan.js', 'push.js', 'share.js', 'figures.js', 'athletes.png', 'kraft/atlas.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2',
   // Bereich Kraft: geht auch ohne Netz, deshalb mit allen Bildern.

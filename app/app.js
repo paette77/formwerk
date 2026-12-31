@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.37.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.38.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -401,16 +401,30 @@ function verdict(u) {
   if (l) return `${l[0].toUpperCase()}${l.slice(1)} als geplant`;
   return c.effort === 'ok' && c.time ? 'Wie geplant' : c.time ? `${c.by === 'dist' ? 'Strecke' : 'Dauer'} wie geplant` : c.effort === 'ok' ? 'Intensität wie geplant' : '';
 }
+const SYMBOL = { swim: 'swim', ride: 'bike', run: 'run', strength: 'lift', multi: 'cup', other: 'pulse' };
+// Nur auf breiten Bildschirmen (Klasse „pc“): Sportzeichen oben auf der Einheit und ihr Ablauf als kleine Balken, Höhe und Farbe nach Zone.
+const unitTop = (sport, done) => `<span class="utop pc" aria-hidden="true">${icon(SYMBOL[sport])}${done ? '<i>✓</i>' : ''}</span>`;
+const SPEED = { swim: 0.8, ride: 8, run: 3 }; // Meter je Sekunde, nur für die Breite von Schritten ohne Zeit
+function flowBars(steps) {
+  const l = [];
+  for (const s of steps || []) for (let i = 0; i < Math.min(s.repeat || 1, 40) && l.length < 80; i++) {
+    const t = s.seconds || (s.meters || 0) / (SPEED[s.sport] || 3); if (t) l.push([t, s.zone || 1]);
+    if (s.rest && s.repeat > 1) l.push([s.rest, 0]);
+  }
+  const all = l.reduce((n, x) => n + x[0], 0); if (!all) return '';
+  let x = 0;
+  return `<svg class="flowbars pc" viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true">${l.map(([t, z]) => { const w = t / all * 100, h = 6 + z * 3.6, r = `<rect class="z${z}" x="${x.toFixed(2)}" y="${(24 - h).toFixed(1)}" width="${Math.max(0.4, w - 0.5).toFixed(2)}" height="${h.toFixed(1)}"/>`; x += w; return r; }).join('')}</svg>`;
+}
 // Trainiert. War es geplant, steht das Ziel dabei. Antippen zeigt den Vergleich.
 function unit(u) {
   const sport = sportKey(u.sport), p = u.plan, goal = p ? info(sport, p) : '', check = verdict(u);
-  return `<li><button class="unit s-${sport}" data-unit="${esc(u.id)}">${lines(sport, p?.name || u.name, info(sport, u), p ? `✓ Geplant${goal ? ': ' + goal : ''}` : '', check && check !== 'Wie geplant' ? check : '', u.rpe ? `Anstrengung ${u.rpe} von 10` : '')}</button></li>`;
+  return `<li><button class="unit s-${sport}" data-unit="${esc(u.id)}">${unitTop(sport, true)}${lines(sport, p?.name || u.name, info(sport, u), p ? `✓ Geplant${goal ? ': ' + goal : ''}` : '', check && check !== 'Wie geplant' ? check : '', u.rpe ? `Anstrengung ${u.rpe} von 10` : '')}</button></li>`;
 }
 // Geplant, aber (noch) nicht trainiert.
 function planned(p) {
   const sport = sportKey(p.sport);
   const state = p.off ? 'Ausgesetzt' : p.missed ? 'Nicht gemacht' : p.orig ? (p.orig.date !== p.date ? `Geplant, verschoben von ${dayText(p.orig.date, { weekday: 'long' })}` : 'Geplant, angepasst') : 'Geplant';
-  return `<li><button class="unit plan ${p.missed || p.off ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" ${p.off ? '' : 'draggable="true"'}>${lines(sport, p.name, info(sport, p), state)}</button></li>`;
+  return `<li><button class="unit plan ${p.missed || p.off ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" ${p.off ? '' : 'draggable="true"'}>${unitTop(sport)}${lines(sport, p.name, info(sport, p), state)}${flowBars(p.steps)}</button></li>`;
 }
 const allDays = () => (S.data.calendar || []).flatMap(w => w.days);
 function findUnit(id) {
@@ -1130,8 +1144,10 @@ function calendarView() {
   const nav = (step, label, sign, off) => `<button class="icon" data-week="${step}" aria-label="${label}" ${off ? 'disabled' : ''}>${sign}</button>`;
   const sums = Object.entries(SPORTS).filter(([k]) => w.sums[k] && (!['multi', 'other'].includes(k) || w.sums[k].n || w.sums[k].plan)).map(([k, label]) => {
     const s = w.sums[k];
-    return `<div class="sum s-${k}"><span class="soft small">${label}</span><strong>${dur(s.dur)}</strong><span class="soft small">${s.plan ? `von ${dur(s.plan)}` : `${s.n}×`}</span></div>`;
+    return `<div class="sum s-${k}"><i class="sbadge pc" aria-hidden="true">${icon(SYMBOL[k])}</i><span class="soft small">${label}</span><strong>${dur(s.dur)}</strong><span class="soft small">${s.plan ? `von ${dur(s.plan)}` : `${s.n}×`}</span></div>`;
   }).join('');
+  // Balken der Woche: Anteil je Sportart, der freie Rest ist noch geplant.
+  const full = Math.max(w.total, w.planTotal || 0), mix = full ? `<div class="weekmix pc" aria-hidden="true">${Object.keys(SPORTS).filter(k => w.sums[k]?.dur).map(k => `<i class="s-${k}" style="width:${(w.sums[k].dur / full * 100).toFixed(1)}%"></i>`).join('')}</div>` : '';
   const days = w.days.map(d => {
     const race = (S.data.season?.races || []).filter(r => r.date === d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
     const items = race + d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
@@ -1142,7 +1158,7 @@ function calendarView() {
   const title = S.week === 0 ? 'Diese Woche' : 'Summe der Woche';
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday);
   return `<div class="row wide weeknav">${nav(1, 'Woche davor', '‹', S.week >= now)}<h2>${dayText(w.monday)} bis ${dayText(w.days[6].date)}</h2>${nav(-1, 'Woche danach', '›', S.week <= now - weeks.length + 1)}</div>`
-    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div><div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Coach</button>` : ''}</div>`, 'wide weeksum')
+    + draftCard() + (R ? R.card() : '') + card(`<div class="row"><h3>${title}</h3><span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span></div>${goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : ''}<div class="sums">${sums}</div>${mix}<div class="mini">${w.days[6].date >= today ? `<button class="btn" data-ai="${w.monday}">KI-Coach</button>` : ''}</div>`, 'wide weeksum')
     + `<div class="week wide">${days}</div>`;
 }
 function todayPlan() {
@@ -1313,6 +1329,9 @@ const views = {
   },
 };
 const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stats', 'Analyse', 'chart'], ['more', 'Mehr', 'more']];
+// Zusätzliche Einträge in der Leiste am PC. Am Handy blendet style.css sie aus.
+const SIDE = { find: () => { S.tab = 'more'; S.more = null; S.find = ''; render(); scrollTo(0, 0); $('#find')?.focus(); }, ai: () => aiSheet(S.data.calendar.find(w => w.days.some(d => d.date === S.data.today)).monday), session: () => loadKraft().then(k => k.open('session'), e => toast(e.message)), quick: () => loadKraft().then(k => k.open('quick'), e => toast(e.message)) };
+const side = (key, sym, label) => `<button class="side" data-side="${key}">${icon(sym)}<span>${label}</span></button>`;
 
 function startView() {
   if (OWN) return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
@@ -1341,7 +1360,8 @@ function render() {
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
   const nav = $('#tabs');
   nav.hidden = start || !S.data;
-  nav.innerHTML = BRAND + TABS.map(([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`).join('');
+  const tab = ([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`, now = !nav.hidden && S.data.calendar?.some(w => w.days.some(d => d.date === S.data.today));
+  nav.innerHTML = nav.hidden ? '' : BRAND + side('find', 'search', 'Suchen') + TABS.slice(0, 3).map(tab).join('') + '<h2 class="side">Training</h2>' + (now ? side('ai', 'star', 'KI-Coach') : '') + side('session', 'lift', 'Krafteinheit') + side('quick', 'bolt', 'Quick Session') + tab(TABS[3]);
 }
 
 // ---------- Fenster von unten ----------
@@ -1692,7 +1712,8 @@ document.addEventListener('click', e => {
   if (e.target.id === 'sheet') return leaveSheet();
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
-  if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); scrollTo(0, 0); }
+  if (d.side) SIDE[d.side]();
+  else if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); scrollTo(0, 0); }
   else if (d.adapt) adaptPlan(b, d.adapt, d.id).then(ok => { if (ok && !$('#sheet').hidden) closeSheet(); });
   else if (d.planNew) loadBuilder().then(m => m.build({ date: d.planNew, sport: 'run' }, 'plan'), () => planSheet({ date: d.planNew })); // ohne Baukasten bleibt das einfache Fenster
   else if (d.plan) { const p = findPlan(d.plan); if (p) (hasDetail(p) || p.orig || p.sport === 'strength' ? unitSheet : planSheet)(p); }

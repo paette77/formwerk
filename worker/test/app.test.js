@@ -175,7 +175,9 @@ for (const width of [375, 1280]) {
     assert.match(await page.locator(`[data-date="${addDays(T, 2)}"]`).innerText(), /Intervalle/);
   });
   if (width >= 900) await step('Mit der Maus ziehen', async () => {
-    await page.dragAndDrop(`[data-date="${addDays(T, 2)}"] button.plan`, `[data-date="${addDays(T, 4)}"]`);
+    // Mit einzelnen Mausbewegungen: dragAndDrop scrollt mitten im Ziehen, wenn die Spalte aus dem Bild ragt.
+    const at = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 60)]; }, unit = `[data-date="${addDays(T, 2)}"] button.plan`; await page.locator(unit).scrollIntoViewIfNeeded();
+    await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
     await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
   });
   await step('Löschen', async () => {
@@ -938,6 +940,18 @@ for (const [width, theme] of [[320, 'dark'], [390, 'light'], [1280, 'dark']]) {
   await step(`${tag}: im Fortschritt`, async () => assert.match(await page.innerText('#longterm'), /2025[^]*Erholung und Gewicht im Schnitt[^]*76,0 kg/)); await inspect(page, `${tag}-jahr`);
   await go(page, 'more'); await page.click('[data-act=tpimport]'); await page.click('[data-tp=ask]'); await page.waitForTimeout(320); await inspect(page, `${tag}-loeschen`); await page.click('[data-tp=remove]'); await page.waitForSelector('#tpimport');
   await step(`${tag}: gelöscht`, async () => { await page.waitForTimeout(200); assert.equal(await page.locator('[data-tp=ask]').count(), 0); assert.ok(![...s.storage.map.keys()].some(k => /^[mn]:/.test(k))); });
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+if (mine()) for (const width of [375, 1000, 1440]) { // Leiste und Wochenkarten am PC, am Handy unverändert
+  const s = await normal(), page = await open(s, { width, theme: width === 1440 ? 'light' : 'dark' }), tag = `${width}-pc`, step1 = (part, repeat, seconds, zone, rest = 0) => ({ part, sport: 'run', repeat, seconds, meters: 0, zone, rest, text: '' });
+  await s.post('/v1/plan', { build: true, date: T, sport: 'run', name: 'Tempolauf', steps: [step1('warmup', 1, 900, 1), step1('main', 3, 480, 4, 120)] }); await page.goto(HOME); await settle(page); await go(page, 'cal'); await inspect(page, `${tag}-kalender`);
+  await step(`${tag}: nur am PC`, async () => { const n = async q => page.locator(q + ':visible').count(); assert.deepEqual([await n('#tabs button'), await n('.sum .sbadge') > 0, await n('.weekmix'), await n('.flowbars'), await n('.utop') > 0], width < 900 ? [4, false, 0, 0, false] : [8, true, 1, width < 1180 ? 0 : 1, width >= 1180]); });
+  await step(`${tag}: Ablauf`, async () => assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('.flowbars rect')].map(r => r.getAttribute('class'))), ['z1', 'z4', 'z0', 'z4', 'z0', 'z4', 'z0']));
+  if (width > 900) {
+    await page.click('#tabs [data-side=find]'); await step(`${tag}: Suche`, async () => assert.equal(await page.evaluate(() => document.activeElement.id), 'find'));
+    await page.click('#tabs [data-side=ai]'); await page.waitForTimeout(320); await step(`${tag}: KI-Coach`, async () => assert.match(await page.innerText('#sheet h2'), /KI/)); await page.click('#sheet [data-act=close]');
+    await page.click('#tabs [data-side=quick]'); await page.waitForTimeout(500); await step(`${tag}: Quick Session`, async () => assert.ok(await page.locator('#sheet:not([hidden]), #workout:not([hidden])').count())); await inspect(page, `${tag}-quick`);
+  }
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 if (mine()) for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) { // Mitteilungen: Browserteil nachgebaut, Server echt
