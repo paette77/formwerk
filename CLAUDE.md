@@ -30,6 +30,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `app/longterm.js` (seit 1.29): Reiter „Fortschritt“ in der Analyse (bis 1.30 ein Fenster), lädt erst beim ersten Öffnen.
 - `app/raceplan.js` (seit 1.35): Fenster und Karten zum KI-Plan bis zum Rennen, lädt im Hintergrund.
 - `app/push.js` (seit 1.37): Seite „Mitteilungen“ unter „Mehr“, lädt erst beim ersten Öffnen. Empfang und Antippen stehen in `app/sw.js`.
+- `app/bikefit/` (seit 1.41): BikeFit Lab unter „Mehr“, lädt erst beim Öffnen. `motion.js` reine Rechenregeln · `pose.js` Gelenkerkennung · `refs.js` Bereiche und Quellen · `lab.js` Oberfläche · `vendor/` MediaPipe. Plan, Definitionen, Messfehler und offene Phasen stehen in `BIKEFIT.md`.
 - `app/share.js` (seit 1.24, vom Nutzer nach dem Vorbild von Strava gewünscht): Bild einer Einheit zum Teilen, gezeichnet auf einem Canvas. Entsteht nur auf dem Gerät: Foto und Bild nie hochladen oder speichern. Strecke nur aus `GET /v1/unit`, also ohne Start, Ziel und private Orte, ohne Karte. Puls und Kalorien sind anfangs aus. Logo immer drauf. Seit 1.25.3 neue, freigegebene Sportlermotive auf dunklem Hintergrund (figures.js und athletes.png), abschaltbar. Die alten Zeichnungen bleiben entfernt. Fotos als `data:` laden, `blob:` sperrt die CSP. Das Bild muss vor dem Tipp fertig sein, sonst öffnet iOS das Teilen-Menü nicht.
 - `app/kraft/`: Krafttraining, ES-Module, laden gleich nach dem Start im Hintergrund. `kraft.js` Karten für Übersicht, Kalender, Analyse (Bereich Kraft) und „Mehr“ samt Trainingsbegleiter · `logic.js` reine Rechenregeln · `data.js`, `plan.js`, `anim.js`, `anims.js`, `musclemap.js`, `bilder/` aus der Athletik-App (nur Bildpfade geändert, Bilder verkleinert). Änderungen an Übungen möglichst in beiden Apps gleich halten.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
@@ -57,6 +58,7 @@ cp -r app/. docs/
 cd worker
 node test/model.test.js
 node test/worker.test.js
+node test/bikefit.test.js
 PLAYWRIGHT_DIR=<Ordner mit Playwright> node test/app.test.js <Ordner für Bilder>
 ```
 Mit `TEIL=1/4` bis `TEIL=4/4` läuft der App-Test in vier Teilen gleichzeitig.
@@ -223,6 +225,15 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - `pushDue` liest nur das Nötige und nie `summary()`, im kostenlosen Plan sind 10 ms Rechenzeit je Aufruf erlaubt.
   - Der Schlüssel unter `push` entsteht im Server und wird nie exportiert oder ausgegeben, Adresse und Schlüssel der Geräte auch nicht. Ein Gerät fällt weg, sobald seine Anmeldung endet oder sich `APP_PASSWORD` ändert (`seal`).
   - Vorgesehen, aber noch nicht gebaut: Wochenrückblick am Sonntagabend, Erinnerung vor einem Rennen.
+
+- BikeFit Lab (seit 1.41, vom Nutzer so gewünscht), alle Grenzen sind Annahmen und stehen in `motion.js` (`LIMITS`) und `refs.js`. Einzelheiten in `BIKEFIT.md`.
+  - Video, Gelenkpunkte und Winkel bleiben im Arbeitsspeicher des Geräts: nie hochladen, nie an eine KI im Internet, nichts speichern. Soll später gespeichert werden (Historie): nur nach Zustimmung, nur Messwerte, mit Export, Löschen und `PRIVACY`.
+  - MediaPipe bleibt bei 0.10.35: Ab 1.x enthält es eine Meldefunktion an Google. Vor jedem Wechsel nach Adressen im Programm suchen. Die CSP braucht dafür `'wasm-unsafe-eval'` und `media-src blob:` (in `_headers` und `index.html`).
+  - Die Dateien in `vendor/` stehen in `LAZY` in `sw.js`, nicht in `FILES`, und liegen im Cache `HEAVY`. Ändern sie sich, dessen Nummer erhöhen. Cloudflare erlaubt höchstens 25 MiB je Datei.
+  - Nur das Knie am unteren Punkt bekommt eine Farbe (10.1249/JSR.0000000000000665), und erst, wenn der Nutzer die Gelenkpunkte geprüft hat: Ungeprüft misst die KI es rund 9° zu gestreckt. Für andere Winkel keine Idealwerte erfinden.
+  - Sprunggelenk und Fuß immer als unzuverlässig zeigen. Nie Millimeter, Diagnosen oder Schutz vor Verletzungen behaupten. Ein Foto bekommt nie eine Bewertung.
+  - `render()` ersetzt die Seite: Das Lab hängt sein eigenes Element über `mount()` wieder ein.
+  - Testvideos mit echten Menschen nie ins Repository.
 
 ## Noch nicht gebaut, Aufbau dafür offen halten
 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, verschiebbare Kacheln.

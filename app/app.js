@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.40.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.41.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -50,7 +50,7 @@ const ICON = {
   run: '<circle cx="14.500" cy="4.500" r="1.800"/><path d="M6.500 10.500l4-3 3.500 1.500-2.500 5 3.500 2.500-1 4.500M11 14l-1.500 3H5M14 9l1.500 2.500H19"/>', swim: '<circle cx="17" cy="9" r="2"/><path d="M4 13l6-5 5 5M3 17.500c1.500-1.300 3-1.300 4.500 0s3 1.300 4.500 0 3-1.300 4.500 0 3 1.300 4.500 0"/>',
   lift: '<path d="M4 9v6M7 6v12M17 6v12M20 9v6M7 12h10"/>',
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
-  back: '<path d="M15 5l-7 7 7 7"/>', search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3 2"/>', pulse: '<path d="M2 12h5l2.500-7 5 14 2.500-7h5"/>',
+  angle: '<path d="M5 20L15 4M5 20h15M12.500 20a8 8 0 0 0-3.300-6.500"/>', back: '<path d="M15 5l-7 7 7 7"/>', search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3 2"/>', pulse: '<path d="M2 12h5l2.500-7 5 14 2.500-7h5"/>',
   target: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/>', bike: '<circle cx="6" cy="16" r="3.500"/><circle cx="18" cy="16" r="3.500"/><path d="M6 16l4-8h5l3 8M10 8l3.500 8H6M14 5h3"/>', cup: '<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.500 5M17 6h3c0 3-1 5-3.500 5M12 15v4M8 20h8"/>',
   coin: '<circle cx="12" cy="12" r="8.500"/><path d="M15 9a3.500 3.500 0 1 0 0 6M8 11h5M8 13.500h5"/>', star: '<path d="M12 4l2.500 5 5.500.8-4 3.900 1 5.500-5-2.600-5 2.600 1-5.500-4-3.900 5.500-.8z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>', flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>', half: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500a8.500 8.500 0 0 1 0 17z" fill="currentColor"/>', pin: '<path d="M12 21c5-6 7-8.500 7-11.500a7 7 0 0 0-14 0C5 12.500 7 15 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
@@ -162,6 +162,12 @@ let P = null;
 async function loadPush() {
   if (P) return P;
   try { const m = await import('./push.js'); if (!P) { m.init({ S, $, ERR, esc, api, card, toast, submit, forms, render: () => render() }); P = m; } return P; } catch { throw new Error('Die Mitteilungen lassen sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+// BikeFit Lab (bikefit/lab.js), lädt erst beim ersten Öffnen. Hängt sein eigenes Element nach jedem Neuzeichnen wieder ein.
+let B = null;
+async function loadFit() {
+  if (B) return B;
+  try { const m = await import('./bikefit/lab.js'); if (!B) { m.init({ S, esc, num, card, toast }); B = m; } return B; } catch { throw new Error('Das BikeFit Lab lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 // Beim Abmelden gilt die Adresse für Mitteilungen auf diesem Gerät nicht mehr.
 async function endPush() { P?.reset(); try { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* der Server räumt sie selbst auf */ } }
@@ -1294,6 +1300,7 @@ const themeName = () => ({ dark: 'Dunkel', light: 'Hell', auto: 'Automatisch' }[
 const MORE = {
   areas: { title: 'Trainingsbereiche', view: () => (Z ? Z.view() : card('<p class="soft">Trainingsbereiche laden …</p>', 'wide')) },
   push: { title: 'Mitteilungen', view: () => (P ? P.view() : card('<p class="soft">Mitteilungen laden …</p>', 'wide')) },
+  bikefit: { title: 'BikeFit Lab', view: () => (B ? B.view() : card('<p class="soft">BikeFit Lab laden …</p>', 'wide')) },
   goals: { title: 'Wochenziele', view() {
     const g = S.data.settings, step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
     return card(`<div class="stack">${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`);
@@ -1314,6 +1321,7 @@ function openMore(key) {
   const from = S.more; S.more = key || null; render(); scrollTo(0, key ? 0 : moreAt);
   (key ? $('#main .head button') : $(`#main [data-more="${from}"]`))?.focus({ preventScroll: true });
   if (key === 'push') loadPush().then(m => { m.reset(); render(); }, e => toast(e.message));
+  if (key === 'bikefit' && !B) loadFit().then(render, e => toast(e.message));
   if (key === 'areas' && !Z) loadAreas().then(render, e => toast(e.message));
 }
 function moreList() {
@@ -1332,6 +1340,7 @@ function moreList() {
       row('target', 'Wochenziele', 'data-more="goals"', { value: `${num(g.strengthGoal)} × Kraft, ${num(g.rideGoal)} × Rad`, words: 'ziele schritte' }),
       row('lift', 'Krafttraining', 'data-more="strength"', { words: 'ausrüstung geräte erfahrung schwachstellen übungen athletik tests richtwert' }),
       row('bike', 'Meine Räder', 'data-act="bikes"', { value: bikes.length ? num(bikes.length) : '', words: `rad ${bikes.map(y => y.name).join(' ')}` }),
+      row('angle', 'BikeFit Lab', 'data-more="bikefit"', { words: 'rad sitzposition sattelhöhe winkel video bikefitting knie aero kamera' }),
       row('flag', 'Wettkämpfe und Zielzeiten', 'data-act="seasonview"', { words: 'saison rennen' }),
       costCard() && row('coin', 'KI-Kosten', 'data-more="cost"', { value: usd(st.ai.usd), words: 'grenze anthropic' }),
     ])
@@ -1456,7 +1465,7 @@ function render() {
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
   if (endless()) { if (at) holdAt(at); else toToday(); calSeen(); }
-  mountLong();
+  mountLong(); B?.mount();
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
   const nav = $('#tabs');
   nav.hidden = start || !S.data;
@@ -1668,7 +1677,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; L?.reset(); B?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1693,6 +1702,7 @@ const PRIVACY = `<div class="text">
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
   <h3>Mitteilungen</h3><p>Nur wenn du sie auf einem Gerät einschaltest. Rechtsgrundlage ist deine Einwilligung, du kannst sie dort jederzeit wieder ausschalten. Dein Server speichert dafür je Gerät die Adresse beim Mitteilungsdienst mit zwei Schlüsseln, deine Auswahl, die Uhrzeiten, wann du es eingeschaltet hast und den Tag der letzten Mitteilung. Verschickt wird über den Dienst deines Geräts: Apple, Google, Mozilla oder Microsoft, alle mit Sitz in den USA. Der Text ist verschlüsselt, nur dein Gerät kann ihn lesen. Der Dienst sieht, dass und wann eine Mitteilung kommt, von welchem Server und an welches Gerät. Im Text stehen Name und Dauer deiner heutigen Einheiten, dass der Morgen-Check offen ist oder was der KI-Coach macht, nie Gesundheitswerte. Er erscheint auch auf dem Sperrbildschirm. Beim Abmelden dieses Geräts wird die Adresse gelöscht.</p>
   <h3>Bild teilen</h3><p>Das Bild einer Einheit und ein Foto dafür verarbeitet nur dein Gerät, sie werden nicht hochgeladen und nicht gespeichert. Erst wenn du es teilst, bekommt die gewählte App das Bild, zum Beispiel Instagram (Meta). Dort gelten deren Regeln. Puls und Kalorien sind anfangs nicht auf dem Bild, Start, Ziel und private Orte fehlen so wie in deiner Strecke.</p>
+  <h3>BikeFit Lab</h3><p>Videos und Fotos deiner Sitzposition wertet nur dein Gerät aus. Video, Gelenkpunkte und Winkel werden nicht hochgeladen, nicht an eine KI im Internet geschickt und nicht gespeichert. Sie sind weg, sobald du eine neue Messung beginnst oder die App schließt. Deshalb stehen sie auch nicht im Export. Das Programm für die Erkennung kommt vom selben Server wie die App und bleibt danach auf deinem Gerät. Nimmst du das Video in der App auf, kann dein Gerät es je nach Einstellung zusätzlich in deiner Fotomediathek ablegen. Sind andere Menschen im Bild, frag sie vorher.</p>
   <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan, der Mitteilungsdienst nur das unter „Mitteilungen“ Genannte. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst, auch die Trainingsbibliothek. Krafteinheiten, Ergebnisse der Athletik-Tests, geplante Einheiten, Wochenziele und deine Angaben zu Anstrengung, Befinden und gefahrenem Rad werden nach 400 Tagen von selbst gelöscht, Verläufe und Strecken nach etwa vier Monaten. Anstrengung und Befinden von Garmin bleiben, bis du alles löschst. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>

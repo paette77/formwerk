@@ -1,0 +1,22 @@
+/* BikeFit Lab, lädt erst beim Öffnen. Farben und Grundformen kommen aus style.css. */
+.bf { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.bf a { color: var(--accent-text); }
+.bf .file { position: relative; } .bf .file input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; font-size: 16px; cursor: pointer; } .bf .file:has(:focus-visible) { outline: 3px solid var(--accent-text); outline-offset: 2px; }
+.bf fieldset { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 8px; } .bf legend { font-weight: 600; font-size: 15px; padding: 0 0 8px; }
+.bf summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 650; } .bf details ol, .bf details ul { margin: 0; padding-left: 22px; display: grid; gap: 8px; }
+.bf .setup { width: 100%; max-width: 420px; height: auto; display: block; margin: 4px auto 14px; color: var(--soft); } .bf .setup text { font-size: 12px; fill: var(--soft); }
+.bf-view { position: relative; margin: 0 auto; width: 100%; border-radius: 16px; overflow: hidden; background: #000; }
+.bf-view video, .bf-view canvas { display: block; width: 100%; height: 100%; } .bf-view video + canvas { position: absolute; inset: 0; pointer-events: none; }
+.bf-view.edit canvas { touch-action: none; cursor: grab; } .bf-view.edit canvas:focus-visible { outline-offset: -3px; }
+.bf input[type=range] { width: 100%; height: 44px; margin: 0; font-size: 16px; accent-color: var(--accent); }
+.bf-play { display: grid; grid-template-columns: 48px 48px 48px minmax(0, 1fr); gap: 8px; align-items: center; } .bf-play > button { min-height: 48px; border-radius: 14px; background: var(--track); display: grid; place-items: center; } .bf-play svg { width: 20px; height: 20px; fill: currentColor; }
+.bf-now { display: flex; justify-content: space-between; gap: 12px; }
+.bf-list { list-style: none; margin: 0; padding: 0; } .bf-list li + li { border-top: 1px solid var(--line); }
+.bf-list button { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; width: 100%; min-height: 60px; padding: 10px 12px; border-radius: 14px; align-items: center; } .bf-list button[aria-pressed=true] { background: var(--track); } .bf-list b { font-size: 20px; } .bf-list small { grid-column: 1 / -1; font-size: 14px; color: var(--soft); }
+.bf-scale { position: relative; height: 12px; border-radius: 9px; background: var(--track); margin: 14px 0 4px; } .bf-scale i { position: absolute; top: 0; bottom: 0; background: var(--green); opacity: .8; border-radius: 9px; } .bf-scale b { position: absolute; top: -5px; width: 4px; height: 22px; margin-left: -2px; border-radius: 4px; background: var(--text); }
+.bf-dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 9px; background: var(--soft); flex: none; } .bf-dot.green, .bf-dot.good { background: var(--green); } .bf-dot.yellow, .bf-dot.warn { background: var(--yellow); } .bf-dot.red, .bf-dot.bad { background: var(--red); }
+.bf-q { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; } .bf-q li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; }
+.bf .band { fill: var(--accent); opacity: .18; stroke: none; } .bf .now { stroke: var(--text); stroke-width: 1.5; stroke-dasharray: 4 4; }
+.bf-nudge { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .bf-nudge button { min-height: 48px; border-radius: 14px; background: var(--track); font-size: 20px; text-align: center; }
+@media (min-width: 900px) { .bf { gap: 20px; } .bf.two { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; } .bf.two > .all { grid-column: 1 / -1; } .bf.two > .col { display: grid; gap: 20px; } .bf.two > .col:first-child { position: sticky; top: 20px; } }
+@media (max-width: 899.98px) { .bf > .col { display: grid; gap: 14px; } }

@@ -1,6 +1,6 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import * as Push from '../src/push.js';
 import { fakePhone, fitZip, poolSwim, loop, PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
@@ -972,7 +972,8 @@ await test('docs/ ist eine genaue Kopie von app/', () => {
   const a = files('app/'); assert.deepEqual(files('docs/').filter(f => f !== '.nojekyll'), a);
   for (const f of a) assert.ok(readFileSync(new URL('app/' + f, root)).equals(readFileSync(new URL('docs/' + f, root))), f + ' ist verschieden');
   // Die Offline-Liste muss jede Datei kennen.
-  const list = new Function(readFileSync(new URL('app/sw.js', root), 'utf8').match(/const FILES[^]*?\];/)[0] + 'return FILES')();
+  const sw = readFileSync(new URL('app/sw.js', root), 'utf8'), list = new Function(sw.match(/const FILES[^]*?\];/)[0] + sw.match(/const HEAVY[^\n]*/)[0] + 'return [...FILES, ...LAZY]')();
+  for (const f of a) assert.ok(statSync(new URL('app/' + f, root)).size <= 25 * 1024 * 1024, f + ' ist zu groß für Cloudflare');
   for (const f of a) if (!/^(sw\.js|index\.html|_headers|.*\.txt)$/.test(f)) assert.ok(list.includes(f), f + ' fehlt in sw.js');
   for (const f of list) assert.ok(f === './' || a.includes(f), f + ' gibt es nicht');
 });

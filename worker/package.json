@@ -3,5 +3,5 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node test/model.test.js && node test/worker.test.js" }
+  "scripts": { "test": "node test/model.test.js && node test/worker.test.js && node test/bikefit.test.js" }
 }

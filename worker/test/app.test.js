@@ -15,7 +15,7 @@ import { WEIGHTED } from '../../app/kraft/logic.js';
 const { chromium } = createRequire(join(process.env.PLAYWRIGHT_DIR || '.', 'x.js'))('playwright');
 const APP = fileURLToPath(new URL('../../app/', import.meta.url));
 const OUT = process.argv[2]; if (OUT) mkdirSync(OUT, { recursive: true });
-const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
+const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.svg': 'image/svg+xml', '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm' };
 const web = createServer((q, r) => {
   const p = q.url.split('?')[0].replace(/\/$/, '/index.html');
   try { const f = readFileSync(join(APP, p)); r.writeHead(200, { 'Content-Type': MIME[extname(p)] || 'text/plain' }); r.end(f); } catch { r.writeHead(404); r.end(); }
@@ -1065,7 +1065,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 97); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 102); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -1101,7 +1101,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 97); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 102); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
@@ -1118,10 +1118,56 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await s.post('/v1/logout-all', {}); await page.evaluate(() => dispatchEvent(new Event('online'))); await page.waitForSelector('#connect'); await page.waitForTimeout(500);
   await step('Abgemeldet beim Training', async () => { assert.ok(await page.isHidden('#workout')); assert.deepEqual((await page.evaluate(() => [...Object.keys(localStorage), document.querySelector('#root').inert])).map(String).sort(), ['false', 'formwerk_kraft_lauf', 'formwerk_theme', 'fremd']); assert.deepEqual(page.errors, []); });
   await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page); await go(page, 'home'); await page.click('[data-k=resume]'); await step('Training geht weiter', async () => assert.match(await page.innerText('#workout'), /Übung 2 von/)); await page.click('[data-k=quit]'); await page.click('[data-k=discard]'); await page.click('[data-k=discard]');
+  await more(page, 'bikefit'); await page.waitForSelector('.bf [data-file]', { state: 'attached' });
+  await step('BikeFit Lab: echte Gelenkerkennung lädt mit den Sicherheitsregeln und bleibt auf dem Gerät', async () => {
+    const r = await page.evaluate(async () => { const m = await import('/bikefit/pose.js'), c = document.createElement('canvas'); c.width = c.height = 256; c.getContext('2d').fillRect(0, 0, 256, 256); await m.load(); const found = m.find(c); m.close(); return { none: found === undefined, kept: (await (await caches.open('formwerk-ki-1')).keys()).map(k => new URL(k.url).pathname).sort() }; });
+    assert.ok(r.none); assert.deepEqual(r.kept, ['pose_full.task', 'vision.js', 'vision_wasm_internal.js', 'vision_wasm_internal.wasm'].map(n => '/bikefit/vendor/' + n));
+    page.errors = page.errors.filter(e => !/^(INFO|W\d{4}|I\d{4})|XNNPACK|gl_context/.test(e)); // Meldungen der Bibliothek, keine Fehler
+  });
   await more(page, 'server');
   await page.click('[data-act=logoutall]'); await page.waitForTimeout(320); await inspect(page, 'eigene-alle-abmelden'); await page.click('[data-act=logoutall2]'); await page.waitForSelector('#connect');
   await step('Alle abgemeldet', async () => assert.equal([...s.storage.map.keys()].filter(k => k.startsWith('l:')).length, 0));
   assert.deepEqual(page.errors, []); await page.context().close(); own.closeAllConnections(); own.close();
+}
+// BikeFit Lab: Ablauf mit nachgebauter Erkennung (ein gerechnetes Bein auf der Kurbel) und einem im Browser erzeugten leeren Video.
+const RIDER = `export const load = async f => { f?.(1); }; export const close = () => {};
+export function find(c) {
+  if (window.niemand) return undefined;
+  const t = document.querySelector('.bf video')?.currentTime ?? 0, m = Array.from({ length: 33 }, () => ({ x: 0, y: 0, visibility: 0.95 }));
+  [0, 1].forEach(s => {
+    const a = (t * 450 + s * 180) * Math.PI / 180, hip = [470, 390], toe = [600 + 60 * Math.sin(a), 900 - 60 * Math.cos(a)], ankle = [toe[0] - 72, toe[1] - 50], dx = ankle[0] - hip[0], dy = ankle[1] - hip[1], d = Math.hypot(dx, dy), q = (285 ** 2 - 275 ** 2 + d * d) / (2 * d), h = Math.sqrt(285 ** 2 - q * q), knee = [hip[0] + dx / d * q + dy / d * h, hip[1] + dy / d * q - dx / d * h];
+    Object.entries({ 11: [800, 160], 13: [850, 330], 15: [980, 420], 23: hip, 25: knee, 27: ankle, 29: [ankle[0] - 28, ankle[1] + 26], 31: toe }).forEach(([n, [x, y]]) => { Object.assign(m[+n + 1 - s], { x: (x - 200) * 0.45 / 640, y: y * 0.45 / 480 }); });
+  });
+  return m;
+}`;
+let clip = null;
+for (const [width, theme] of [[320, 'dark'], [390, 'light'], [820, 'dark'], [1440, 'light']]) if (mine()) {
+  const s = await normal(); await s.call('POST', '/v1/bikes', { name: 'Zeitfahrrad', kinds: [] }); const page = await open(s, { width, theme }), tag = `bikefit-${width}-${theme}`, bf = () => page.innerText('.bf');
+  await page.route('**/bikefit/pose.js', r => r.fulfill({ contentType: 'text/javascript', body: RIDER })); await page.goto(HOME); await settle(page); await more(page, 'bikefit'); await page.waitForSelector('.bf [data-file]', { state: 'attached' }); await inspect(page, `${tag}-start`);
+  clip ??= Buffer.from(await page.evaluate(async () => {
+    const c = Object.assign(document.createElement('canvas'), { width: 640, height: 480 }), g = c.getContext('2d'), parts = [], rec = new MediaRecorder(c.captureStream(30), { mimeType: 'video/webm;codecs=vp8' }); let n = 0;
+    const draw = setInterval(() => { g.fillStyle = `hsl(${n++ * 7 % 360} 40% 60%)`; g.fillRect(0, 0, 640, 480); }, 33); rec.ondataavailable = e => parts.push(e.data); rec.start(); await new Promise(r => setTimeout(r, 7000)); const end = new Promise(r => { rec.onstop = r; }); rec.stop(); clearInterval(draw); await end;
+    return [...new Uint8Array(await new Blob(parts).arrayBuffer())];
+  }));
+  const file = { name: 'test.webm', mimeType: 'video/webm', buffer: clip }, pick = () => page.locator('.bf input[data-file=video]').nth(1).setInputFiles(file);
+  await step(`${tag}: Rad wählt den Typ`, async () => { await page.click('.bf .chip:has-text("Zeitfahrrad")'); assert.ok(await page.isChecked('[name=bf_type][value=tri]')); assert.ok(await page.isChecked('[name=bf_grip][value=aero]')); });
+  await step(`${tag}: kaputte Datei`, async () => { await page.locator('.bf input[data-file=video]').nth(1).setInputFiles({ name: 'x.mp4', mimeType: 'video/mp4', buffer: Buffer.from('x') }); await page.waitForFunction(() => /nicht öffnen/.test(document.querySelector('.bf .error')?.textContent)); });
+  await step(`${tag}: Messung`, async () => {
+    await pick(); await page.waitForSelector('[data-bf=analyse]'); await inspect(page, `${tag}-abschnitt`); await page.evaluate(() => { window.niemand = true; }); await page.click('[data-bf=analyse]'); await page.waitForFunction(() => /kaum ein Mensch/.test(document.querySelector('.bf .error')?.textContent), null, { timeout: 40000 });
+    await page.evaluate(() => { window.niemand = false; }); await page.click('[data-bf=analyse]'); await page.waitForSelector('[data-bf=checked]', { timeout: 40000 }); await page.waitForTimeout(300); await inspect(page, `${tag}-punkte`);
+  });
+  await step(`${tag}: ohne Prüfung keine Farbe`, async () => { await page.click('[data-bf=later]'); assert.match(await bf(), /Noch nicht bewertet/); assert.equal(await page.locator('.bf .stack .bf-dot.gray').count(), 1); assert.match(await bf(), /Trittfrequenz etwa 7[3-7]/); });
+  await step(`${tag}: Punkt verschieben ändert die Messung, zurücksetzen auch`, async () => {
+    const bend = async () => parseInt(await page.textContent('.bf .big'), 10), before = await bend(); await page.click('.bf .stack > [data-bf=edit]:not(.main)'); await page.waitForSelector('[data-bf=checked]'); for (let i = 0; i < 6; i++) await page.click('[data-bf=nudge][data-d="1,0"]'); await page.click('[data-bf=checked]');
+    const after = await bend(); assert.ok(after > before, `${before} → ${after}`); assert.ok(!/Noch nicht bewertet/.test(await bf())); await inspect(page, `${tag}-ergebnis`);
+    await page.click('.bf .stack > [data-bf=edit]'); await page.click('[data-bf=undo]'); await page.click('[data-bf=checked]'); assert.equal(await bend(), before);
+  });
+  await step(`${tag}: Winkel wählen, Bild vor, bleibt beim Neuzeichnen und verschwindet beim Abmelden`, async () => {
+    await page.click('[data-bf=angle][data-k=ankle]'); assert.match(await page.innerText('#bf_angle'), /Unzuverlässig/); const at = +await page.inputValue('[data-range=at]'); await page.click('.bf-play [data-bf=next]'); await page.waitForFunction(v => +document.querySelector('[data-range=at]').value === v + 1, at);
+    await page.click('[data-bf=play]'); await page.waitForFunction(v => +document.querySelector('[data-range=at]').value !== v + 1, at); await page.click('[data-bf=play]');
+    await page.evaluate(() => render()); assert.match(await bf(), /Alle Winkel/); assert.ok(!Object.keys(await page.evaluate(() => ({ ...localStorage }))).some(k => /fit/.test(k))); await page.evaluate(() => forget()); assert.equal(await page.evaluate(() => B.view() && document.querySelectorAll('video').length), 0);
+  });
+  assert.deepEqual(page.errors, []); await page.context().close();
 }
 if (mine()) { // Hinweis auf die neue Adresse in der bisherigen App
   const page = await open(await normal(), { width: 375 }); await page.goto(HOME); await settle(page); await page.click('#tabs [data-tab=more]'); await inspect(page, 'umzug-karte');

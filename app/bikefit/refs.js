@@ -1,0 +1,35 @@
+// BikeFit Lab: Orientierungsbereiche und Quellen. Nur was eine Studie für die Messung im Treten nennt, bekommt eine Farbe.
+export const SOURCES = {
+  swart: { name: 'Swart und Holliday 2019', doi: '10.1249/JSR.0000000000000665', what: 'Übersicht: Kniebeugung im Treten am unteren Punkt 33 bis 43° bei niedriger, 30 bis 40° bei hoher Intensität. Für andere Gelenke fehlen solche Werte.' },
+  peveler: { name: 'Peveler 2012', doi: '10.1519/JSC.0b013e318243fdcb', what: '34 Radfahrer: Im Stand gemessene Kniewinkel lassen sich nicht auf das Treten übertragen, im Treten ist das Knie stärker gebeugt.' },
+  bini: { name: 'Bini und Priego-Quesada 2022', doi: '10.1080/02640414.2021.1994727', what: 'Übersicht: Sattelhöhe besser nach dem Kniewinkel im Treten einstellen.' },
+  delphi: { name: 'Priego-Quesada 2024', doi: '10.1007/s40279-024-02100-6', what: 'Einigung von Fachleuten, wie man Bewegungen auf dem Rad misst und angibt, mit den Grenzen einfacher Kameras.' },
+  husband: { name: 'Husband 2024', doi: '10.1080/02640414.2024.2394752', what: 'Übersicht über 47 Studien: keine klaren Empfehlungen für Lenkerhöhe, Kurbellänge und Schuhplatten.' },
+  fintelman: { name: 'Fintelman 2014', doi: '10.1016/j.jbiomech.2014.02.029', what: 'Modell zum Zeitfahren: Flacher ist nicht immer schneller, es hängt vom Tempo ab.' },
+  heil: { name: 'Heil 1997', doi: '10.1007/s004210050141', what: 'Kein bester Winkel für alle: Am günstigsten waren Winkel nahe an denen des eigenen Rads.' },
+  neural: { name: 'Studie zu KI-Gelenkpunkten auf dem Rad 2023', doi: '10.1007/s11332-023-01075-7', what: '26 Radfahrer: typische Fehler von 3 bis 9° mit der hier genutzten KI, am Fuß schlecht. Davon lag nur die Zusammenfassung vor.' },
+  openpose: { name: 'Bini 2023', doi: '10.1080/02640414.2023.2194725', what: 'Ähnliche KI: Fehler an Hüfte und Knie 4 bis 8°, am Knöchel 15 bis 22°.' },
+};
+
+// Kniebeugung (180° minus Innenwinkel) am unteren Punkt nach Swart und Holliday 2019.
+export const RANGES = { easy: { label: 'Locker', from: 33, to: 43 }, hard: { label: 'Hart', from: 30, to: 40 }, mix: { label: 'Weiß nicht', from: 30, to: 43 } };
+export const MARGIN = 8; // Grad neben dem Bereich, die noch Gelb sind: So groß ist etwa der Messfehler der KI (Annahme)
+
+// Innenwinkel des Knies am unteren Punkt einordnen. checked: Punkte von Hand geprüft, ok: Messung reicht aus.
+export function rate(angle, { checked, effort = 'mix', ok }) {
+  if (angle === null || angle === undefined || !ok) return { color: 'gray', word: 'Keine Bewertung', text: 'Die Messung reicht dafür nicht aus.' };
+  if (!checked) return { color: 'gray', word: 'Noch nicht bewertet', text: 'Prüfe zuerst die Gelenkpunkte. Ungeprüft liegt die KI beim Knie oft um etwa 10° daneben.' };
+  const r = RANGES[effort], bend = Math.round(180 - angle), off = bend < r.from ? r.from - bend : bend > r.to ? bend - r.to : 0, side = bend < r.from ? 'stärker gestreckt' : 'stärker gebeugt';
+  if (!off) return { color: 'green', word: 'Im Bereich', text: 'Deine Kniebeugung liegt im Orientierungsbereich.' };
+  if (off <= MARGIN) return { color: 'yellow', word: 'Überprüfen sinnvoll', text: `Dein Knie ist ${off}° ${side} als der Orientierungsbereich. Das kann auch am Messfehler liegen. Wiederhole die Aufnahme, bevor du etwas verstellst.` };
+  return { color: 'red', word: 'Deutliche Abweichung', text: `Dein Knie ist ${off}° ${side} als der Orientierungsbereich. Prüfe die Gelenkpunkte noch einmal und wiederhole die Aufnahme.` };
+}
+
+// Was sich zu den anderen Winkeln sagen lässt, je Radtyp.
+export const NOTES = {
+  knee: 'Mehr zur Einordnung steht oben unter „Knie am unteren Punkt“.',
+  hip: 'Es gibt keinen belegten Richtwert. Ein kleiner Wert heißt, dass Hüfte und Oberkörper oben am Pedal eng zusammenkommen.',
+  trunk: { road: 'Es gibt keinen belegten Richtwert. Der Wert hängt stark von der Griffposition ab.', tri: 'Für die Aeroposition gibt es keinen besten Winkel für alle: Flacher spart Luftwiderstand, kann aber Leistung kosten.', gravel: 'Es gibt keinen belegten Richtwert. Der Wert hängt stark von der Griffposition ab.' },
+  shoulder: 'Es gibt keinen belegten Richtwert.', elbow: 'Es gibt keinen belegten Richtwert.',
+  ankle: 'Unzuverlässig: Am Fuß liegt die KI oft 15 bis 20° daneben. Nur der grobe Verlauf ist brauchbar.', foot: 'Unzuverlässig: Ferse und Fußspitze erkennt die KI am Schuh nur ungenau.',
+};
