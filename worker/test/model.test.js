@@ -320,6 +320,18 @@ test('Eigene Trainingsbereiche', () => {
   bad([row('A', null, 1)], /2 bis 10/); bad([row('A', null, 1), row('', 80, 4)], /Namen/); bad([row('A', null, 1), row('B', 80, 3), row('C', 80, 4)], /höher beginnen/); bad([row('A', null, 2), row('B', 80, 1)], /leichter/); bad([row('A', null, 1), row('B', 80, 2)], /Der erste Bereich/); bad([row('A', null, 3), row('B', 80, 4)], /Der erste Bereich/); bad([row('A', null, 1), row('B', 'x', 4)], /Beginn von Bereich 2/); bad([row('A', null, 1), row('B', 80, 4)], /worauf/, 'max'); bad([row('A', null, 1), row('B', 300, 3), row('C', 320, 4)], /schneller/, 'abs', 'runPace');
   const both = P.mergeProfile({ areas: areas({ ftp: seven }) }, { areas: { lthrRun: three } }, T); assert.deepEqual(Object.keys(both.areas), ['ftp', 'lthrRun']); assert.deepEqual(Object.keys(P.mergeProfile(both, { areas: { ftp: null } }, T).areas), ['lthrRun']);
 });
+test('Bereiche mit Anfang, Ende und Überschneidung', () => {
+  const areas = (b, perf) => P.mergeProfile({}, { areas: b, ...(perf ? { perf } : {}) }, T), row = (name, from, to, level, extra) => ({ name, from, to, level, extra });
+  const rows = [row('RE', 80, 100, 1), row('GA1', 100, 150, 2), row('FM', 110, 120, 1, true), row('GA2', 151, 180, 3), row('K3', 170, 195, 1, true), row('EB', 181, 210, 4), row('SB', 210, 300, 5)], a = areas({ ftp: { basis: 'abs', rows } }).areas, g = P.zones(null, a)[0];
+  assert.deepEqual(a.ftp.rows.map(r => r.level), [1, 2, 2, 3, 4, 4, 5]); // Zusatzbereiche: Stufe aus der Mitte
+  assert.deepEqual(g.rows.map(r => r.from), [null, 100, 151, 181, 210]); assert.deepEqual([g.own.rows[4].from, g.own.rows[4].to], [170, 195]);
+  eq(P.areaOf(g, 115), 1); eq(P.areaOf(g, 60), 0); eq(P.areaOf(g, 185), 5); assert.deepEqual(P.levelRange(g, 4), { from: 181, to: 210, label: 'Bereich 6, EB' });
+  assert.deepEqual(P.countRows(g.own.rows).map(r => [r.from, r.to]), [[null, 100], [100, 150], [151, 180], [181, 210], [210, null]]);
+  const h = P.zones({ hrMax: 190, hrRest: 50 }, areas({ lthrRun: { basis: 'hrr', method: 'three', rows: [row('L', null, null, 2), row('M', 75, null, 3), row('H', 82, null, 5)] } }).areas).find(z => z.key === 'lthrRun'); assert.deepEqual(h.own.rows.map(r => r.from), [null, 155, 165]);
+  eq(P.zones({ hrMax: 190 }, areas({ lthrRun: { basis: 'hrr', rows: [row('L', null, null, 2), row('H', 82, null, 5)] } }).areas).some(z => z.key === 'lthrRun'), false);
+  const bad = (rows, re, basis = 'abs') => assert.throws(() => areas({ ftp: { basis, rows } }), re);
+  bad([row('A', 100, 90, 1), row('B', 120, null, 3)], /höher enden/); bad([row('A', null, 90, 1), row('B', 120, null, 3), row('C', 100, null, 1, true)], /braucht deshalb ein Ende/); bad([row('A', null, 90, 1), row('B', 120, 130, 3, true)], /Mindestens 2/); bad([row('A', null, null, 2), row('B', 80, null, 3)], /worauf/, 'hrr');
+});
 test('Formkurve', () => {
   const first = M.addDays(T, -199), c = M.formCurve(() => 100, T, first);
   eq(c.length, 90); eq(c.at(-1).date, T); eq(c.at(-1).fatigue, 100); eq(c.at(-1).fitness, 100); eq(c.at(-1).form, 0);

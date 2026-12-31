@@ -162,7 +162,7 @@ for (const width of [375, 1280]) {
   await inspect(page, `${tag}-kalender`);
   await page.click(`[data-plan-new="${T}"]`); await page.waitForTimeout(320); await inspect(page, `${tag}-fenster`);
   await step('Anlegen', async () => {
-    assert.match(await page.locator('#build').innerText(), /Hauptteil[^]*Block hinzufügen/i); assert.match(await page.locator('#sheet h2').first().innerText(), /Einheit planen/);
+    assert.match(await page.locator('#build').innerText(), /Aufwärmen[^]*Dauerblock[^]*Intervalle/i); assert.match(await page.locator('#sheet h2').first().innerText(), /Einheit planen/);
     await page.click('#sheet .chip:has-text("Schwimmen")'); assert.match(await page.locator('#sheet').innerText(), /Distanz in m/);
     await page.fill('#sheet [name=name]', 'Intervalle <b>'); await page.fill('#sheet [name=min]', '45'); await page.fill('#sheet [name=dist]', '1800');
     await page.click('#sheet .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' });
@@ -176,8 +176,46 @@ for (const width of [375, 1280]) {
   if (width >= 900) await step('Mit der Maus ziehen', async () => {
     // Mit einzelnen Mausbewegungen: dragAndDrop scrollt mitten im Ziehen, wenn die Spalte aus dem Bild ragt.
     const at = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 60)]; }, unit = `[data-date="${addDays(T, 2)}"] button.plan`; await page.locator(unit).scrollIntoViewIfNeeded();
-    await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
+    await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 });
+    await page.waitForSelector(`[data-date="${addDays(T, 4)}"].drop`); if (OUT) await page.screenshot({ path: join(OUT, `${tag}-ziehen.png`) });
+    // Abbrechen mit Escape und Loslassen auf einem vergangenen Tag ändern nichts
+    await page.keyboard.press('Escape'); await page.mouse.up(); assert.equal(await page.locator('.ghost').count(), 0); assert.ok(await page.locator('#sheet').isHidden()); assert.match(await page.locator(unit).innerText(), /Intervalle/);
+    await page.waitForTimeout(100); await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, -1)}"]`), { steps: 8 }); await page.waitForTimeout(60); assert.equal(await page.locator('.drop').count(), 0); await page.mouse.up(); assert.match(await page.locator(unit).innerText(), /Intervalle/);
+    await page.waitForTimeout(100); await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
     await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
+  });
+  if (width < 900) await step('Monatsansicht', async () => {
+    await page.click('[data-cal=month]'); await page.waitForSelector('#month'); assert.equal(await page.locator('.mday').count() % 7, 0); assert.equal(await page.locator('.mday.today').getAttribute('data-date'), T);
+    await page.click(`.mday[data-date="${addDays(T, 2)}"]`); assert.match(await page.locator('#month .day').innerText(), /Donnerstag, 12\. März[^]*Intervalle/); await inspect(page, `${tag}-monat`); await page.setViewportSize({ width: 320, height: 844 }); await inspect(page, `320-plan-monat`); await page.setViewportSize({ width, height: 844 });
+    // Vom Tag auf den Monat ziehen und zurück
+    const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }), mid = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    for (const [a, b] of [[2, 5], [5, 2]]) {
+      await page.click(`.mday[data-date="${addDays(T, a)}"]`); await page.waitForTimeout(100);
+      const [x, y] = await mid('#month .day button.plan'), [x2, y2] = await mid(`.mday[data-date="${addDays(T, b)}"]`);
+      await touch('touchStart', x, y); await page.waitForSelector('.ghost'); for (let i = 1; i <= 8; i++) await touch('touchMove', x + (x2 - x) * i / 8, y + (y2 - y) * i / 8);
+      await page.waitForSelector(`.mday.drop[data-date="${addDays(T, b)}"]`); await touch('touchEnd'); await page.waitForSelector(`.mday[data-date="${addDays(T, b)}"] .open`);
+    }
+    await page.click('[data-month="1"]'); await has(page, /April 2026/); await page.click('[data-month="-1"]'); await page.click('[data-month="-1"]'); await has(page, /Februar 2026/); assert.ok(await page.locator('.mday i:not(.open)').count() > 0);
+    for (let i = 0; i < 4 && await page.locator('[data-month="-1"]').isEnabled(); i++) { await page.click('[data-month="-1"]'); await page.waitForFunction(() => !/Frühere Wochen laden/.test(document.querySelector('#month').innerText)); }
+    await page.click('[data-act=caltoday]'); await has(page, /März 2026/); assert.ok(await page.locator('#caltoday').isHidden());
+    await page.click('[data-cal=week]'); await page.waitForSelector('#weeks');
+  });
+  if (width < 900) await step('Mit dem Finger ziehen', async () => {
+    const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const unit = `[data-date="${addDays(T, 2)}"] button.plan`, mid = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    await page.locator(unit).evaluate(e => scrollBy(0, e.getBoundingClientRect().top - 330)); await page.waitForTimeout(250);
+    // Kurz wischen scrollt nur
+    let [x, y] = await mid(unit); const before = await page.evaluate(() => scrollY);
+    await touch('touchStart', x, y); for (let i = 1; i <= 6; i++) await touch('touchMove', x, y - i * 15); assert.equal(await page.locator('.ghost').count(), 0); await touch('touchEnd');
+    assert.notEqual(await page.evaluate(() => scrollY), before); await page.waitForTimeout(400);
+    // Halten und ziehen: Die Seite bleibt stehen, der Zieltag ist umrandet
+    await page.locator(unit).evaluate(e => scrollBy(0, e.getBoundingClientRect().top - 330)); await page.waitForTimeout(250);
+    [x, y] = await mid(unit); const [, to] = await mid(`[data-date="${addDays(T, 4)}"]`), stay = await page.evaluate(() => scrollY);
+    await touch('touchStart', x, y); await page.waitForSelector('.ghost'); for (let i = 1; i <= 8; i++) await touch('touchMove', x, y + (to - y) * i / 8);
+    await page.waitForSelector(`[data-date="${addDays(T, 4)}"].drop`); assert.equal(await page.evaluate(() => scrollY), stay);
+    if (OUT) await page.screenshot({ path: join(OUT, `${tag}-ziehen.png`) });
+    await touch('touchEnd'); await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
+    assert.equal(await page.locator('.ghost, .drop, .dragged').count(), 0); assert.ok(await page.locator('#sheet').isHidden());
   });
   await step('Löschen', async () => {
     await page.locator('button.plan', { hasText: 'Intervalle' }).click(); await page.click('#sheet [data-act=plandel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
@@ -292,17 +330,24 @@ for (const [width, theme] of [[375, 'dark'], [390, 'light'], [1280, 'dark']]) {
     await page.fill('#find', 'xyz'); await has(page, /Dazu gibt es keine Einstellung/); await page.fill('#find', ''); assert.ok(await page.locator('.mrow:visible').count() > 12);
   });
   await more(page, 'areas'); await inspect(page, `${tag}-vorher`); await start('ftp'); await inspect(page, `${tag}-fenster`);
-  await step(`${tag}: Vorlage und Vorschau`, async () => { await page.click('#areas [data-id=coggan]'); assert.equal(await page.locator('#arows .area').count(), 7); assert.match(await sheet(), /Bereich 6\s+Bei dir 242 bis 301 W/); await f(3, 'from').fill('95'); assert.match(await sheet(), /Bereich 3\s+Bei dir 152 bis 189 W/); });
-  await step(`${tag}: feste Werte`, async () => { await page.click('#areas [data-id=abs]'); assert.equal(await f(3, 'from').inputValue(), '190'); await page.click('#areas [data-id=thr]'); assert.equal(await f(3, 'from').inputValue(), '95'); });
-  await step(`${tag}: falsche Reihenfolge`, async () => { await f(4, 'from').fill('90'); await page.click('#areas .btn.main'); await page.waitForFunction(() => /höher beginnen/.test(document.querySelector('#areas .error').textContent)); await f(4, 'from').fill('106'); });
+  const zone = async (i, name, from, to) => { await f(i, 'name').fill(name); await f(i, 'from').fill(from); await f(i, 'to').fill(to); }, both = async i => [await f(i, 'from').inputValue(), await f(i, 'to').inputValue()], calc = async (m, type) => { if (type) await page.selectOption('[data-zc=type]', type); await page.selectOption('[data-zc=method]', m); await page.click('[data-z=calc]'); };
+  await step(`${tag}: nur 3 und 5 Zonen`, async () => assert.ok((await page.locator('[data-zc=method] option').allInnerTexts()).slice(1).every(t => /^[35] Zonen/.test(t))));
+  await step(`${tag}: Methode berechnen`, async () => { await calc('three'); assert.equal(await page.locator('.arow').count(), 3); assert.deepEqual(await both(1), ['152', '199']); await page.fill('[data-zp=thr]', '210'); assert.deepEqual(await both(2), ['210', '']); await page.fill('[data-zp=thr]', '200'); });
+  await step(`${tag}: Methode gespeichert`, async () => { await save(); await has(page, /3 Zonen, Schwellenleistung[^]*2 Mittel\s+152 bis 199 W/); assert.equal((await s.get('/v1/export')).data.profile.areas.ftp.basis, 'thr'); });
+  await start('ftp'); await calc('german');
+  await step(`${tag}: eigene Bereiche mit Überschneidung`, async () => {
+    await zone(0, 'Regeneration', '90', '111'); await zone(4, 'Spitze', '212', '300'); for (const [i, n, a, b] of [[5, 'Anaerob <i>', '242', '301'], [6, 'Kraftausdauer', '170', '195']]) { await page.click('#areas [data-z=add]'); await zone(i, n, a, b); await f(i, 'name').blur(); }
+    assert.match(await page.innerText('#anote'), /Selbst festgelegt/); assert.ok(await page.locator('.arow[data-i="6"].extra').count()); await page.click('#alevels summary'); await inspect(page, `${tag}-eigene`);
+  });
   await step(`${tag}: fragt vor dem Verwerfen`, async () => { await page.click('#sheet [data-act=close]'); assert.match(await sheet(), /Noch nicht gespeichert/); });
-  await f(5, 'name').fill('Anaerob <i>'); await page.fill('[data-zf=title]', 'Mein Test'); await save();
-  await step(`${tag}: gespeichert`, async () => { await has(page, /Eigene Bereiche: Mein Test[^]*6 Anaerob <i>\s+242 bis 301 W/); assert.equal((await s.get('/v1/export')).data.profile.areas.ftp.rows.length, 7); }); await inspect(page, `${tag}-nachher`);
-  await step(`${tag}: ohne Schwelle mit festen Werten`, async () => { await start('lthrRun'); await page.click('#areas [data-id=three]'); await page.click('#areas [data-id=abs]'); await f(1, 'from').fill('145'); await f(2, 'from').fill('165'); assert.match(await sheet(), /Bei dir 145 bis 164/); await save(); await has(page, /3 Hart\s+ab 165/); });
-  await step(`${tag}: Pace einfügen und löschen`, async () => { await start('runPace'); await page.click('#areas [data-id=abs]'); await page.click('#areas [data-z=insert][data-i="2"]'); await f(3, 'name').fill('Marathon'); await f(3, 'from').fill('5:35'); await inspect(page, `${tag}-pace`); await save(); await has(page, /4 Marathon\s+5:35 bis /); });
-  await go(page, 'cal'); await page.locator('[data-plan-new]').last().click(); await page.waitForSelector('#build'); await page.click('#build .chip:has([value=ride])'); await page.click('#build [data-b=add][data-part=main]');
+  await step(`${tag}: falsche Grenzen`, async () => { await f(6, 'to').fill('100'); await page.click('#areas .btn.main'); await page.waitForFunction(() => /höher enden/.test(document.querySelector('#areas .error').textContent)); await f(6, 'to').fill('195'); });
+  await step(`${tag}: gespeichert`, async () => { await save(); await has(page, /Eigene Bereiche[^]*6 Anaerob <i>\s+242 bis 301 W[^]*7 Kraftausdauer\s+170 bis 195 W/); const r = (await s.get('/v1/export')).data.profile.areas.ftp.rows; assert.equal(r.length, 7); assert.equal(r[6].extra, true); assert.equal(r[6].level, 4); }); await inspect(page, `${tag}-nachher`);
+  await step(`${tag}: erneut öffnen`, async () => { await start('ftp'); assert.deepEqual(await both(6), ['170', '195']); assert.deepEqual(await both(0), ['90', '111']); await page.click('#sheet [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' }); });
+  await step(`${tag}: Ruhe- und Maximalpuls`, async () => { await start('lthrRun'); await page.fill('[data-zp=hrMax]', '190'); await page.fill('[data-zp=hrRest]', '50'); await calc('five', 'hrr'); assert.deepEqual(await both(1), ['134', '147']); await inspect(page, `${tag}-puls`); await save(); await has(page, /Maximal- und Ruhepuls[^]*ab 176/); assert.equal((await s.get('/v1/export')).data.profile.perf.hrRest, 50); assert.equal((await s.get('/v1/export')).data.profile.perf.ftp, 200); });
+  await step(`${tag}: Pace selbst festlegen`, async () => { await start('runPace'); await calc('five'); await f(3, 'name').fill('Marathon'); await f(3, 'from').fill('5:19'); await f(2, 'to').fill('5:20'); await inspect(page, `${tag}-pace`); await save(); await has(page, /4 Marathon\s+5:19 bis /); });
+  await go(page, 'cal'); await page.locator('[data-plan-new]').last().click(); await page.waitForSelector('#build'); await page.click('#build .chip:has([value=ride])'); await page.click('#bpal [data-k=steady]');
   await step(`${tag}: Baukasten`, async () => {
-    const z = page.locator('#bsteps [data-f=zone]'); assert.match(await z.locator('option:checked').innerText(), /Bereich 2, Grundlage/); await z.selectOption('ftp:6'); await page.locator('#bsteps [data-f=value]').fill('10'); assert.match(await page.innerText('#bsteps'), /Bereich 6[^]*Bei dir 242 bis 301 W/); await inspect(page, `${tag}-baukasten`);
+    const z = page.locator('#bsteps [data-f=zone]'); assert.match(await z.locator('option:checked').innerText(), /Bereich 2, Grundlage/); await z.selectOption('ftp:6'); await page.locator('#bsteps [data-f=value]').fill('10'); assert.match(await page.innerText('#bsteps'), /Bereich 6[^]*Bei dir 242 bis 301 W/); assert.equal(await page.locator('#bsteps [data-f=lo]').inputValue(), '121'); await inspect(page, `${tag}-baukasten`);
     await page.click('#build .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.locator('button.plan.s-ride').last().click(); await page.waitForTimeout(320); assert.match(await sheet(), /Bereich 6, Anaerob <i>[^]*242 bis 301 W/); await inspect(page, `${tag}-einheit`); await page.click('#sheet [data-act=close]');
   });
   await step(`${tag}: zurück zu Richtwerten`, async () => { await more(page, 'areas'); await start('ftp'); await page.click('[data-z=reset]'); await page.click('[data-z=reset]'); await page.waitForSelector('#sheet', { state: 'hidden' }); assert.equal((await s.get('/v1/export')).data.profile.areas.ftp, undefined); });
@@ -472,9 +517,9 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   const box = i => page.locator(`#bsteps .bstep[data-i="${i}"]`), f = (i, k) => box(i).locator(`[data-f=${k}]`), sport = k => page.locator(`#sheet .chip:has([name=bsport][value=${k}])`).click(), saveIt = async () => { await page.click('#build .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); };
   await page.click('[data-cal=library]'); await step('Bibliothek leer', async () => { await page.waitForSelector('[data-b=new]'); await has(page, /Noch ist nichts gespeichert/); }); await inspect(page, `${tag}-leer`);
   await page.click('[data-b=new]'); await page.waitForTimeout(320); await inspect(page, `${tag}-neu`);
-  await page.click('#bsteps [data-part=warmup][data-b=add]'); await f(0, 'value').fill('10'); await page.click('#bsteps [data-part=main][data-b=add]');
+  await page.click('#bpal [data-k=warm]'); await f(0, 'value').fill('10'); await page.click('#bpal [data-k=steady]');
   await f(1, 'value').fill('4:30'); await f(1, 'repeat').fill('5'); await f(1, 'rest').fill('2'); await f(1, 'zone').selectOption('4');
-  await step('Zone mit eigenen Watt', async () => { assert.match(await f(1, 'zone').locator('option:checked').innerText(), /Zone 4, Schwelle/); assert.match(await box(1).innerText(), /Bei dir 182 bis 211 W/); assert.match(await box(1).locator('summary').innerText(), /5 × 4:30 min · Zone 4 · 2 min Pause/); assert.match(await page.innerText('#bsum'), /Zusammen 0:41 h/); });
+  await step('Zone mit eigenen Watt', async () => { assert.match(await f(1, 'zone').locator('option:checked').innerText(), /Zone 4, Schwelle/); assert.match(await box(1).innerText(), /Bei dir 182 bis 211 W/); assert.match(await box(1).locator('summary').innerText(), /5 × 4:30 min · Zone 4 · 2 min Pause/); assert.match(await page.innerText('#bsum'), /Zusammen 0:41 h · Belastung ca\. \d+/); });
   await inspect(page, `${tag}-zone`);
   await f(1, 'zone').selectOption('pct'); await f(1, 'lo').fill('88'); await f(1, 'hi').fill('94');
   await step('Eigene Prozent', async () => { assert.match(await box(1).innerText(), /Bei dir 176 bis 188 W/); assert.match(await box(1).locator('summary').innerText(), /88 bis 94 % der FTP/); }); await inspect(page, `${tag}-prozent`);
@@ -485,16 +530,24 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await page.click('#sheet header [data-act=close]'); await step('Schließen fragt nach', async () => { assert.match(await page.innerText('#sheet .error'), /Noch nicht gespeichert/); assert.equal(await page.locator('#build').count(), 1); });
   await page.fill('#build [name=name]', 'Schwelle <b>'); await saveIt(); await step('Gespeichert', () => has(page, /Schwelle <b>/));
   // Schwimmen mit Metern
-  await page.click('[data-b=new]'); await sport('swim'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('100'); await f(0, 'repeat').fill('8'); await f(0, 'zone').selectOption('3'); await page.fill('#build [name=name]', 'Bahnen'); await page.fill('#build [name=min]', '40');
+  await page.click('[data-b=new]'); await sport('swim'); await page.click('#bpal [data-k=steady]'); await f(0, 'value').fill('100'); await f(0, 'repeat').fill('8'); await f(0, 'zone').selectOption('3'); await page.fill('#build [name=name]', 'Bahnen'); await page.fill('#build [name=min]', '40');
   await step('Schwimmen: Summe', async () => { assert.match(await page.innerText('#bsum'), /800 m/); assert.doesNotMatch(await f(0, 'zone').innerText(), /FTP/); }); await f(0, 'zone').selectOption('pct'); await f(0, 'lo').fill('96'); await f(0, 'hi').fill('100');
   await step('Schwimmen: Prozent der CSS', async () => { assert.match(await box(0).innerText(), /96 bis 100 % vom CSS-Tempo[^]*Bei dir 1:44 bis 1:40 min\/100 m\. 100 % ist deine CSS/); }); await inspect(page, `${tag}-schwimmen`); await saveIt();
   // Laufen: Prozent vom Schwellentempo, ein Wechsel der Sportart setzt sie zurück
-  await page.click('[data-b=new]'); await sport('run'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('20'); await f(0, 'zone').selectOption('pct'); await f(0, 'lo').fill('95');
+  await page.click('[data-b=new]'); await sport('run'); await page.click('#bpal [data-k=steady]'); await f(0, 'value').fill('20'); await f(0, 'zone').selectOption('pct'); await f(0, 'lo').fill('95'); await f(0, 'hi').fill('');
   await step('Laufen: Prozent der Schwelle', async () => { assert.match(await box(0).innerText(), /95 % vom Schwellentempo[^]*Bei dir 5:16 min\/km/); }); await inspect(page, `${tag}-laufen`);
   await sport('ride'); await step('Wechsel der Sportart', async () => assert.equal(await f(0, 'zone').inputValue(), '2')); await page.click('#sheet header [data-act=close]'); await page.click('#sheet header [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   // Koppeltraining
-  await page.click('[data-b=new]'); await sport('multi'); for (const [i, k, v] of [[0, 'ride', '60'], [1, 'run', '20']]) { await page.click('#bsteps [data-part=main][data-b=add]'); await f(i, 'sport').selectOption(k); await f(i, 'unit').selectOption('min'); await f(i, 'value').fill(v); } await page.fill('#build [name=name]', 'Koppeln'); await inspect(page, `${tag}-koppeln`); await saveIt();
+  await page.click('[data-b=new]'); await sport('multi'); for (const [i, k, v] of [[0, 'ride', '60'], [1, 'run', '20']]) { await page.click('#bpal [data-k=steady]'); await f(i, 'sport').selectOption(k); await f(i, 'unit').selectOption('min'); await f(i, 'value').fill(v); } await page.fill('#build [name=name]', 'Koppeln'); await inspect(page, `${tag}-koppeln`); await saveIt();
   // Kraft
+  // Fertige Blöcke, Grafik und Pause mit eigener Vorgabe
+  await page.click('[data-b=new]'); await sport('ride'); for (const k of ['cool', 'warm', 'up', 'long']) await page.click(`#bpal [data-k=${k}]`);
+  await step('Fertige Blöcke in der richtigen Reihenfolge', async () => { assert.deepEqual(await page.locator('#bsteps .bstep summary .soft').allInnerTexts(), ['Aufwärmen', ...Array(5).fill('Hauptteil'), 'Ausklang']); assert.equal(await page.locator('#bchart .bgroup').count(), 7); assert.match(await page.innerText('#bsum'), /Zusammen 1:16 h/); });
+  await f(5, 'lo').fill('88'); await f(5, 'rlo').fill('50'); await f(5, 'rhi').fill('60'); await step('Prozent statt Zone, Pause in Watt', async () => { assert.equal(await f(5, 'zone').inputValue(), 'pct'); assert.match(await box(5).innerText(), /Pause bei dir 100 bis 120 W/); }); await box(5).scrollIntoViewIfNeeded(); await inspect(page, `${tag}-grafik-unten`); await page.locator('#sheet .panel').evaluate(e => { e.scrollTop = 0; }); await inspect(page, `${tag}-grafik`);
+  await step('Block in der Grafik antippen', async () => { await page.locator('#bchart .bgroup').first().click(); assert.ok(await box(0).evaluate(e => e.open)); assert.ok(!(await box(5).evaluate(e => e.open))); });
+  await page.fill('#build [name=name]', 'Blöcke'); await saveIt(); await page.click('[data-b=open]:has-text("Blöcke")'); await step('Pause gespeichert', async () => assert.match(await page.innerText('#sheet'), /dazwischen 4 min bei 50 bis 60 % der FTP \(100 bis 120 W\)/));
+  await page.click('[data-b=change]'); await page.click('[data-b=clear]'); await page.click('[data-b=clear]'); await step('Alle Blöcke gelöscht', async () => assert.equal(await page.locator('#bsteps .bstep').count(), 0)); await page.click('#sheet header [data-act=close]'); await page.click('#sheet header [data-act=close]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.click('[data-b=open]:has-text("Blöcke")'); await page.click('[data-b=remove]'); await page.click('[data-b=remove]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await page.click('[data-b=new]'); await sport('strength'); await page.click('#bsteps [data-part=ex]'); await f(0, 'id').selectOption('goblet'); await f(0, 'sets').fill('4'); await page.click('#bsteps [data-part=ex]'); await f(1, 'id').selectOption('goblet'); await page.fill('#build [name=name]', 'Beine'); await page.click('#build .btn.main');
   await step('Doppelte Übung', async () => assert.match(await page.innerText('#sheet .error'), /doppelt/)); await f(1, 'id').selectOption('rdl'); await inspect(page, `${tag}-kraft`); await saveIt();
   await step('Vier Einheiten, Filter', async () => { assert.equal(await page.locator('[data-b=open]').count(), 4); await page.click('[data-b=filter][data-sport=ride]'); assert.equal(await page.locator('[data-b=open]').count(), 1); }); await page.click('[data-b=filter][data-sport=""]'); await inspect(page, `${tag}-bibliothek`);
@@ -505,7 +558,7 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   await page.click('#sheet [data-plan-edit]'); await page.waitForSelector('#plan'); await page.click('[data-b=fromplan]'); await page.waitForSelector('#build'); await box(0).locator('summary').click(); await f(0, 'value').fill('15'); await inspect(page, `${tag}-aus-plan`); await saveIt();
   await step('Ablauf im Kalender geändert', async () => { const p = [...s.storage.map.entries()].filter(([k, p]) => k.startsWith('p:') && p.name === 'Schwelle <b>').map(([, p]) => p); assert.equal(p.length, 1); assert.equal(p[0].steps[0].seconds, 900); assert.equal(p[0].own, true); });
   // „Einheit planen“ führt direkt in den Ablauf, auch für Kraft ohne eigene Übungen
-  await page.click('.day.today [data-plan-new]'); await sport('ride'); await page.click('#bsteps [data-part=main][data-b=add]'); await f(0, 'value').fill('40'); await f(0, 'zone').selectOption('2'); await page.fill('#build [name=name]', 'Direkt'); await inspect(page, `${tag}-planen`); await saveIt();
+  await page.click('.day.today [data-plan-new]'); await sport('ride'); await page.click('#bpal [data-k=steady]'); await f(0, 'value').fill('40'); await f(0, 'zone').selectOption('2'); await page.fill('#build [name=name]', 'Direkt'); await inspect(page, `${tag}-planen`); await saveIt();
   await page.click('.day.today [data-plan-new]'); await sport('strength'); await page.fill('#build [name=name]', 'Regelkraft'); await page.fill('#build [name=min]', '40'); await saveIt();
   await step('Direkt mit Ablauf geplant', async () => { const p = [...s.storage.map.entries()].filter(([k]) => k.startsWith('p:')).map(([, p]) => p), a = p.find(x => x.name === 'Direkt'); assert.deepEqual([a.date, a.dur, a.steps.length, a.own], [T, 2400, 1, true]); assert.equal(p.find(x => x.name === 'Regelkraft').dur, 2400); });
   await page.click('button.plan.s-strength:has-text("Regelkraft")'); await page.waitForSelector('#kplan .exrow'); await step('Ohne eigene Übungen gelten die Regeln', async () => assert.match(await page.innerText('#sheet'), /Der Kalender legt Tag und Dauer fest/)); await page.click('#sheet [data-act=close]');

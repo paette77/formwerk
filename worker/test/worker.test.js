@@ -47,6 +47,8 @@ await test('Eigene Trainingsbereiche im Plan', async () => {
   const r = await s.post('/v1/plan', { build: true, date: T, sport: 'ride', name: 'Test', steps: [step({ zone: 5, area: 'ftp:6' }), step({ zone: 5 }), step({ pct: [78, 78] }), step({ zone: 2, area: 'css:1' }), step({ zone: 2, area: 'ftp:6' })] }); eq(r.status, 200);
   const steps = async () => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(p => p.name === 'Test').steps; let l = await steps();
   assert.deepEqual(l.map(x => x.label), ['Bereich 6, A', 'Bereich 5 bis 6', 'Bereich 2, G', 'Bereich 2, G', 'Bereich 2, G']); eq(l[0].targets[0].from, 242); eq(l[1].targets[0].from, 212); eq(l[2].zone, 2); eq(l[3].area, undefined);
+  eq((await s.post('/v1/plan', { build: true, date: T, sport: 'ride', name: 'Serie', steps: [step({ repeat: 4, rest: 300, pct: [88, 94], restPct: [60, 50] }), step({ rest: 300, restPct: [50, 60] })] })).status, 200);
+  const serie = (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(p => p.name === 'Serie').steps; assert.deepEqual(serie[0].restPct, [50, 60]); eq(serie[0].restTargets[0].from, 100); eq(serie[1].restPct, undefined);
   await s.call('PUT', '/v1/profile', { areas: { ftp: null } }); l = await steps(); eq(l[0].label, undefined); eq(l[0].targets[0].from, 212); // ohne eigene Bereiche gilt die Stufe
   await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.ok(!JSON.stringify([...s.storage.map]).includes('Geheimer Name'));
 });
@@ -526,7 +528,7 @@ await test('Athletenprofil', async () => {
   const { days, max } = r.data.summary.profile.time;
   eq(max, 20); eq(days.length, 7); assert.deepEqual(days.slice(0, 2), [{ min: null, rest: true, swim: false, double: false }, { min: 90, rest: false, swim: true, double: true }]);
   r = await put({ perf: { ftp: 200, runPace: '' , fremd: 1 } });
-  assert.deepEqual(r.data.summary.profile.perf, { ftp: 200, runPace: null, css: null, lthrRun: null, lthrRide: null, hrMax: null, date: T });
+  assert.deepEqual(r.data.summary.profile.perf, { ftp: 200, runPace: null, css: null, lthrRun: null, lthrRide: null, hrMax: null, hrRest: null, date: T });
   eq(r.data.summary.profile.time.max, 20); eq(r.data.summary.zones.length, 1); // andere Abschnitte bleiben
   await put({ experience: { since: 2020, good: 'x'.repeat(400) }, body: { born: 1980, height: 180, strength: 'quatsch', gear: 'Hantel' } });
   r = await put({ results: [{ name: 'Alt', year: 2020, type: 'middle', times: { total: 19000 } }, { name: 'Neu', year: 2024, type: 'x' }] });

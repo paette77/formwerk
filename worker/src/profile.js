@@ -39,7 +39,7 @@ export function paces(type, times, km = null) {
 
 // ---------- Eingaben ----------
 export const STRENGTH = ['', 'neu', 'etwas', 'viel'];
-const PERF = { ftp: [50, 600, 'FTP'], runPace: [150, 720, 'Laufschwelle'], css: [50, 300, 'CSS'], lthrRun: [90, 220, 'Schwellenpuls Laufen'], lthrRide: [90, 220, 'Schwellenpuls Rad'], hrMax: [120, 230, 'Maximalpuls'] };
+const PERF = { ftp: [50, 600, 'FTP'], runPace: [150, 720, 'Laufschwelle'], css: [50, 300, 'CSS'], lthrRun: [90, 220, 'Schwellenpuls Laufen'], lthrRide: [90, 220, 'Schwellenpuls Rad'], hrMax: [120, 230, 'Maximalpuls'], hrRest: [30, 110, 'Ruhepuls'] };
 const cleaners = {
   time(b) {
     const normal = optional(b.normal, 1, 40, 'Normale Woche'), max = optional(b.max, 1, 40, 'Obergrenze');
@@ -77,7 +77,9 @@ export function mergeProfile(old, b, today) {
 
 // ---------- Eigene Trainingsbereiche (seit 1.27) ----------
 // Je Messgröße: { name, basis, rows: [{ name, from, level }] }. from ist der Beginn, beim ersten Bereich null (nach unten offen).
-// basis: thr = Prozent der Schwelle, max = Prozent des Maximalpulses, abs = feste Werte (Watt, Puls, Sekunden).
+// basis: thr = Prozent der Schwelle, max = Prozent des Maximalpulses, hrr = Prozent zwischen Ruhe- und Maximalpuls (seit 1.40), abs = feste Werte (Watt, Puls, Sekunden).
+// Seit 1.40 mit festen Werten zusätzlich: to (Ende, freiwillig), Beginn des ersten Bereichs und extra: ein Zusatzbereich, der sich mit anderen überschneiden darf (z. B. Kraftausdauer).
+// Gerechnet wird nur mit den Bereichen ohne extra, dort entscheidet allein der Beginn. method: zuletzt gewählte Methode, nur zur Anzeige.
 // Prozent meint bei Pace das Tempo: mehr ist immer schneller, wie im Baukasten.
 // level (1 bis 5) ist die Stufe, mit der die App rechnet (Belastung, 80:20, KI-Plan). Sie steigt nie ab.
 const SCALE = {
@@ -89,22 +91,32 @@ export const MAX_AREAS = 10;
 function cleanArea(b, key) {
   const c = SCALE[key], fail = m => { throw new BadRequest(`${c.label}: ${m}`); };
   if (!isObj(b)) fail('Die Daten sind nicht lesbar.');
-  const basis = ['thr', 'abs', ...(c.hr ? ['max'] : [])].includes(b.basis) ? b.basis : fail('Bitte wähle, worauf sich die Grenzen beziehen.');
+  const basis = ['thr', 'abs', ...(c.hr ? ['max', 'hrr'] : [])].includes(b.basis) ? b.basis : fail('Bitte wähle, worauf sich die Grenzen beziehen.');
   if (!Array.isArray(b.rows) || b.rows.length < 2 || b.rows.length > MAX_AREAS) fail(`Bitte 2 bis ${MAX_AREAS} Bereiche anlegen.`);
-  const [lo, hi] = basis === 'abs' ? [c.lo, c.hi] : [10, 400], falls = basis === 'abs' && c.pace;
+  const [lo, hi] = basis === 'abs' ? [c.lo, c.hi] : [10, 400], abs = basis === 'abs', falls = abs && c.pace;
+  if (b.rows[0]?.extra === true && !abs) fail('Zusatzbereiche gehen nur mit festen Werten.');
+  const start = b.rows.findIndex(r => !(abs && r?.extra === true)), later = (x, y) => (falls ? x < y : x > y);
   const rows = b.rows.map((r, i) => {
-    const name = text(r?.name, 30), level = numIn(r?.level, 1, 5), v = i ? numIn(r?.from, lo, hi) : null;
+    const name = text(r?.name, 30), extra = abs && r?.extra === true, level = extra ? 1 : numIn(r?.level, 1, 5), open = i === start, given = x => x !== null && x !== undefined, v = open && (!abs || !given(r?.from)) ? null : numIn(r?.from, lo, hi), to = abs && given(r?.to) ? numIn(r.to, lo, hi) : null;
     if (!name) fail(`Bereich ${i + 1} braucht einen Namen.`);
     if (!Number.isInteger(level)) fail(`Bereich ${i + 1} braucht eine Einstufung.`);
-    if (i && v === null) fail(`Der Beginn von Bereich ${i + 1} ist nicht möglich.`);
-    return { name, from: v === null ? null : basis === 'abs' ? Math.round(v) : Math.round(v * 10) / 10, level };
+    if (v === null && (!open || (abs && given(r?.from)))) fail(`Der Beginn von Bereich ${i + 1} ist nicht möglich.`);
+    if (abs && given(r?.to) && to === null) fail(`Das Ende von Bereich ${i + 1} ist nicht möglich.`);
+    if (extra && to === null) fail(`Bereich ${i + 1} überschneidet sich mit anderen und braucht deshalb ein Ende.`);
+    if (to !== null && v !== null && !later(Math.round(to), Math.round(v))) fail(`Bereich ${i + 1} muss ${c.pace ? 'schneller' : 'höher'} enden, als er beginnt.`);
+    return { name, from: v === null ? null : abs ? Math.round(v) : Math.round(v * 10) / 10, ...(to === null ? {} : { to: Math.round(to) }), level, ...(extra ? { extra: true } : {}) };
   });
-  rows.forEach((r, i) => {
-    if (i > 1 && !(falls ? r.from < rows[i - 1].from : r.from > rows[i - 1].from)) fail(`Bereich ${i + 1} muss ${c.pace ? 'schneller' : 'höher'} beginnen als Bereich ${i}.`);
-    if (i && r.level < rows[i - 1].level) fail(`Bereich ${i + 1} darf nicht leichter eingestuft sein als Bereich ${i}.`);
+  const main = rows.filter(r => !r.extra), nr = r => rows.indexOf(r) + 1;
+  if (main.length < 2) fail('Mindestens 2 Bereiche müssen aufeinander folgen.');
+  main.forEach((r, i) => {
+    const last = main[i - 1]; if (!last) return;
+    if (last.from !== null && !later(r.from, last.from)) fail(`Bereich ${nr(r)} muss ${c.pace ? 'schneller' : 'höher'} beginnen als Bereich ${nr(last)}.`);
+    if (r.level < last.level) fail(`Bereich ${nr(r)} darf nicht leichter eingestuft sein als Bereich ${nr(last)}.`);
   });
-  if (rows[0].level > 2 || rows.at(-1).level < 3) fail('Der erste Bereich muss locker sein (Stufe 1 oder 2), der letzte intensiv (Stufe 3 bis 5).');
-  return { name: text(b.name, 40), basis, rows };
+  // Die Stufe eines Zusatzbereichs folgt aus seiner Mitte.
+  for (const r of rows) if (r.extra) { const mid = (r.from + r.to) / 2; r.level = (main.findLast((m, i) => !i || !later(m.from, mid)) || main[0]).level; }
+  if (main[0].level > 2 || main.at(-1).level < 3) fail('Der erste Bereich muss locker sein (Stufe 1 oder 2), der letzte intensiv (Stufe 3 bis 5).');
+  return { name: text(b.name, 40), basis, rows, ...(/^[a-z0-9]{1,12}$/.test(b.method) ? { method: b.method } : {}) };
 }
 // Nur die mitgeschickten Messgrößen ändern sich. null heißt: zurück zum Standard.
 function cleanAreas(b, old) {
@@ -114,26 +126,31 @@ function cleanAreas(b, old) {
 }
 // Eigene Bereiche in Watt, Puls oder Sekunden. null, wenn die Schwelle dafür fehlt.
 function ownRows(area, key, perf) {
-  const c = SCALE[key], base = area.basis === 'abs' ? 1 : area.basis === 'max' ? perf?.hrMax : perf?.[key];
-  if (!base) return null;
-  const at = v => (area.basis === 'abs' ? v : Math.round(c.pace ? base * 100 / v : base * v / 100)), start = area.rows.map((r, i) => (i ? at(r.from) : null));
-  return area.rows.map((r, i) => ({ name: r.name, level: r.level, from: start[i], to: i + 1 < start.length ? start[i + 1] + (c.pace ? 1 : -1) : null }));
+  const c = SCALE[key], rest = area.basis === 'hrr' ? perf?.hrRest : 0, base = area.basis === 'abs' ? 1 : area.basis === 'thr' ? perf?.[key] : perf?.hrMax;
+  if (!base || (area.basis === 'hrr' && !(rest < base))) return null;
+  const at = v => (v === null || area.basis === 'abs' ? v : Math.round(c.pace ? base * 100 / v : rest + (base - rest) * v / 100)), main = area.rows.filter(r => !r.extra);
+  return area.rows.map(r => {
+    const next = r.extra ? null : main[main.indexOf(r) + 1];
+    return { name: r.name, level: r.level, from: at(r.from), to: r.to ?? (next ? at(next.from) + (c.pace ? 1 : -1) : null), ...(r.extra ? { extra: true } : {}) };
+  });
 }
+// Zum Zählen: ohne Zusatzbereiche und an beiden Enden offen, damit jeder Wert in genau einem Bereich liegt.
+export const countRows = rows => { const main = rows.filter(r => !r.extra); return main.map((r, i) => ({ ...r, from: i ? r.from : null, to: i + 1 < main.length ? r.to : null })); };
 // Dieselben Bereiche als fünf Stufen, damit alles andere weiter mit fünf Zonen rechnet.
 // Kommt eine Stufe nicht vor, beginnt sie da, wo die nächste beginnt, und bekommt so nie Zeit. Fehlen die oberen, ist ihr Beginn unerreichbar.
-function toLevels(rows, pace) {
-  const never = pace ? 0 : 9999, start = [1, 2, 3, 4, 5].map(l => { const r = rows.find(x => x.level >= l); return r ? r.from : never; });
+function toLevels(all, pace) {
+  const rows = countRows(all), never = pace ? 0 : 9999, start = [1, 2, 3, 4, 5].map(l => { const r = rows.find(x => x.level >= l); return r ? r.from : never; });
   return NAMES.map((name, i) => ({ name, from: start[i], to: rows.findLast(r => r.level === i + 1)?.to ?? null }));
 }
 // Was eine Stufe in den eigenen Bereichen heißt: alle Bereiche mit dieser Stufe. Gibt es keinen, der nächste darunter, sonst der nächste darüber.
 export function levelRange(g, level) {
   if (!g.own) return { from: g.rows[level - 1].from, to: g.rows[level - 1].to };
-  const rows = g.own.rows, l = rows.findLast(r => r.level <= level)?.level ?? rows[0].level, a = rows.findIndex(r => r.level === l), b = rows.findLastIndex(r => r.level === l);
+  const rows = g.own.rows, main = rows.filter(r => !r.extra), l = main.findLast(r => r.level <= level)?.level ?? main[0].level, a = rows.indexOf(main.find(r => r.level === l)), b = rows.indexOf(main.findLast(r => r.level === l));
   return { from: rows[a].from, to: rows[b].to, label: a === b ? areaLabel(g, a) : `Bereich ${a + 1} bis ${b + 1}` };
 }
 export const areaLabel = (g, i) => `Bereich ${i + 1}, ${g.own.rows[i].name}`;
 // In welchem eigenen Bereich ein Wert liegt.
-export const areaOf = (g, v) => Math.max(0, g.own.rows.findLastIndex(r => r.from === null || (SCALE[g.key].pace ? v <= r.from : v >= r.from)));
+export const areaOf = (g, v) => { const main = g.own.rows.filter(r => !r.extra); return g.own.rows.indexOf(main.findLast(r => r.from === null || (SCALE[g.key].pace ? v <= r.from : v >= r.from)) || main[0]); };
 
 // ---------- Trainingszonen ----------
 // Übliche Richtwerte in Prozent der Schwelle: Leistung nach Coggan, Puls und Laufpace nach Friel. Schwimmen: Abstand zur CSS in Sekunden (Annahme).

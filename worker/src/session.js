@@ -28,6 +28,8 @@ const pctZone = (p, sport, zones) => { const m = middle(p, sport, zones); return
 // Gibt es den Bereich nicht mehr oder ist er anders eingestuft, gilt nur noch die Stufe.
 const AREA = /^(ftp|lthrRide|runPace|lthrRun|css):([1-9]|10)$/;
 const cleanArea = (s, zone) => (zone && AREA.test(s.area) && SCALES[s.sport]?.includes(s.area.split(':')[0]) ? { area: s.area } : {});
+// Vorgabe für die Pausen einer Serie in Prozent wie pct (seit 1.40), nur Rad und Laufen. Ohne sie zählt die Pause als locker.
+const cleanRest = s => { const p = ['ride', 'run'].includes(s.sport) && s.rest > 0 && s.repeat > 1 && cleanPct(s.restPct, s.sport); return p ? { restPct: p } : {}; };
 function findArea(s, zones) {
   const [key, n] = (s.area || '').split(':'), g = zones.find(z => z.key === key && z.own), i = n - 1;
   return g?.own.rows[i]?.level === s.zone ? { g, i } : null;
@@ -39,6 +41,7 @@ export function cleanSteps(steps, sport, zones = null) {
     part: PARTS.includes(s.part) ? s.part : 'main', sport: s.sport,
     repeat: int(s.repeat, 1, 100, 1), seconds: int(s.seconds, 0, 43200, 0), meters: int(s.meters, 0, 300000, 0),
     zone: pct ? pctZone(pct, s.sport, zones) : int(s.zone, 0, 5, 0), rest: int(s.rest, 0, 3600, 0), text: text(s.text, 200), ...(pct ? { pct } : cleanArea(s, int(s.zone, 0, 5, 0))),
+    ...cleanRest(s),
   })).filter(s => s.seconds || s.meters || s.text);
 }
 // Kraftübung: reserve = so viele Wiederholungen wären noch möglich (null = ohne Angabe).
@@ -65,16 +68,16 @@ export function stepTotals(steps) {
 const SCALES = { ride: ['ftp', 'lthrRide'], run: ['runPace', 'lthrRun'], swim: ['css'] };
 // Mit eigenem Prozentwert (pct) gelten Watt oder Tempo daraus. Die Schwellen dafür hängen an der Liste der Zonen (zones.base).
 const BASE = { ride: ['ftp', 'W', (v, p) => v * p / 100], run: ['runPace', 'min/km', (v, p) => v * 100 / p], swim: ['css', 'min/100 m', (v, p) => v * 100 / p] };
-function ownTarget(s, base) {
+function ownTarget(s, base, pct = s.pct) {
   const [key, unit, at] = BASE[s.sport], v = base?.[key];
-  return v ? [{ key, unit, from: Math.round(at(v, s.pct[0])), to: Math.round(at(v, s.pct[1])) }] : [];
+  return v ? [{ key, unit, from: Math.round(at(v, pct[0])), to: Math.round(at(v, pct[1])) }] : [];
 }
 export function withTargets(unit, zones) {
   if (!unit.steps?.length) return unit;
   const find = key => zones.find(z => z.key === key);
   return {
     ...unit,
-    steps: unit.steps.map(s => {
+    steps: unit.steps.map(s => (s.restPct ? { ...s, restTargets: ownTarget(s, zones.base, s.restPct) } : s)).map(s => {
       if (s.pct) { const m = middle(s.pct, s.sport, zones); return { ...s, ...(m ? { label: areaLabel(m.g, m.i) } : {}), targets: ownTarget(s, zones.base) }; }
       let groups = (SCALES[s.sport] || []).map(find).filter(Boolean);
       if (!groups.length && ['ride', 'run'].includes(s.sport) && find('hrMax')) groups = [find('hrMax')];
