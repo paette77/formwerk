@@ -167,6 +167,18 @@ button.unit { width: 100%; min-height: 44px; }
 .units { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .unit.plan { background: none; border: 1px dashed var(--s); border-left: 4px dashed var(--s); }
 .unit.missed { opacity: .65; }
+/* Ziehen im Kalender: Karte unter Finger oder Maus, Lücke am alten Platz, Zieltag umrandet */
+#weeks [data-drag], #month [data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } @media (hover: hover) { #weeks [data-drag], #month [data-drag] { cursor: grab; } }
+body.dragging { cursor: grabbing; -webkit-user-select: none; user-select: none; } body.dragging * { cursor: grabbing !important; } .unit.dragged { opacity: .35; }
+button.unit.ghost { position: fixed; z-index: 40; margin: 0; pointer-events: none; background: var(--card2, var(--card1)); border-style: solid; box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
+/* Monatsansicht (seit 1.40), nur wo die Woche nicht ohnehin als sieben Spalten steht */
+@media (min-width: 1180px) { .calsw [data-cal=month] { display: none; } }
+#month { padding-top: 4px; } .mhead h2 { font-size: 18px; text-align: center; } .mhead .icon { font-size: 30px; line-height: 1; color: var(--accent-text); } .mhead .icon:disabled { opacity: .3; }
+.mgrid, .mnames { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .mnames { grid-column: 1 / -1; text-align: center; } .mgrid { touch-action: pan-y; }
+.mday { min-height: 64px; padding: 5px 2px; border-radius: 12px; background: var(--card1); display: grid; gap: 4px; align-content: start; justify-items: center; border: 1.5px solid transparent; } .mday b { font-size: 14px; font-weight: 600; } .mday.out { opacity: .45; } .mday.today b { color: var(--accent-text); font-weight: 800; } .mday[aria-pressed=true] { border-color: var(--accent); }
+.mday span { display: grid; grid-template-columns: repeat(2, 17px); gap: 2px; } .mday span > :only-child { grid-column: 1 / -1; justify-self: center; } .mday i, .mday em { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-style: normal; font-size: 11px; } .mday i { background: var(--s); color: var(--card1); border: 1px solid var(--s); } .mday i.open { background: none; color: var(--s); } .mday i.race { background: none; border: 0; } .mday i.missed { opacity: .55; } .mday .ic { width: 12px; height: 12px; } .mday em { color: var(--soft); }
+@media (max-width: 359px) { .mgrid { margin: 0 -14px; gap: 0; } .mnames { gap: 0; } .mday { border-width: 2px; background-clip: padding-box; padding: 5px 0; } }
+.mday.drop, .day.drop { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px; }
 .day .add { font-size: 22px; min-height: 44px; margin: -10px -6px -10px 0; }
 /* Safari auf dem iPhone zeichnet Datumsfelder sonst breiter als das Fenster */
 input[type=date], input[type=time] { appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; } ::-webkit-date-and-time-value { text-align: left; }

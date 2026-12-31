@@ -424,7 +424,7 @@ function unit(u) {
 function planned(p) {
   const sport = sportKey(p.sport);
   const state = p.off ? 'Ausgesetzt' : p.missed ? 'Nicht gemacht' : p.orig ? (p.orig.date !== p.date ? `Geplant, verschoben von ${dayText(p.orig.date, { weekday: 'long' })}` : 'Geplant, angepasst') : 'Geplant';
-  return `<li><button class="unit plan ${p.missed || p.off ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" ${p.off ? '' : 'draggable="true"'}>${unitTop(sport)}${lines(sport, p.name, info(sport, p), state)}${flowBars(p.steps)}</button></li>`;
+  return `<li><button class="unit plan ${p.missed || p.off ? 'missed' : ''} s-${sport}" data-plan="${esc(p.id)}" ${p.off ? '' : 'data-drag'}>${unitTop(sport)}${lines(sport, p.name, info(sport, p), state)}${flowBars(p.steps)}</button></li>`;
 }
 const allDays = () => (S.data.calendar || []).flatMap(w => w.days);
 function findUnit(id) {
@@ -1133,7 +1133,7 @@ function draftSheet() {
   openSheet('Entwurf der KI', `<p>${esc(aiDraft.summary)}</p>${total ? `<p class="soft small">Zusammen ${dur(total)} h${aiDraft.hours ? `, gewünscht für die ganze Woche: ${plain(aiDraft.hours)} h` : ''}</p>` : ''}${aiDraft.focus?.length ? `<p class="soft small">Schwerpunkte Kraft: ${aiDraft.focus.map(esc).join(', ')}</p>` : ''}${shareBlock(aiDraft)}${hints.length ? `<div class="banner"><div><p><b>Bitte prüfen</b></p>${hints.map(h => `<p class="small">${esc(h)}</p>`).join('')}</div></div>` : ''}${aiDraft.check ? box(`<h3>Prüfung der Krafteinheiten</h3><p class="soft small names">Deine Angaben: ${esc(aiDraft.note)}</p><p>${esc(aiDraft.check)}</p><p class="soft small">Von einer KI, keine Behandlung.</p>`) : ''}<ul class="units">${rows}</ul>${aiDraft.added?.length ? box(`<h3>Neue Übungen</h3><p class="soft small">Von der KI vorgeschlagen, ohne Bild. Mit Häkchen kommen sie beim Übernehmen in deine Übungsdatenbank. Ohne Häkchen fallen sie aus dem Plan.</p>${aiDraft.added.map(e => `<div class="stack"><label class="check"><input type="checkbox" name="addex" value="${esc(e.id)}" checked><span><b>${esc(e.name)}</b></span></label><p class="small">${esc(e.cue)}</p></div>`).join('')}`) : ''}<p class="soft small">Von einer KI erzeugt. Prüfe den Plan, bevor du ihn übernimmst. Frühere KI-Einheiten dieser Woche ab heute werden ersetzt, selbst geplante bleiben.</p><div class="foot">${ERR}${aiDraft.units.length ? '<button class="btn main" data-act="aiapply">In den Kalender übernehmen</button>' : ''}<button class="btn" data-act="aidiscard">Verwerfen</button></div>`);
 }
 
-const calSwitch = () => `<div class="seg wide" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['season', 'Saison'], ['library', 'Bibliothek']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
+const calSwitch = () => `<div class="seg wide four calsw" role="group" aria-label="Ansicht">${[['week', 'Woche'], ['month', 'Monat'], ['season', 'Saison'], ['library', 'Bibliothek']].map(([k, l]) => `<button data-cal="${k}" aria-pressed="${S.calMode === k}">${l}</button>`).join('')}</div>`;
 
 // ---------- Endloskalender (seit 1.39) ----------
 // Alle Wochen untereinander. Die jüngsten 13 und die nächsten 12 liefert die Übersicht, ältere GET /v1/weeks beim Hochscrollen, spätere leere entstehen hier.
@@ -1151,6 +1151,13 @@ function calWeeks() {
   return out;
 }
 const emptyWeek = monday => ({ monday, total: 0, planTotal: 0, sums: {}, days: Array.from({ length: 7 }, (_, i) => ({ date: plusDays(monday, i), units: [], planned: [] })) });
+const racesOn = date => (S.data.season?.races || []).filter(r => r.date === date);
+function dayBox(d, opt) {
+  const today = S.data.today, race = racesOn(d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
+  const items = race + d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
+  const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}">+</button>` : '';
+  return `<div class="day ${d.date === today ? 'today' : ''} ${items ? '' : 'empty'}" data-date="${d.date}"><div class="row"><h3>${dayText(d.date, opt)}</h3>${add}</div>${items ? `<ul>${items}</ul>` : ''}</div>`;
+}
 function weekView(w) {
   const today = S.data.today, end = w.days[6].date, now = w.monday <= today && end >= today, sunday = dayText(end, { day: 'numeric', month: 'long', ...(end.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }) });
   const range = w.monday.slice(0, 7) === end.slice(0, 7) ? `${+w.monday.slice(8)}. bis ${sunday}` : `${dayText(w.monday, { day: 'numeric', month: 'long' })} bis ${sunday}`;
@@ -1160,13 +1167,7 @@ function weekView(w) {
   }).join('');
   // Balken der Woche: Anteil je Sportart, der freie Rest ist noch geplant.
   const full = Math.max(w.total, w.planTotal || 0), mix = full ? `<div class="weekmix pc" aria-hidden="true">${Object.keys(SPORTS).filter(k => w.sums[k]?.dur).map(k => `<i class="s-${k}" style="width:${(w.sums[k].dur / full * 100).toFixed(1)}%"></i>`).join('')}</div>` : '';
-  const days = w.days.map(d => {
-    const race = (S.data.season?.races || []).filter(r => r.date === d.date).map(r => `<li><button class="unit s-other" data-race="${esc(r.id)}"><b class="names">🏁 ${esc(r.name)}</b><span class="soft small">Wettkampf</span></button></li>`).join('');
-    const items = race + d.units.map(unit).join('') + (d.planned || []).map(planned).join('');
-    const label = dayText(d.date, { weekday: 'short', day: 'numeric' });
-    const add = d.date >= today && d.planned ? `<button class="link add" data-plan-new="${d.date}" aria-label="Einheit planen am ${dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}">+</button>` : '';
-    return `<div class="day ${d.date === today ? 'today' : ''} ${items ? '' : 'empty'}" data-date="${d.date}"><div class="row"><h3>${label}</h3>${add}</div>${items ? `<ul>${items}</ul>` : ''}</div>`;
-  }).join('');
+  const days = w.days.map(d => dayBox(d, { weekday: 'short', day: 'numeric' })).join('');
   const goal = S.data.season?.weeks.find(x => x.monday === w.monday), phase = goal ? `<p class="soft small">${phaseName(goal)} · Wochenziel ${hours(goal.target)}</p>` : '';
   const head = `<div class="row"><h2>${range}</h2>${full ? `<span class="nowrap"><b>${dur(w.total)}</b>${w.planTotal ? ` <span class="soft">von ${dur(w.planTotal)}</span>` : ''} h</span>` : ''}</div>${now ? '<p class="small thisweek">Diese Woche</p>' : ''}${phase}`;
   return `<section class="wk" data-w="${w.monday}">${now ? draftCard() + (R ? R.card() : '') : ''}${sums ? card(`${head}<div class="sums">${sums}</div>${mix}`, 'weeksum') : `<div class="wkhead">${head}</div>`}<div class="week">${days}</div></section>`;
@@ -1175,10 +1176,39 @@ const pastText = () => (past.error ? `<p class="soft">${esc(past.error)}</p><but
 const monthText = monday => dayText(plusDays(monday, 3), { month: innerWidth < 480 ? 'short' : 'long', year: 'numeric' });
 const thisMonday = () => S.data.calendar.find(w => w.days.some(d => d.date === S.data.today))?.monday || S.data.calendar.at(-1).monday;
 // Kopfzeile bleibt beim Scrollen stehen: Monat, „Heute“, KI-Coach und Ansicht.
-const calHead = () => `<div class="calbar wide"><header class="head"><div>${BRAND}<p class="soft small">${stand()}</p><h1 id="calmonth">${monthText(thisMonday())}</h1></div><button class="btn" id="caltoday" data-act="caltoday" hidden>Heute</button><button class="btn" id="calai" data-ai="${thisMonday()}">KI-Coach</button><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>${calSwitch()}${banner()}</div>`;
+const calHead = () => `<div class="calbar wide ${monthly() && S.day !== S.data.today ? 'away' : ''}"><header class="head"><div>${BRAND}<p class="soft small">${stand()}</p><h1 id="calmonth">${monthly() ? monthName(S.month) : monthText(thisMonday())}</h1></div><button class="btn" id="caltoday" data-act="caltoday" ${monthly() && S.day !== S.data.today ? '' : 'hidden'}>Heute</button><button class="btn" id="calai" data-ai="${monthly() ? selWeek() : thisMonday()}">KI-Coach</button><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>${calSwitch()}${banner()}</div>`;
 function calendarView() {
   if (!S.data.calendar?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
   return `<div id="older" class="wide stack center">${pastText()}</div><div id="weeks" class="wide">${calWeeks().map(weekView).join('')}</div>`;
+}
+// ---------- Monatsansicht am Handy (seit 1.40) ----------
+// Oben der Monat mit einem Zeichen je Einheit, darunter der angetippte Tag. Frühere Monate lädt GET /v1/weeks nach.
+const monthly = () => S.data && S.tab === 'cal' && S.calMode === 'month' && !!S.data.calendar?.length;
+const monthName = ym => dayText(ym + '-15', { month: innerWidth < 480 ? 'short' : 'long', year: 'numeric' });
+const monthAdd = (ym, n) => { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7); };
+const weekStart = iso => plusDays(iso, -((new Date(iso + 'T12:00:00Z').getUTCDay() + 6) % 7));
+const selWeek = () => { const m = weekStart(S.day); return m > thisMonday() ? m : thisMonday(); };
+const monthsLeft = () => !past.done || calWeeks()[0].monday < S.month + '-01'; // gibt es davor noch etwas?
+function monthTo(ym, day) {
+  if (ym > lastDay().slice(0, 7) || (ym < S.month && !monthsLeft())) return;
+  S.month = ym; S.day = day || (S.data.today.startsWith(ym) ? S.data.today : ym + '-01'); render(); monthLoad();
+}
+async function monthLoad() {
+  if (past.busy) return;
+  while (monthly() && !past.done && !past.error && S.month + '-01' < calWeeks()[0].monday) { await loadPast(); if (monthly()) render(); }
+}
+function monthView() {
+  const today = S.data.today, first = weekStart(S.month + '-01'), known = new Map(calWeeks().flatMap(w => w.days).map(d => [d.date, d])), from = calWeeks()[0].monday, days = [];
+  for (let d = first; d.slice(0, 7) <= S.month; d = plusDays(d, 7)) days.push(...emptyWeek(d).days.map(e => known.get(e.date) || (e.date < from ? { ...e, planned: null } : e)));
+  const cells = days.map(d => {
+    const marks = [...racesOn(d.date).map(() => '<i class="race">🏁</i>'), ...d.units.map(u => `<i class="s-${sportKey(u.sport)}">${icon(SYMBOL[sportKey(u.sport)])}</i>`), ...(d.planned || []).map(p => `<i class="open ${p.missed || p.off ? 'missed' : ''} s-${sportKey(p.sport)}">${icon(SYMBOL[sportKey(p.sport)])}</i>`)];
+    const n = d.units.length, m = (d.planned || []).length, r = racesOn(d.date).length, say = [n && `${n} trainiert`, m && `${m} geplant`, r && 'Wettkampf'].filter(Boolean).join(', ');
+    return `<button class="mday ${d.date === today ? 'today' : ''} ${d.date.startsWith(S.month) ? '' : 'out'}" data-date="${d.date}" data-day="${d.date}" aria-pressed="${d.date === S.day}" aria-label="${dayText(d.date, { weekday: 'long', day: 'numeric', month: 'long' })}${say ? ', ' + say : ''}"><b>${+d.date.slice(8)}</b><span>${marks.length > 4 ? marks.slice(0, 3).join('') + `<em>+${marks.length - 3}</em>` : marks.join('')}</span></button>`;
+  }).join('');
+  const sel = days.find(d => d.date === S.day) || days[0], loading = first < from && !past.done;
+  return `<div id="month" class="wide stack">${draftCard() + (R ? R.card() : '')}<div class="row mhead"><button class="icon mprev" data-month="-1" aria-label="Voriger Monat" ${monthsLeft() ? '' : 'disabled'}>‹</button><h2>${dayText(S.month + '-15', { month: 'long', year: 'numeric' })}</h2><button class="icon mnext" data-month="1" aria-label="Nächster Monat" ${monthAdd(S.month, 1) > lastDay().slice(0, 7) ? 'disabled' : ''}>›</button></div>
+    <div class="mgrid"><div class="mnames soft small" aria-hidden="true">${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map(x => `<span>${x}</span>`).join('')}</div>${cells}</div>
+    ${loading ? `<div class="stack center">${pastText()}</div>` : ''}<p class="soft small center">Ausgefüllt: trainiert, umrandet: geplant</p>${dayBox(sel, { weekday: 'long', day: 'numeric', month: 'long' })}</div>`;
 }
 // Stelle auf der Seite, auch wenn gerade ein Fenster offen ist und die Seite dahinter feststeht.
 const locked = () => document.body.classList.contains('locked');
@@ -1256,7 +1286,7 @@ async function savePlan(body, message = 'Gespeichert') { const r = await api('PO
 async function movePlan(id, date) {
   const p = findPlan(id);
   if (!p || p.date === date) return;
-  try { await savePlan({ ...p, date }, 'Verschoben'); } catch (e) { toast(`Nicht verschoben. ${e.message}`); }
+  try { await savePlan({ ...p, date }, `Verschoben auf ${dayText(date, { weekday: 'long', day: 'numeric', month: 'long' })}`); } catch (e) { toast(`Nicht verschoben. ${e.message}`); }
 }
 
 // ---------- Mehr: gruppierte Liste mit Suche, dahinter Unterseiten und Fenster (seit 1.27) ----------
@@ -1375,7 +1405,7 @@ const CALC = `<div class="text soft">
 // ---------- Reiter ----------
 const AREAS = { week: 'Fortschritt', endurance: 'Ausdauer', strength: 'Kraft', recovery: 'Erholung' };
 const views = {
-  cal() { if (endless()) return calHead() + calendarView(); return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
+  cal() { if (endless()) return calHead() + calendarView(); if (monthly()) return calHead() + monthView(); return head('Kalender', stand()) + banner() + calSwitch() + (S.calMode === 'season' ? seasonView() : S.calMode === 'library' ? (E ? E.view() : card('<p class="soft">Bibliothek laden …</p>', 'wide')) : calendarView()); },
   home() { return head('Übersicht', stand()) + banner() + (K ? K.topCards() : '') + checkCard() + rings() + adaptCard() + draftCard() + (R ? R.card() : '') + todayPlan() + trainCard() + tiles() + raceCard() + checkLine(); },
   stats() {
     const area = AREAS[S.stats] ? S.stats : 'week', only = (...keys) => CHARTS.filter(c => keys.includes(c.key)).map(chart).join('');
@@ -1417,6 +1447,7 @@ function emptyView() {
     : banner() || card('<h2>Noch keine Daten</h2>'));
 }
 function render() {
+  if (drag) { drag.again = true; return; } // erst nach dem Loslassen, sonst verschwindet die Karte unter dem Finger
   const main = $('#main'), start = !signedIn();
   if (start && $('#connect')) return; // Eingaben nicht überschreiben
   const f = document.activeElement?.id === 'find' ? document.activeElement : null, typing = f && [f.selectionStart, f.selectionEnd]; // Suche unter „Mehr“ nicht unterbrechen
@@ -1743,7 +1774,7 @@ const actions = {
   racedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/race', { delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
   targetreset: async b => { if (await submit(b, sheetErr(), () => post('/v1/week', { monday: b.dataset.monday, hours: null }))) closeSheet(); },
   resultdel: async b => { if (await submit(b, sheetErr(), () => putProfile({ results: S.data.profile.results.filter((_, i) => i !== +b.dataset.nr) }, 'Gelöscht'))) closeSheet(); },
-  caltoday: () => toToday(), older: () => { past.error = ''; $('#older').innerHTML = pastText(); loadPast(); },
+  caltoday: () => (monthly() ? monthTo(S.data.today.slice(0, 7), S.data.today) : toToday()), older: () => { past.error = ''; if (monthly()) { render(); monthLoad(); return; } $('#older').innerHTML = pastText(); loadPast(); },
   seasonview: () => { S.tab = 'cal'; S.calMode = 'season'; render(); scrollTo(0, 0); },
   share() {
     const t = track, { u, date, sport, d } = t, file = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
@@ -1792,7 +1823,9 @@ document.addEventListener('click', e => {
   else if (d.view) showView(d.view);
   else if (d.swimMode) { drawLengths(d.swimMode); $(`[data-swim-mode=${d.swimMode}]`)?.focus({ preventScroll: true }); }
   else if (d.routeMode) { track.mode = d.routeMode; drawRoute(); $(`[data-route-mode=${d.routeMode}]`)?.focus({ preventScroll: true }); }
-  else if (d.cal) { S.calMode = d.cal; render(); toTop(); if (d.cal === 'library') loadBuilder().then(m => { render(); m.refresh(); }, e => toast(e.message)); }
+  else if (d.month) monthTo(monthAdd(S.month, +d.month));
+  else if (d.day) { S.day = d.day; if (d.day.slice(0, 7) !== S.month) monthTo(d.day.slice(0, 7), d.day); else render(); $(`#month [data-day="${d.day}"]`)?.focus({ preventScroll: true }); }
+  else if (d.cal) { S.calMode = d.cal; if (d.cal === 'month') { S.month = S.data.today.slice(0, 7); S.day = S.data.today; } render(); toTop(); if (d.cal === 'library') loadBuilder().then(m => { render(); m.refresh(); }, e => toast(e.message)); }
   else if (d.race) { const r = S.data.season.races.find(x => x.id === d.race); if (r) raceSheet(r); }
   else if (d.target) targetSheet(d.target);
   else if (d.ai) aiSheet(d.ai);
@@ -1814,12 +1847,68 @@ document.addEventListener('pointerdown', probeRoute);
 document.addEventListener('pointermove', probeRoute);
 document.addEventListener('pointermove', e => { if (e.target.closest?.('[data-chart]')) probe(e); });
 
-// Am PC: Geplantes mit der Maus auf einen anderen Tag ziehen.
-let dragId = null;
-document.addEventListener('dragstart', e => { const b = e.target.closest?.('[data-plan][draggable]'); if (!b) return; dragId = b.dataset.plan; e.dataTransfer.setData('text/plain', dragId); });
-document.addEventListener('dragover', e => { if (dragId && e.target.closest?.('[data-date]')) e.preventDefault(); });
-document.addEventListener('drop', e => { const day = e.target.closest?.('[data-date]'); if (!dragId || !day) return; e.preventDefault(); movePlan(dragId, day.dataset.date); dragId = null; });
-document.addEventListener('dragend', () => { dragId = null; });
+// Geplantes im Kalender auf einen anderen Tag ziehen (seit 1.40): mit der Maus sofort, mit dem Finger nach kurzem Halten.
+// Eigene Umsetzung statt „draggable“, weil das am Handy fehlt oder das Scrollen stört. Ziele sind Tage ab heute.
+let press = null, drag = null, noClick = false;
+function pressStart(target, x, y, touch) {
+  const el = target.closest?.('#weeks [data-drag], #month [data-drag]'); dropPress();
+  if (!el || drag || !findPlan(el.dataset.plan)) return;
+  press = { el, x, y, touch, timer: touch ? setTimeout(() => dragStart(), 350) : 0 };
+}
+function dropPress() { clearTimeout(press?.timer); press = null; }
+function dragStart() {
+  const { el, x, y, touch } = press, r = el.getBoundingClientRect(), ghost = el.cloneNode(true); dropPress();
+  ghost.className += ' ghost'; ghost.removeAttribute('data-plan'); ghost.removeAttribute('data-drag'); ghost.setAttribute('aria-hidden', 'true'); ghost.tabIndex = -1;
+  ghost.style.width = r.width + 'px'; ghost.style.left = r.left + 'px'; ghost.style.top = r.top + 'px'; document.body.append(ghost);
+  drag = { id: el.dataset.plan, el, ghost, x, y, x0: x, y0: y, day: null, moved: false, again: false, touch };
+  el.classList.add('dragged'); document.body.classList.add('dragging');
+  if (touch) { pullY = null; navigator.vibrate?.(15); }
+  requestAnimationFrame(dragFrame);
+}
+// Je Bild: Karte folgt, Zieltag wird markiert, am Rand scrollt der Kalender weiter.
+function dragFrame() {
+  if (!drag) return;
+  const nav = $('#tabs').getBoundingClientRect(), top = barEnd() + 40, bottom = (nav.top > innerHeight / 2 ? nav.top : innerHeight) - 60;
+  if (drag.moved) { const by = drag.y < top ? drag.y - top : drag.y > bottom ? drag.y - bottom : 0; if (by) scrollBy(0, Math.max(-14, Math.min(14, by / 4))); }
+  dragOver(); requestAnimationFrame(dragFrame);
+}
+function dragOver() {
+  drag.ghost.style.transform = `translate(${drag.x - drag.x0}px, ${drag.y - drag.y0}px)`;
+  const e = document.elementFromPoint(drag.x, drag.y)?.closest('#weeks [data-date], #month [data-date]'), ok = e && e.dataset.date >= S.data.today && e.dataset.date <= lastDay() ? e : null;
+  if (ok === drag.day) return;
+  drag.day?.classList.remove('drop'); ok?.classList.add('drop'); drag.day = ok;
+}
+function dragMove(x, y) {
+  if (drag) { Object.assign(drag, { x, y }); if (Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.moved = true; return; }
+  if (!press) return;
+  const far = Math.hypot(x - press.x, y - press.y);
+  if (press.touch) { if (far > 10) dropPress(); } else if (far > 5) { dragStart(); dragMove(x, y); } // Finger bewegt sich vor Ablauf: Das ist Scrollen
+}
+function dragEnd(save) {
+  dropPress(); if (!drag) return;
+  if (save) dragOver();
+  const { id, el, ghost, day, again } = drag, date = save && day?.dataset.date; drag = null;
+  ghost.remove(); el.classList.remove('dragged'); day?.classList.remove('drop'); document.body.classList.remove('dragging');
+  noClick = true; setTimeout(() => { noClick = false; }, 60); // Loslassen ist kein Antippen
+  if (again) render();
+  if (date) movePlan(id, date);
+}
+document.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch' && e.button === 0) pressStart(e.target, e.clientX, e.clientY, false); });
+document.addEventListener('pointermove', e => { if (e.pointerType !== 'touch') dragMove(e.clientX, e.clientY); });
+document.addEventListener('pointerup', e => { if (e.pointerType !== 'touch') dragEnd(true); });
+document.addEventListener('pointercancel', e => { if (e.pointerType !== 'touch') dragEnd(false); });
+document.addEventListener('touchstart', e => { if (e.touches.length > 1) dragEnd(false); else pressStart(e.target, e.touches[0].clientX, e.touches[0].clientY, true); }, { passive: true });
+document.addEventListener('touchmove', e => { if (drag && e.cancelable) e.preventDefault(); dragMove(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+document.addEventListener('touchend', e => { if (drag && e.cancelable) e.preventDefault(); dragEnd(true); }, { passive: false });
+document.addEventListener('touchcancel', () => dragEnd(false));
+// Im Monat zur Seite wischen: voriger oder nächster Monat
+let swipe = null;
+document.addEventListener('touchstart', e => { swipe = e.touches.length === 1 && e.target.closest?.('.mgrid') ? [e.touches[0].clientX, e.touches[0].clientY] : null; }, { passive: true });
+document.addEventListener('touchend', e => { if (!swipe) return; const t = e.changedTouches[0], x = t.clientX - swipe[0], y = t.clientY - swipe[1]; swipe = null; if (Math.abs(x) > 60 && Math.abs(x) > 2 * Math.abs(y)) monthTo(monthAdd(S.month, x < 0 ? 1 : -1)); });
+document.addEventListener('contextmenu', e => { if (drag || press?.touch) e.preventDefault(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && drag) { e.stopImmediatePropagation(); dragEnd(false); } }, true);
+document.addEventListener('click', e => { if (noClick) { noClick = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+addEventListener('blur', () => dragEnd(false));
 document.addEventListener('change', e => {
   if (e.target.dataset.unitBike) saveUnitBike(e.target);
   if (e.target.name === 'q_muscles' && +e.target.value <= 3) $('#sheet [data-sore]').open = true;

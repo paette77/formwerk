@@ -176,8 +176,46 @@ for (const width of [375, 1280]) {
   if (width >= 900) await step('Mit der Maus ziehen', async () => {
     // Mit einzelnen Mausbewegungen: dragAndDrop scrollt mitten im Ziehen, wenn die Spalte aus dem Bild ragt.
     const at = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + Math.min(r.height / 2, 60)]; }, unit = `[data-date="${addDays(T, 2)}"] button.plan`; await page.locator(unit).scrollIntoViewIfNeeded();
-    await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
+    await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 });
+    await page.waitForSelector(`[data-date="${addDays(T, 4)}"].drop`); if (OUT) await page.screenshot({ path: join(OUT, `${tag}-ziehen.png`) });
+    // Abbrechen mit Escape und Loslassen auf einem vergangenen Tag ändern nichts
+    await page.keyboard.press('Escape'); await page.mouse.up(); assert.equal(await page.locator('.ghost').count(), 0); assert.ok(await page.locator('#sheet').isHidden()); assert.match(await page.locator(unit).innerText(), /Intervalle/);
+    await page.waitForTimeout(100); await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, -1)}"]`), { steps: 8 }); await page.waitForTimeout(60); assert.equal(await page.locator('.drop').count(), 0); await page.mouse.up(); assert.match(await page.locator(unit).innerText(), /Intervalle/);
+    await page.waitForTimeout(100); await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
     await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
+  });
+  if (width < 900) await step('Monatsansicht', async () => {
+    await page.click('[data-cal=month]'); await page.waitForSelector('#month'); assert.equal(await page.locator('.mday').count() % 7, 0); assert.equal(await page.locator('.mday.today').getAttribute('data-date'), T);
+    await page.click(`.mday[data-date="${addDays(T, 2)}"]`); assert.match(await page.locator('#month .day').innerText(), /Donnerstag, 12\. März[^]*Intervalle/); await inspect(page, `${tag}-monat`); await page.setViewportSize({ width: 320, height: 844 }); await inspect(page, `320-plan-monat`); await page.setViewportSize({ width, height: 844 });
+    // Vom Tag auf den Monat ziehen und zurück
+    const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }), mid = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    for (const [a, b] of [[2, 5], [5, 2]]) {
+      await page.click(`.mday[data-date="${addDays(T, a)}"]`); await page.waitForTimeout(100);
+      const [x, y] = await mid('#month .day button.plan'), [x2, y2] = await mid(`.mday[data-date="${addDays(T, b)}"]`);
+      await touch('touchStart', x, y); await page.waitForSelector('.ghost'); for (let i = 1; i <= 8; i++) await touch('touchMove', x + (x2 - x) * i / 8, y + (y2 - y) * i / 8);
+      await page.waitForSelector(`.mday.drop[data-date="${addDays(T, b)}"]`); await touch('touchEnd'); await page.waitForSelector(`.mday[data-date="${addDays(T, b)}"] .open`);
+    }
+    await page.click('[data-month="1"]'); await has(page, /April 2026/); await page.click('[data-month="-1"]'); await page.click('[data-month="-1"]'); await has(page, /Februar 2026/); assert.ok(await page.locator('.mday i:not(.open)').count() > 0);
+    for (let i = 0; i < 4 && await page.locator('[data-month="-1"]').isEnabled(); i++) { await page.click('[data-month="-1"]'); await page.waitForFunction(() => !/Frühere Wochen laden/.test(document.querySelector('#month').innerText)); }
+    await page.click('[data-act=caltoday]'); await has(page, /März 2026/); assert.ok(await page.locator('#caltoday').isHidden());
+    await page.click('[data-cal=week]'); await page.waitForSelector('#weeks');
+  });
+  if (width < 900) await step('Mit dem Finger ziehen', async () => {
+    const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const unit = `[data-date="${addDays(T, 2)}"] button.plan`, mid = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+    await page.locator(unit).evaluate(e => scrollBy(0, e.getBoundingClientRect().top - 330)); await page.waitForTimeout(250);
+    // Kurz wischen scrollt nur
+    let [x, y] = await mid(unit); const before = await page.evaluate(() => scrollY);
+    await touch('touchStart', x, y); for (let i = 1; i <= 6; i++) await touch('touchMove', x, y - i * 15); assert.equal(await page.locator('.ghost').count(), 0); await touch('touchEnd');
+    assert.notEqual(await page.evaluate(() => scrollY), before); await page.waitForTimeout(400);
+    // Halten und ziehen: Die Seite bleibt stehen, der Zieltag ist umrandet
+    await page.locator(unit).evaluate(e => scrollBy(0, e.getBoundingClientRect().top - 330)); await page.waitForTimeout(250);
+    [x, y] = await mid(unit); const [, to] = await mid(`[data-date="${addDays(T, 4)}"]`), stay = await page.evaluate(() => scrollY);
+    await touch('touchStart', x, y); await page.waitForSelector('.ghost'); for (let i = 1; i <= 8; i++) await touch('touchMove', x, y + (to - y) * i / 8);
+    await page.waitForSelector(`[data-date="${addDays(T, 4)}"].drop`); assert.equal(await page.evaluate(() => scrollY), stay);
+    if (OUT) await page.screenshot({ path: join(OUT, `${tag}-ziehen.png`) });
+    await touch('touchEnd'); await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
+    assert.equal(await page.locator('.ghost, .drop, .dragged').count(), 0); assert.ok(await page.locator('#sheet').isHidden());
   });
   await step('Löschen', async () => {
     await page.locator('button.plan', { hasText: 'Intervalle' }).click(); await page.click('#sheet [data-act=plandel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
