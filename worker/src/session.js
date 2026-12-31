@@ -121,11 +121,20 @@ export function draftHints({ units, own, time, dates }) {
 
 // ---------- Intensitätsverteilung (80:20) ----------
 // Locker = Zone 1 und 2 (näherungsweise unter der ersten Schwelle), intensiv = Zone 3 bis 5. Gezählt wird Zeit, nicht Einheiten.
-// Satzpausen zählen als locker, Kraft und Schritte ohne Zone zählen nicht mit. Grenzen und Quellen: CLAUDE.md, „Trainingsprinzip 80:20“.
-export const STYLES = ['', '8020'];
+// Satzpausen zählen als locker, Kraft und Schritte ohne Zone zählen nicht mit. Grenzen und Quellen: CLAUDE.md, „Trainingskonzepte“.
+// Trainingskonzepte (seit 1.36). low: darunter ein Hinweis, high: darüber im Entwurf ein Hinweis, good: passt im Wochenrückblick. Alles Annahmen.
+export const CONCEPTS = {
+  8020: { name: '80:20', ai: 'polarisiert 80:20', low: 75, high: 90 },
+  pyr: { name: 'Pyramidal', ai: 'pyramidal', low: 70, high: 90 },
+  mix: { name: 'Pyramidal, dann polarisiert', low: 70, high: 90 },
+  thr: { name: 'Schwelle', ai: 'schwelle', low: 50, high: 80 },
+};
+export const STYLES = ['', ...Object.keys(CONCEPTS)];
+// „mix“ heißt: in der Grundlage pyramidal, ab dem Aufbau polarisiert. Ohne Saisonplan pyramidal.
+export const conceptFor = (style, phase) => (style === 'mix' ? (['build', 'taper', 'race'].includes(phase) ? '8020' : 'pyr') : style || '');
 const ENDURANCE = ['swim', 'ride', 'run'], MIN_SECONDS = 4 * 3600;
 export function intensity(units) {
-  const by = Object.fromEntries(ENDURANCE.map(s => [s, { easy: 0, hard: 0 }]));
+  const by = Object.fromEntries(ENDURANCE.map(s => [s, { easy: 0, hard: 0, tempo: 0, top: 0 }]));
   for (const u of units) {
     const steps = (u.steps || []).filter(s => ENDURANCE.includes(s.sport)), pause = s => (s.repeat - 1) * s.rest;
     // Schritte in Metern haben keine eigene Zeit: Sie teilen sich den Rest der Einheit nach Strecke.
@@ -133,19 +142,29 @@ export function intensity(units) {
     const rest = Math.max(0, u.dur - steps.reduce((n, s) => n + s.repeat * s.seconds + pause(s), 0));
     for (const s of steps) {
       if (!s.zone) continue;
-      by[s.sport][s.zone <= 2 ? 'easy' : 'hard'] += s.seconds ? s.repeat * s.seconds : meters ? rest * s.repeat * s.meters / meters : 0;
+      const sec = s.seconds ? s.repeat * s.seconds : meters ? rest * s.repeat * s.meters / meters : 0;
+      by[s.sport][s.zone <= 2 ? 'easy' : 'hard'] += sec;
+      if (s.zone === 3) by[s.sport].tempo += sec;
+      if (s.zone === 5) by[s.sport].top += sec;
       by[s.sport].easy += pause(s);
     }
   }
   const share = l => { const easy = l.reduce((n, x) => n + x.easy, 0), all = easy + l.reduce((n, x) => n + x.hard, 0); return { sec: Math.round(all), easy: all ? Math.round(easy / all * 100) : null }; };
   const total = share(Object.values(by));
-  return total.sec ? { ...total, sports: Object.fromEntries(ENDURANCE.map(s => [s, share([by[s]]).easy]).filter(([, v]) => v !== null)) } : null;
+  const part = k => Math.round(Object.values(by).reduce((n, x) => n + x[k], 0) / total.sec * 100);
+  // tempo: Anteil Zone 3, top: Anteil Zone 5, beide an der ganzen Ausdauerzeit.
+  return total.sec ? { ...total, tempo: part('tempo'), top: part('top'), sports: Object.fromEntries(ENDURANCE.map(s => [s, share([by[s]]).easy]).filter(([, v]) => v !== null)) } : null;
 }
-// Hinweise zu 80:20. Unter vier Stunden und vor dem Wettkampf gibt es keine: Dort passt der Richtwert nicht.
+// Hinweise zum Konzept. Unter vier Stunden und vor dem Wettkampf gibt es keine: Dort passt der Richtwert nicht.
 export function styleHints(style, share, phase) {
-  if (style !== '8020' || !share || share.sec < MIN_SECONDS || ['taper', 'race'].includes(phase)) return [];
-  if (share.easy < 70) return [`Nur ${share.easy} % der Ausdauerzeit sind locker. Das ist deutlich intensiver als 80:20.`];
-  if (share.easy < 75) return [`${share.easy} % der Ausdauerzeit sind locker, etwas weniger als bei 80:20.`];
-  if (share.easy > 90 && ['base', 'build'].includes(phase)) return [`${share.easy} % der Ausdauerzeit sind locker, es ist weniger Intensives geplant als bei 80:20.`];
+  const c = CONCEPTS[style];
+  if (!c || !share || share.sec < MIN_SECONDS || ['taper', 'race'].includes(phase)) return [];
+  const { easy } = share, normal = ['base', 'build'].includes(phase), now = conceptFor(style, phase), hard = 100 - easy;
+  if (easy < c.low - 5) return [`Nur ${easy} % der Ausdauerzeit sind locker. Das ist deutlich intensiver als bei deinem Konzept (${c.name}).`];
+  if (easy < c.low) return [`${easy} % der Ausdauerzeit sind locker, etwas weniger als bei deinem Konzept (${c.name}).`];
+  if (easy > c.high && normal) return [`${easy} % der Ausdauerzeit sind locker, es ist weniger Intensives geplant als bei deinem Konzept (${c.name}).`];
+  // Verteilung im intensiven Teil, erst ab 5 % der Zeit
+  if (normal && now === '8020' && share.tempo >= 5 && share.tempo * 2 > hard) return ['Der intensive Teil liegt überwiegend in Zone 3. Polarisiert heißt: lieber Zone 4 und 5 und dafür mehr Lockeres.'];
+  if (normal && ['pyr', 'thr'].includes(now) && share.top >= 5 && share.top * 2 > hard) return ['Der intensive Teil liegt überwiegend in Zone 5. Bei deinem Konzept wären es mehr Zone 3 und 4.'];
   return [];
 }

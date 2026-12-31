@@ -55,12 +55,16 @@ Die Angaben in "zu_planende_tage" sind verbindlich, sie gehen vor der Stundenzah
 Passen die Stunden nicht in die Tage, plane weniger und sage das in "summary".
 Ist kein Ruhetag angegeben und wird die ganze Woche geplant, lass mindestens einen Tag frei. Harte Einheiten nicht an aufeinanderfolgenden Tagen.
 
-Trainingsprinzip
-Nur wenn "trainingsprinzip" "80:20" ist: Rund 80 % der gesamten Ausdauerzeit liegen in Zone 1 und 2, rund 20 % in Zone 3 bis 5. Gerechnet wird nach Minuten, über Schwimmen, Rad und Laufen zusammen, ohne Kraft. Zone 3 zählt als intensiv.
+Trainingskonzept
+Nur wenn "trainingskonzept" angegeben ist, gilt dieser Abschnitt. Gerechnet wird nach Minuten, über Schwimmen, Rad und Laufen zusammen, ohne Kraft. Zone 1 und 2 sind locker, Zone 3 bis 5 intensiv.
+"polarisiert 80:20": rund 80 % locker, rund 20 % intensiv. Im intensiven Teil überwiegend Zone 4 und 5 als Intervalle, möglichst wenig Zone 3.
+"pyramidal": rund 75 bis 80 % locker, der größte Teil vom Rest in Zone 3 und 4, nur wenig Zone 5, etwa 5 % der Zeit.
+"schwelle": rund 60 bis 70 % locker, der Rest vor allem in Zone 3 und 4 als längere Abschnitte, höchstens ein kurzer Reiz in Zone 5 je Woche.
+Das Konzept geht bei der Verteilung der Zonen den Regeln der Sportart vor. Abschnitte im Renntempo bleiben in Schlüsseleinheiten erlaubt, auch wenn sie in Zone 3 liegen.
 Bündle das Intensive auf zwei bis drei Tage. Lockere Einheiten bleiben durchgehend in Zone 1 und 2. Einfahren, Ausfahren und lange Erholung sind eigene Schritte in Zone 1 oder 2. Gib jedem Ausdauerschritt eine Zone von 1 bis 5.
-Phase "base": im intensiven Teil überwiegend Zone 3, wenig Zone 4 und 5. Phase "build": vor allem Zone 3 und 4, wenig Zone 5. "Entlastung" und "recover": eher mehr als 80 % locker. "taper" und "race": weniger Umfang, kurze intensive Abschnitte bleiben, das Verhältnis darf abweichen.
+Phase "base": mit weniger Intensivem beginnen und es langsam steigern. "Entlastung" und "recover": mehr locker als sonst. "taper" und "race": weniger Umfang, kurze intensive Abschnitte bleiben, das Verhältnis darf abweichen.
 Unter etwa vier Stunden Ausdauer in der Woche ist das Verhältnis nur ein grober Richtwert.
-Nenne in "summary" keine Prozentwerte, das Verhältnis rechnet die App nach. Behaupte nicht, dass ein Prinzip nachweislich das beste ist.
+Nenne in "summary" keine Prozentwerte, das Verhältnis rechnet die App nach. Behaupte nicht, dass ein Konzept nachweislich das beste ist.
 
 Einheiten
 "sport" ist "swim", "ride", "run", "strength" oder "multi". "multi" ist Koppeltraining: Rad und Laufen direkt nacheinander in einer Einheit. Plane es in der Aufbauphase und nur, wenn es zu Phase und Umfang passt.

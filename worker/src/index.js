@@ -10,7 +10,7 @@ import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
 import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
-import { cleanExercises, cleanSteps, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
+import { cleanExercises, cleanSteps, CONCEPTS, conceptFor, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
 import { ownZones } from './analysis.js';
 import { cleanImport, overlay } from './imported.js';
@@ -20,7 +20,7 @@ import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoac
 import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } from './raceplan.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.35.0';
+const VERSION = '1.36.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -1009,7 +1009,7 @@ export class Store {
     const own = week.days.filter(d => dates.includes(d.date)).flatMap(d => d.planned.filter(p => !p.ai && !p.off).map(p => ({ date: d.date, sport: p.sport, dur: p.dur, dist: p.dist, ...(p.steps ? { steps: p.steps } : {}) })));
     const input = {
       ziel: AIMS[goal.aim], zielzeit: race?.time ?? (sport === 'tri' ? goal.time : ''), ...(sport === 'tri' ? { 'schwächste_sportart': goal.weak, 'stärkste_sportart': goal.strong } : {}),
-      ...(goal.style === '8020' ? { trainingsprinzip: '80:20' } : {}),
+      ...(goal.style ? { trainingskonzept: CONCEPTS[conceptFor(goal.style, season?.phase)].ai } : {}),
       schwerpunkte_prozent: mix, 'wünsche': goal.wishes,
       wettkampf: race ? raceInput(race) : null,
       phase: season ? (season.easy ? 'Entlastung' : season.phase) : null,
@@ -1130,10 +1130,13 @@ export class Store {
     if (!this.env.ANTHROPIC_API_KEY) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const today = this.today(), races = Object.values(await this.listAll('r:')), old = races.find(r => r.id === text(b.race, 64));
     if (!old || old.date <= today) throw new BadRequest('Bitte wähle ein Rennen, das noch kommt.');
-    if (!await this.db.get('goal')) throw new BadRequest('Trag zuerst dein Ziel ein.');
+    const goal = await this.db.get('goal');
+    if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
     const { km, focus, time, ...rest } = old, race = { ...rest, ...cleanRace({ name: old.name, date: old.date, type: old.type, peak: old.peak, ...Object.fromEntries(['type', 'km', 'peak', 'focus', 'time'].filter(k => k in b).map(k => [k, b[k]])), prio: 'A' }, today, old) };
     const other = races.find(r => r.id !== race.id && r.main && mondayOf(r.date) === mondayOf(race.date) && r.date <= race.date);
     if (other) throw new BadRequest(`„${other.name}“ ist in derselben Woche auch ein A-Wettkampf. Setze ihn erst auf B oder C.`);
+    // Das Konzept steht beim Ziel und gilt damit auch für einzelne Wochen und die Auswertung.
+    const style = STYLES.includes(b.style) ? b.style : goal.style || '';
     const from = b.start === 'next' ? addDays(mondayOf(today), 7) : mondayOf(today), weeks = planWeeks(from, race.date);
     if (!weeks.length) throw new BadRequest('Bis zu diesem Rennen ist keine ganze Woche mehr. Beginne mit dieser Woche.');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
@@ -1141,7 +1144,7 @@ export class Store {
     if (this.job || (await this.db.get('rennplan'))?.state === 'run') return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     await this.dropRacePlan();
     const now = this.now();
-    await this.db.put({ ['r:' + race.id]: race, rennplan: { id: crypto.randomUUID(), state: 'run', race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], weeks, at: now, tries: 0, next: now } });
+    await this.db.put({ ['r:' + race.id]: race, goal: { ...goal, style }, rennplan: { id: crypto.randomUUID(), state: 'run', race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], weeks, at: now, tries: 0, next: now } });
     await this.db.setAlarm(now);
     return json({ ok: true, summary: await this.summary() });
   }

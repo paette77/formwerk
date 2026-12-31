@@ -1,6 +1,7 @@
 // Wochenrückblick für die Übersicht: diese und letzte Woche, Erholung im Schnitt, höchstens je zwei Sätze.
 // Nur reine Funktionen aus vorhandenen Daten. Alle Grenzen sind Annahmen. Der Rückblick ändert nie den Plan und geht nie an die KI.
 import { addDays, mondayOf } from './model.js';
+import { CONCEPTS } from './session.js';
 
 const mean = a => a.reduce((s, x) => s + x, 0) / a.length;
 const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -45,9 +46,9 @@ function sentences({ w, before, share, strength, sleep, calm, trusted, style }) 
 
   const easy = units.filter(u => u.check?.easyPlan && u.check.effort && trusted(u)), hot = easy.filter(u => u.check.effort === 'harder').length;
   if (hot >= 2) care.push(`${hot} von ${easy.length} lockeren Einheiten waren intensiver als geplant. Hier darfst du bewusst langsamer machen.`);
-  const sure = style === '8020' && !calm && share?.easy !== null && share?.sec >= LIMITS.hours && units.every(u => !u.split || trusted(u));
-  if (sure && share.easy >= 75 && share.easy <= 90) good.push(`${share.easy} % deiner Ausdauerzeit waren locker. Das passt zu deinem 80:20.`);
-  if (sure && share.easy < 75 && hot < 2) care.push(`Nur ${share.easy} % deiner Ausdauerzeit waren locker. Dein Richtwert ist 80:20.`);
+  const c = CONCEPTS[style], sure = !!c && !calm && share?.easy !== null && share?.sec >= LIMITS.hours && units.every(u => !u.split || trusted(u));
+  if (sure && share.easy >= c.low && share.easy <= c.high) good.push(`${share.easy} % deiner Ausdauerzeit waren locker. Das passt zu deinem Konzept (${c.name}).`);
+  if (sure && share.easy < c.low && hot < 2) care.push(`Nur ${share.easy} % deiner Ausdauerzeit waren locker. Für dein Konzept (${c.name}) ist das wenig.`);
 
   if (strength.goal > 0 && strength.done >= strength.goal) good.push(`Dein Wochenziel beim Krafttraining ist erreicht: ${strength.done} von ${strength.goal}.`);
   const past = before.map(x => sum(unitsOf(x))), usual = past.length === 3 && past.every(Boolean) ? mean(past) : null;

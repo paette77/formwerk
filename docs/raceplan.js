@@ -55,6 +55,7 @@ export function start(id) {
     ${F.raceKind(r)}
     <label class="field">Stunden in der stärksten Woche<input name="peak" type="text" inputmode="decimal" autocomplete="off" value="${F.plain(r.peak)}"></label>
     <fieldset><legend>Womit beginnen?</legend><div class="chips">${radio('rpfrom', 'this', 'Diese Woche', true)}${radio('rpfrom', 'next', 'Nächste Woche', false)}</div></fieldset>
+    ${F.stylePick(F.S.data.goal.style)}
     <p class="soft small" data-goalmix ${own ? 'hidden' : ''}>Schwerpunkte und Zielzeit kommen aus „Ziel und Schwerpunkte“ im Kalender unter „Saison“.</p>
     <div class="stack" data-own ${own ? '' : 'hidden'}><label class="field">Zielzeit oder Zusatz (freiwillig)<input name="rptime" type="text" maxlength="40" autocomplete="off" placeholder="z. B. unter 4 Stunden" value="${esc(r.time || '')}"></label>
       <fieldset><legend>Schwerpunkte in Prozent (zusammen 100)</legend><div class="pair">${KEYS.map(k => `<label class="field">${F.SPORTS[k]}<input name="m_${k}" type="text" inputmode="numeric" autocomplete="off" value="${mix[k]}"></label>`).join('')}</div><p class="soft small">Eine Sportart mit 0 plant die KI nicht.</p></fieldset></div>
@@ -62,7 +63,7 @@ export function start(id) {
     ${F.prio(r) === 'A' ? '' : '<p class="banner info small">Dieses Rennen wird dabei zum A-Wettkampf, damit Phasen und Stunden darauf zulaufen.</p>'}
     <div id="rpsum"></div>
     <p class="soft small">Es entsteht erst ein Entwurf. Beschwerden berücksichtigt er nicht: Dafür planst du die Woche einzeln mit „KI-Plan erstellen“.</p>
-    <p class="soft small">An Anthropic (USA) gehen für jede Woche: Sportart, Distanz und Datum des Rennens, Ziel, Zielzeit, Trainingsprinzip, Schwerpunkte, Wünsche, Phase, Wochenstunden, deine Trainingszeiten der letzten Wochen, selbst geplante Einheiten (Tag, Sportart, Dauer, Distanz) und was die KI für die Wochen davor geplant hat. Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Nicht der Name des Rennens, keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>
+    <p class="soft small">An Anthropic (USA) gehen für jede Woche: Sportart, Distanz und Datum des Rennens, Ziel, Zielzeit, Trainingskonzept, Schwerpunkte, Wünsche, Phase, Wochenstunden, deine Trainingszeiten der letzten Wochen, selbst geplante Einheiten (Tag, Sportart, Dauer, Distanz) und was die KI für die Wochen davor geplant hat. Aus dem Profil: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: Schwerpunkte, Krafterfahrung, Geräte und die Liste der Übungen. Nicht der Name des Rennens, keine Messwerte wie HRV, Puls oder Schlaf und keine Leistungswerte wie FTP.</p>
     <div class="foot">${F.ERR}<p id="rpcost" class="small"></p><button class="btn main">Plan erstellen</button></div></form>`);
   amount(F.$('#rpstart'));
 }
@@ -73,7 +74,7 @@ async function send(f, btn) {
   const mix = Object.fromEntries(KEYS.map(k => [k, Number(d.get('m_' + k).trim() || 0)]));
   if (own && (!Object.values(mix).every(v => Number.isInteger(v) && v >= 0) || KEYS.reduce((a, k) => a + mix[k], 0) !== 100)) return say('Die Schwerpunkte müssen ganze Zahlen sein und zusammen 100 ergeben.');
   if (!count(f)) return say('Bis zum Rennen ist es weniger als eine Woche. Beginne mit dieser Woche.');
-  const body = { action: 'start', race: d.get('rprace'), type: d.get('type'), peak, start: d.get('rpfrom'), strength: d.getAll('focus'), ...(own ? { km: km ? F.decimal(km) : null, focus: mix, time: d.get('rptime') } : {}) };
+  const body = { action: 'start', race: d.get('rprace'), type: d.get('type'), peak, start: d.get('rpfrom'), style: d.get('style') || '', strength: d.getAll('focus'), ...(own ? { km: km ? F.decimal(km) : null, focus: mix, time: d.get('rptime') } : {}) };
   if (await F.submit(btn, err, () => F.post('/v1/ai-race', body, 'Die KI plant'))) { plan = null; draw(); watch(); refresh().catch(() => { /* der nächste Durchgang versucht es wieder */ }); }
 }
 

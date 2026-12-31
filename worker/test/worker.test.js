@@ -5,7 +5,7 @@ import { fitZip, poolSwim, loop, PASSWORD, activity, setup, fakeAI } from './hel
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
-import { intensity, styleHints } from '../src/session.js';
+import { intensity, conceptFor, styleHints } from '../src/session.js';
 
 const eq = assert.equal, T = '2026-03-10', TZ = 'Europe/Berlin';
 let ok = 0;
@@ -696,18 +696,22 @@ await test('KI-Entwurf entsteht im Hintergrund', async () => {
 await test('Trainingsprinzip 80:20', async () => {
   const st = (sport, zone, o) => ({ sport, zone, repeat: 1, seconds: 0, meters: 0, rest: 0, ...o });
   // Zeit und Pausen, Kraft und Zone 0 zählen nicht
-  assert.deepEqual(intensity([{ dur: 9999, steps: [st('ride', 2, { seconds: 2400 }), st('ride', 4, { repeat: 4, seconds: 300, rest: 100 }), st('ride', 0, { seconds: 500 })] }, { dur: 3600, steps: [st('strength', 1, { seconds: 600 })] }]), { sec: 3900, easy: 69, sports: { ride: 69 } });
+  assert.deepEqual(intensity([{ dur: 9999, steps: [st('ride', 2, { seconds: 2400 }), st('ride', 4, { repeat: 4, seconds: 300, rest: 100 }), st('ride', 0, { seconds: 500 })] }, { dur: 3600, steps: [st('strength', 1, { seconds: 600 })] }]), { sec: 3900, easy: 69, tempo: 0, top: 0, sports: { ride: 69 } });
   // Meter: 1000 s abzüglich 100 s Pause, verteilt auf 400 + 500 m
-  assert.deepEqual(intensity([{ dur: 1000, steps: [st('swim', 1, { meters: 400 }), st('swim', 4, { repeat: 5, meters: 100, rest: 25 })] }]), { sec: 1000, easy: 50, sports: { swim: 50 } });
+  assert.deepEqual(intensity([{ dur: 1000, steps: [st('swim', 1, { meters: 400 }), st('swim', 4, { repeat: 5, meters: 100, rest: 25 })] }]), { sec: 1000, easy: 50, tempo: 0, top: 0, sports: { swim: 50 } });
   // Koppeln zählt je Sportart
   assert.deepEqual(intensity([{ dur: 200, steps: [st('ride', 1, { seconds: 100 }), st('run', 3, { seconds: 100 })] }]).sports, { ride: 100, run: 0 });
   eq(intensity([]), null); eq(intensity([{ dur: 600 }]), null); eq(intensity([{ dur: 0, steps: [st('swim', 1, { meters: 100 })] }]), null);
   const h = (easy, phase = 'build', sec = 14400, style = '8020') => styleHints(style, { easy, sec }, phase).length;
   assert.deepEqual([69, 70, 74, 75, 90, 91].map(x => h(x)), [1, 1, 1, 0, 0, 1]); assert.match(styleHints('8020', { easy: 69, sec: 14400 }, 'base')[0], /deutlich/);
+  assert.deepEqual([['pyr', 69], ['pyr', 70], ['mix', 70], ['thr', 49], ['thr', 50], ['thr', 80], ['thr', 81]].map(([s, e]) => h(e, 'build', 14400, s)), [1, 0, 0, 1, 0, 0, 1]);
+  const m = (style, phase, tempo, top) => styleHints(style, { easy: 78, sec: 14400, tempo, top }, phase).join(); // Verteilung im intensiven Teil
+  assert.match(m('8020', 'base', 15, 2), /überwiegend in Zone 3/); eq(m('8020', 'base', 4, 15), ''); eq(m('mix', 'base', 15, 2), ''); assert.match(m('mix', 'build', 15, 2), /Zone 3/); assert.match(m('pyr', 'build', 2, 15), /überwiegend in Zone 5/); eq(m('pyr', 'recover', 2, 15), '');
+  assert.deepEqual([['mix', 'base'], ['mix', 'recover'], ['mix', undefined], ['mix', 'build'], ['mix', 'race'], ['thr', 'build'], ['', 'base']].map(x => conceptFor(...x)), ['pyr', 'pyr', 'pyr', '8020', '8020', 'thr', '']);
   assert.deepEqual([h(95, 'Entlastung'), h(95, 'recover'), h(95, null), h(50, 'taper'), h(50, 'race'), h(50, 'build', 14399), h(50, 'build', 14400, ''), h(50, null)], [0, 0, 0, 0, 0, 0, 0, 1]);
   const s = setup(), ai = fakeAI(s), goal = { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }, monday = '2026-03-16', draft = () => s.post('/v1/ai-draft', { monday, hours: 10 }), input = () => JSON.parse(ai.calls.at(-1).body.messages[0].content); ai.full = true;
-  await s.call('PUT', '/v1/goal', goal); let r = await draft(); eq('trainingsprinzip' in input(), false); eq(r.data.style, ''); assert.deepEqual(Object.keys(r.data.intensity.sports), ['swim', 'ride', 'run']);
-  await s.call('PUT', '/v1/goal', { ...goal, style: '8020' }); r = await draft(); eq(input().trainingsprinzip, '80:20'); eq(r.data.style, '8020'); eq('phase' in r.data, false);
+  await s.call('PUT', '/v1/goal', goal); let r = await draft(); eq('trainingskonzept' in input(), false); eq(r.data.style, ''); assert.deepEqual(Object.keys(r.data.intensity.sports), ['swim', 'ride', 'run']);
+  await s.call('PUT', '/v1/goal', { ...goal, style: '8020' }); r = await draft(); eq(input().trainingskonzept, 'polarisiert 80:20'); eq(r.data.style, '8020'); eq('phase' in r.data, false);
   eq((await s.call('PUT', '/v1/goal', goal)).data.summary.goal.style, '8020'); // ältere App schickt das Feld nicht mit
   eq((await s.call('PUT', '/v1/goal', { ...goal, style: 'x' })).data.summary.goal.style, '8020'); eq((await s.call('PUT', '/v1/goal', { ...goal, style: '' })).data.summary.goal.style, '');
 });
@@ -719,7 +723,7 @@ await test('KI-Plan bis zum Rennen: Laufen, Woche für Woche, Übernehmen', asyn
   eq((await go({ action: 'start', race: id })).status, 400); await s.call('PUT', '/v1/goal', goal);
   for (const bad of [{ race: 'x' }, { race: id, type: 'golf' }, { race: id, type: 'run_10', focus: { run: 90 } }]) eq((await go({ action: 'start', ...bad })).status, 400);
   eq((await go({ action: 'quatsch' })).status, 400); eq(ai.calls.length, 0); assert.equal(await plan(), null);
-  r = await go({ action: 'start', race: id, type: 'run_marathon', peak: 9, start: 'next', focus: { swim: 0, ride: 10, run: 75, strength: 15 }, time: 'unter 4 h', strength: ['rumpf'] }); eq(r.status, 200);
+  r = await go({ action: 'start', race: id, type: 'run_marathon', peak: 9, start: 'next', style: 'mix', focus: { swim: 0, ride: 10, run: 75, strength: 15 }, time: 'unter 4 h', strength: ['rumpf'] }); eq(r.status, 200);
   const race = r.data.summary.season.races[0], total = r.data.summary.status.racePlan.total; assert.deepEqual([race.type, race.prio, race.main, race.pace.run.perKm, race.start !== undefined], ['run_marathon', 'A', true, 299, true]); eq(total, 15);
   eq((await go({ action: 'start', race: id })).status, 409); eq((await s.post('/v1/ai-draft', { monday: '2026-03-16', hours: 6 })).status, 409); eq((await go({ action: 'apply' })).status, 400);
   await s.alarm(); await s.alarm(); eq(ai.calls.length, 2); eq((await plan()).done, 2); eq(stored('p:').length, 0);
@@ -735,6 +739,7 @@ await test('KI-Plan bis zum Rennen: Laufen, Woche für Woche, Übernehmen', asyn
   ai.status = 529; await go({ action: 'go' }); await s.alarm(); eq((await plan()).state, 'run'); await s.alarm(); eq(ai.calls.length, 3); s.later(3); await s.alarm(); s.later(3); await s.alarm(); assert.match((await plan()).message, /ausgelastet/); eq((await plan()).state, 'stop'); eq(ai.calls.length, 5); ai.status = 200;
   await go({ action: 'go' }); for (let i = 0; i < 20 && (await plan()).state === 'run'; i++) await s.alarm();
   const p = await plan(); assert.deepEqual([p.state, p.done, p.weeks.length], ['ready', 15, 15]); eq(p.weeks.at(-1).monday <= D && p.weeks.at(-1).units.every(u => u.date < D), true); eq(p.weeks.at(-1).phase, 'race'); eq(input(-1).plan.wochen_bis_wettkampf, 0); eq(input(-1).zu_planende_tage.some(d => d.datum >= D), false); eq(input(-1).vorherige_planwochen.length, 3);
+  const konzept = [...new Set(ai.calls.map(c => JSON.parse(c.body.messages[0].content).trainingskonzept))]; assert.deepEqual(konzept, ['pyramidal', 'polarisiert 80:20']); eq((await s.get('/v1/summary')).data.goal.style, 'mix'); // Grundlage pyramidal, ab dem Aufbau polarisiert
   const x = (await s.get('/v1/export')).data; eq(x.racePlan.state, 'ready'); eq(x.racePlanWeeks.length, 15);
   // Übernehmen: eigene Einheit bleibt, alte der KI im Zeitraum geht, davor bleibt sie. Der Kalender reicht bis zum Rennen.
   await s.storage.put('p:own', { id: 'own', date: '2026-03-18', sport: 'run', name: 'Eigen', note: '', dur: 60, dist: 0, created: 1 }); for (const [k, date] of [['alt', '2026-03-18'], ['vor', T]]) await s.storage.put('p:' + k, { id: k, date, sport: 'run', name: k, note: '', dur: 60, dist: 0, ai: true, created: 1 });

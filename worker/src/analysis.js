@@ -1,7 +1,7 @@
 // Trainingsanalyse: geplant gegen trainiert, locker und intensiv, Tempo und Watt bei gleichem Puls, Gewohnheiten.
 // Nur reine Funktionen. Alle Grenzen sind Annahmen. Die Analyse ändert nie den Plan und geht nie an die KI.
 import { addDays, diffDays, localToUtc, mondayOf, sportOf } from './model.js';
-import { intensity } from './session.js';
+import { CONCEPTS, intensity } from './session.js';
 import { paceZones, swimSeconds } from './swim.js';
 
 const ENDURANCE = ['swim', 'ride', 'run', 'multi'];
@@ -93,13 +93,13 @@ export function analysisHints({ cal, weeks, season, races = [], gaps = [], style
     const hot = easy.filter(u => u.check.effort === 'harder').length;
     if (hot >= 3 && hot * 2 >= easy.length) out.push(`Deine lockeren ${name} waren oft intensiver als geplant: ${hot} von ${easy.length} in den letzten vier Wochen. Hier darfst du bewusst langsamer machen.`);
   }
-  if (style === '8020') {
+  if (CONCEPTS[style]) {
     const skip = new Set((season?.weeks || []).filter(w => ['taper', 'race', 'recover'].includes(w.phase)).map(w => w.monday));
     const raceWeeks = new Set(races.map(r => mondayOf(r.date)));
     const full = weeks.filter(w => w.monday < mondayOf(today) && w.monday >= addDays(mondayOf(today), -28) && w.sec >= 4 * 3600 && (!gaps.length || !w.watch) && !skip.has(w.monday) && !raceWeeks.has(w.monday));
     if (full.length >= 2) {
       const sec = full.reduce((n, w) => n + w.sec, 0), easy = Math.round(full.reduce((n, w) => n + w.easy * w.sec, 0) / sec);
-      if (easy < 75) out.push(`Laut deinen Aufzeichnungen waren zuletzt nur ${easy} % deiner Ausdauerzeit locker (${full.length} Wochen). Dein Richtwert ist 80:20.`);
+      if (easy < CONCEPTS[style].low) out.push(`Laut deinen Aufzeichnungen waren zuletzt nur ${easy} % deiner Ausdauerzeit locker (${full.length} Wochen). Für dein Konzept (${CONCEPTS[style].name}) ist das wenig.`);
     }
   }
   return out.slice(0, 2);
