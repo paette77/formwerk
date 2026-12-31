@@ -9,6 +9,7 @@ import { newToken, readToken, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
+import { cleanBody, cleanFit, cleanSizes, MAX_FITS } from './bikefit.js';
 import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, CONCEPTS, conceptFor, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
@@ -21,7 +22,7 @@ import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } f
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.41.0';
+const VERSION = '1.42.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -352,6 +353,8 @@ export class Store {
       return json({ ok: true, summary: await this.summary() });
     },
     'POST /v1/plan': (q, b) => this.savePlan(b),
+    'GET /v1/bikefit': () => this.bikefit(),
+    'POST /v1/bikefit': (q, b) => this.saveBikefit(b),
     'GET /v1/library': () => this.library(),
     'POST /v1/library': (q, b) => this.saveLibrary(b),
     'POST /v1/adapt': (q, b) => this.adapt(b),
@@ -863,6 +866,7 @@ export class Store {
       if (left.length === bikes.length) throw new BadRequest('Dieses Rad gibt es nicht mehr.');
       await this.deleteKeys(Object.values(await this.listAll('b:')).filter(x => x.bike === id).map(x => 'b:' + x.id));
       await this.db.put('raeder', left);
+      const fit = await this.db.get('bikefit'); if (fit?.bikes?.[id]) { delete fit.bikes[id]; await this.db.put('bikefit', fit); } // Messungen behalten den Namen des Rads
     } else {
       const id = text(b.id, 40), name = text(b.name, 60).trim(), kinds = BIKE_KINDS.filter(k => Array.isArray(b.kinds) && b.kinds.includes(k));
       if (!name) throw new BadRequest('Bitte einen Namen eintragen.');
@@ -1072,6 +1076,31 @@ export class Store {
     const key = old?.id || crypto.randomUUID();
     await this.db.put('u:' + key, { ...unit, id: key, ai: plan ? madeByAi(plan) : !!old?.ai, created: old?.created ?? this.now() });
     return this.library();
+  }
+
+  // BikeFit Lab (seit 1.42): Messungen unter „f:“, Zustimmung, Maße je Rad und Beweglichkeit unter „bikefit“. Gespeichert wird erst nach Zustimmung.
+  async bikefit(saved = '') {
+    const b = (await this.db.get('bikefit')) || {};
+    return json({ ...(saved ? { saved } : {}), consent: b.consent || null, bikes: b.bikes || {}, body: b.body || { leg: null, tests: {} }, fits: Object.values(await this.listAll('f:')).sort((x, y) => y.at - x.at) });
+  }
+  async saveBikefit(b) {
+    const old = (await this.db.get('bikefit')) || {}, bikes = (await this.db.get('raeder')) || []; let saved = '';
+    if (b.action === 'stop') { await this.deleteKeys(Object.keys(await this.listAll('f:')).map(id => 'f:' + id)); await this.db.delete('bikefit'); return this.bikefit(); }
+    if (b.action === 'delete') { await this.db.delete('f:' + text(b.id, 64)); return this.bikefit(); }
+    if (!old.consent && b.consent !== true) throw new BadRequest('Dafür fehlt deine Zustimmung.');
+    const next = { ...old, consent: old.consent || new Date(this.now()).toISOString() };
+    if (b.action === 'save') {
+      const fit = cleanFit(b.fit, bikes);
+      const all = await this.listAll('f:'), before = all[text(b.id, 64)], id = before?.id || crypto.randomUUID(); // mit id: dieselbe Messung nach einer Korrektur
+      if (!before && Object.keys(all).length >= MAX_FITS) throw new BadRequest('Mehr als 200 Messungen gehen nicht. Lösche zuerst alte.');
+      saved = id; await this.db.put('f:' + id, { id, at: before?.at ?? this.now(), date: before?.date ?? this.today(), ...fit, note: fit.note || before?.note || '' });
+    } else if (b.action === 'bike') {
+      const id = text(b.bike, 40); if (!bikes.some(x => x.id === id)) throw new BadRequest('Dieses Rad gibt es nicht mehr.');
+      next.bikes = { ...old.bikes, [id]: cleanSizes(b.sizes) };
+    } else if (b.action === 'body') next.body = cleanBody(b, old.body, this.today());
+    else throw new BadRequest('Das geht nicht.');
+    await this.db.put('bikefit', next);
+    return this.bikefit(saved);
   }
 
   // Eigene Übungen, von der KI vorgeschlagen und vom Nutzer aufgenommen.
@@ -1338,7 +1367,7 @@ export class Store {
     // Das Garmin-Token ist ein Zugang, keine Gesundheitsangabe: Es wird bewusst nicht exportiert.
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
-      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
+      days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), bikefits: await values('f:'), bikefit: (await this.db.get('bikefit')) || null, files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
       pushDevices: (await values('q:')).map(({ endpoint, topics, times, created, sent }) => ({ service: new URL(endpoint).hostname, topics, times, created, sent })), // Adresse und Schlüssel sind Zugänge, sie fehlen bewusst
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge

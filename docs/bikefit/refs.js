@@ -5,8 +5,10 @@ export const SOURCES = {
   bini: { name: 'Bini und Priego-Quesada 2022', doi: '10.1080/02640414.2021.1994727', what: 'Übersicht: Sattelhöhe besser nach dem Kniewinkel im Treten einstellen.' },
   delphi: { name: 'Priego-Quesada 2024', doi: '10.1007/s40279-024-02100-6', what: 'Einigung von Fachleuten, wie man Bewegungen auf dem Rad misst und angibt, mit den Grenzen einfacher Kameras.' },
   husband: { name: 'Husband 2024', doi: '10.1080/02640414.2024.2394752', what: 'Übersicht über 47 Studien: keine klaren Empfehlungen für Lenkerhöhe, Kurbellänge und Schuhplatten.' },
-  fintelman: { name: 'Fintelman 2014', doi: '10.1016/j.jbiomech.2014.02.029', what: 'Modell zum Zeitfahren: Flacher ist nicht immer schneller, es hängt vom Tempo ab.' },
+  fintelman: { name: 'Fintelman 2014', doi: '10.1016/j.jbiomech.2014.02.029', what: 'Modell zum Zeitfahren: Flacher ist nicht immer besser, es hängt vom Tempo ab.' },
   heil: { name: 'Heil 1997', doi: '10.1007/s004210050141', what: 'Kein bester Winkel für alle: Am günstigsten waren Winkel nahe an denen des eigenen Rads.' },
+  comfort: { name: 'Priego Quesada 2017', doi: '10.1080/02640414.2016.1215496', what: '20 Radfahrer, je 45 Minuten: Aufrechter war bequemer (45 und 55° besser als 35°), stark gebeugte Knie waren unbequemer.' },
+  flex: { name: 'Holliday und Swart 2021', doi: '10.1016/j.smhs.2021.02.007', what: '50 gut trainierte Radfahrer (nur Männer): Wer hinten am Oberschenkel beweglicher war, fuhr mit höherem Sattel und tieferem Lenker. Sattelhöhe samt Kurbel im Schnitt 97 % der Beinlänge (Schwankung ±2 %). Das zeigt einen Zusammenhang, keinen Beweis.' },
   neural: { name: 'Studie zu KI-Gelenkpunkten auf dem Rad 2023', doi: '10.1007/s11332-023-01075-7', what: '26 Radfahrer: typische Fehler von 3 bis 9° mit der hier genutzten KI, am Fuß schlecht. Davon lag nur die Zusammenfassung vor.' },
   openpose: { name: 'Bini 2023', doi: '10.1080/02640414.2023.2194725', what: 'Ähnliche KI: Fehler an Hüfte und Knie 4 bis 8°, am Knöchel 15 bis 22°.' },
 };

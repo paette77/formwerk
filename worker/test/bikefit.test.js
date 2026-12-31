@@ -1,6 +1,7 @@
 // BikeFit Lab: Winkel mit bekannten Werten und ein gerechnetes Bein auf einem Kurbeltrieb. Alle Zahlen sind erfunden.
 import assert from 'node:assert/strict';
 import * as M from '../../app/bikefit/motion.js';
+import * as A from '../../app/bikefit/advice.js';
 import { rate, RANGES, SOURCES } from '../../app/bikefit/refs.js';
 
 let n = 0;
@@ -88,5 +89,34 @@ test('Bewertung: nur Knie unten, nur geprüft', () => {
   assert.equal(r(180 - 31, { effort: 'easy' }), 'yellow'); assert.equal(r(180 - 31, { effort: 'hard' }), 'green');
   for (const e of Object.values(RANGES)) assert.ok(e.from < e.to);
   for (const s of Object.values(SOURCES)) assert.match(s.doi, /^10\.\d{4,}\//);
+});
+// Vorschläge
+const fit = (bend, x = {}, stats = {}) => ({ bike: 'a', type: 'road', grip: 'hoods', effort: 'mix', goal: 'mid', side: 'right', level: 'good', checked: true, sizes: {}, stats: { knee: { min: 70, max: 185 - bend, mean: 110, range: 70, bottom: 180 - bend }, trunk: { min: 34, max: 38, mean: 36, range: 4 }, ...stats }, ...x }), kinds = (...a) => A.advise(...a).map(t => t.kind);
+test('Vorschläge: nur mit geprüfter Messung, Richtung stimmt', () => {
+  assert.deepEqual(kinds(fit(60, { checked: false })), ['first']); assert.deepEqual(kinds(fit(60, { level: 'bad' })), ['first']); assert.deepEqual(kinds(fit(36)), ['keep']);
+  const hoch = A.advise(fit(55))[0], tief = A.advise(fit(18))[0]; assert.equal(hoch.dir, 1); assert.match(hoch.title, /höher/); assert.equal(tief.dir, -1); assert.match(tief.title, /tiefer/); assert.doesNotMatch(hoch.text, /gerechnet/); // ohne Radstand keine Millimeter
+});
+test('Vorschläge: kleine Abweichung erst nach zweiter Messung mit gleichem Sattel', () => {
+  const now = fit(47, { sizes: { saddle: 700 } }); assert.deepEqual(kinds(now), ['repeat']); assert.deepEqual(kinds(now, { before: [fit(46, { sizes: { saddle: 700 } })] }), ['saddle']);
+  for (const old of [fit(46, { sizes: { saddle: 690 } }), fit(36, { sizes: { saddle: 700 } }), fit(25, { sizes: { saddle: 700 } }), fit(46, { bike: 'b', sizes: { saddle: 700 } }), fit(46, { grip: 'drops', sizes: { saddle: 700 } })]) assert.deepEqual(kinds(now, { before: [old] }), ['repeat']);
+});
+test('Fahrziel ändert Vorschläge, nie die Knie-Bewertung', () => {
+  assert.deepEqual(kinds(fit(36, { goal: 'comfort' })), ['bar']); assert.deepEqual(kinds(fit(55, { goal: 'comfort' })), ['saddle', 'bar']); assert.deepEqual(kinds(fit(36, { goal: 'race' })), ['keep', 'aero']);
+  assert.deepEqual(kinds(fit(36, { goal: 'comfort' }, { trunk: { mean: 48 } })), ['keep']); assert.deepEqual(kinds(fit(36, { goal: 'comfort', type: 'tri', grip: 'aero' }, { trunk: { mean: 18 } })), ['keep', 'bar']); assert.deepEqual(kinds(fit(36, { goal: 'comfort' }, { trunk: null })), ['keep']);
+  for (const goal of ['comfort', 'mid', 'race']) for (const b of [10, 36, 60]) for (const t of A.advise(fit(b, { goal }))) { assert.ok(t.source in SOURCES); assert.doesNotMatch(t.text, /Verletzung|undefined|NaN/); }
+});
+test('Sattelhöhe: Millimeter passen zum gerechneten Bein', () => {
+  // Hüfte auf der Linie zum Knöchel verschieben und den neuen Kniewinkel rechnen.
+  const mm = A.saddleShift(420, 410, 48, 43), len = A.reachOf(420, 410, 48) + mm, inner = Math.acos((420 ** 2 + 410 ** 2 - len ** 2) / (2 * 420 * 410)) * 180 / Math.PI; near(180 - inner, 43, 1e-6); assert.ok(mm > 10 && mm < 20, String(mm)); assert.ok(A.saddleShift(420, 410, 25, 30) < 0);
+  assert.match(A.advise(fit(55), { legs: { thigh: 420, shank: 410 } })[0].text, /etwa \d+ mm/);
+});
+test('Radmaße aus dem Bild: bekannte Längen, beide Richtungen, schiefe Kamera', () => {
+  const mm = { rear: [-410, -5], front: [590, -5], bb: [0, -75], saddle: [-200, 600], nose: [-55, 595], bar: [430, 540] }, want = { saddle: Math.round(Math.hypot(200, 675)), setback: 55, drop: 60, reach: 485, base: 1000 };
+  for (const dir of [1, -1]) for (const roll of [0, 4, -4]) { const w = roll * Math.PI / 180, p = Object.fromEntries(Object.entries(mm).map(([k, [x, y]]) => { const a = x * dir * 0.6, b = -y * 0.6; return [k, [900 + a * Math.cos(w) - b * Math.sin(w), 700 + a * Math.sin(w) + b * Math.cos(w)]]; })), m = A.measure(p, 1000); assert.deepEqual(m.sizes, want); near(m.mmPerPixel, 1 / 0.6, 1e-9); }
+  assert.equal(A.measure({ ...mm, front: mm.rear }, 1000), null);
+  const l = A.legsOf(film().map(f => f.right), 2); near(l.thigh, 2 * THIGH, 1e-6); near(l.shank, 2 * SHANK, 1e-6);
+});
+test('Vergleich: kleine Unterschiede gelten als Messfehler', () => {
+  const c = A.compare(fit(45), fit(38, {}, { trunk: { mean: 38 } })); const knee = c.rows[0]; assert.deepEqual([knee.from, knee.to, knee.diff, knee.clear], [45, 38, -7, true]); assert.equal(c.rows.find(r => r.label === 'Oberkörper').clear, false); assert.equal(c.fair, true); assert.equal(A.compare(fit(45), fit(38, { grip: 'drops' })).fair, false);
 });
 console.log(process.exitCode ? `BikeFit: ${n} Prüfungen bestanden, es gibt FEHLER` : `BikeFit: ${n} Prüfungen bestanden`);

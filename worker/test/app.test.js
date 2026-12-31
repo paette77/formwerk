@@ -1065,7 +1065,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 102); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 104); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -1101,7 +1101,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 102); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 104); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
@@ -1162,10 +1162,33 @@ for (const [width, theme] of [[320, 'dark'], [390, 'light'], [820, 'dark'], [144
     const after = await bend(); assert.ok(after > before, `${before} → ${after}`); assert.ok(!/Noch nicht bewertet/.test(await bf())); await inspect(page, `${tag}-ergebnis`);
     await page.click('.bf .stack > [data-bf=edit]'); await page.click('[data-bf=undo]'); await page.click('[data-bf=checked]'); assert.equal(await bend(), before);
   });
+  await step(`${tag}: Speichern erst nach Zustimmung, dann Vergleich`, async () => {
+    const kept = () => [...s.storage.map.keys()].filter(k => /^f:|^bikefit$/.test(k)); assert.match(await bf(), /Vorschläge/); assert.equal(kept().length, 0); await page.click('[data-bf=savefit]'); assert.match(await page.innerText('#bf_extra .error'), /Häkchen/); assert.equal(kept().length, 0);
+    await page.fill('#bf_note', '<b>vorher</b>'); await page.check('#bf_yes'); await page.click('[data-bf=savefit]'); await page.waitForFunction(() => /Gespeichert\./.test(document.querySelector('#bf_extra').innerText)); assert.equal(kept().length, 2); assert.ok(![...s.storage.map.values()].some(v => /"points"|"video"/.test(JSON.stringify(v))));
+    await page.click('.bf .chip:has([name=bf_goal][value=race])'); assert.match(await page.innerText('#bf_tips'), /Aeroposition testen/);
+  });
+  await step(`${tag}: Radmaße aus dem Bild`, async () => {
+    await page.click('#bf_extra [data-bf=sizes]'); await inspect(page, `${tag}-masse`); await page.click('[data-bf=marks]'); await page.waitForSelector('[data-bf=calc]'); await page.click('[data-bf=calc]'); assert.match(await page.innerText('.bf .error'), /Noch zu setzen/);
+    for (const k of ['rear', 'front', 'bb', 'saddle', 'nose', 'bar']) { await page.click(`.bf .chip:has([value=${k}])`); await page.click('[data-bf=nudge][data-d="0,1"]'); } assert.match(await page.innerText('#bf_left'), /Alle Punkte/); await page.fill('#bf_base', '1000'); await page.waitForTimeout(200); await inspect(page, `${tag}-radpunkte`); await page.click('[data-bf=calc]');
+    await page.waitForSelector('#bf_s_saddle'); assert.ok(+await page.inputValue('#bf_s_saddle') > 300); await page.fill('#bf_s_saddle', '705'); await page.fill('#bf_s_setback', '20'); await page.selectOption('#bf_d_setback', '1'); await page.fill('#bf_s_reach', '500'); await page.fill('#bf_s_drop', '60'); await page.selectOption('#bf_d_drop', '0'); await page.fill('#bf_s_crank', '170'); await page.click('[data-bf=savesizes]'); await page.waitForSelector('#bf_extra');
+    assert.deepEqual(Object.values(s.storage.map.get('bikefit').bikes)[0], { saddle: 705, setback: -20, drop: 60, reach: 500, crank: 170, base: 1000 }); assert.match(await page.innerText('#bf_extra'), /705 mm/); await page.click('[data-bf=savefit]'); await page.waitForFunction(() => /Gespeichert\./.test(document.querySelector('#bf_extra').innerText)); assert.equal([...s.storage.map.keys()].filter(k => k.startsWith('f:')).length, 1); // dieselbe Messung, nicht doppelt
+  });
+  await step(`${tag}: Verlauf mit Vorher und Nachher`, async () => {
+    const [k, v] = [...s.storage.map.entries()].find(([k]) => k.startsWith('f:')); s.storage.map.set('f:alt', { ...structuredClone(v), id: 'alt', at: v.at - 864e5 * 9, date: '2026-01-05', sizes: { ...v.sizes, saddle: 695 }, stats: { ...v.stats, knee: { ...v.stats.knee, bottom: v.stats.knee.bottom - 9 } } });
+    await page.evaluate(async () => { const m = await import('./bikefit/log.js'); await m.load(); }); await page.click('#bf_extra [data-bf=log]'); assert.match(await bf(), /<b>vorher<\/b>/); assert.match(await bf(), /−9°/); assert.match(await bf(), /\+10 mm/); await inspect(page, `${tag}-verlauf`); assert.ok(k);
+    await page.click('[data-bf=delfit][data-id=alt]'); assert.ok(s.storage.map.has('f:alt')); await page.click('[data-bf=delfit][data-id=alt]'); await page.waitForFunction(() => document.querySelectorAll('.bf-log li').length === 1); assert.ok(!s.storage.map.has('f:alt')); await page.click('[data-bf=back]'); await page.waitForSelector('#bf_angle');
+  });
   await step(`${tag}: Winkel wählen, Bild vor, bleibt beim Neuzeichnen und verschwindet beim Abmelden`, async () => {
     await page.click('[data-bf=angle][data-k=ankle]'); assert.match(await page.innerText('#bf_angle'), /Unzuverlässig/); const at = +await page.inputValue('[data-range=at]'); await page.click('.bf-play [data-bf=next]'); await page.waitForFunction(v => +document.querySelector('[data-range=at]').value === v + 1, at);
     await page.click('[data-bf=play]'); await page.waitForFunction(v => +document.querySelector('[data-range=at]').value !== v + 1, at); await page.click('[data-bf=play]');
     await page.evaluate(() => render()); assert.match(await bf(), /Alle Winkel/); assert.ok(!Object.keys(await page.evaluate(() => ({ ...localStorage }))).some(k => /fit/.test(k))); await page.evaluate(() => forget()); assert.equal(await page.evaluate(() => B.view() && document.querySelectorAll('video').length), 0);
+  });
+  await step(`${tag}: Beweglichkeit`, async () => {
+    const page2 = await open(s, { width, theme }); await page2.goto(HOME); await settle(page2); await more(page2, 'bikefit'); await page2.waitForSelector('[data-bf=body]'); await page2.waitForTimeout(300); await inspect(page2, `${tag}-start2`); await page2.click('[data-bf=body]'); await page2.waitForSelector('#bf_leg'); await page2.fill('#bf_leg', '90'); await page2.click('[data-bf=saveleg]'); await page2.waitForTimeout(300); assert.equal(s.storage.map.get('bikefit').body.leg, 90);
+    await page2.fill('#bf_floor', '4,5'); await page2.click('[data-bf=savefloor]'); await page2.waitForFunction(() => /4,5 cm/.test(document.querySelector('.bf').innerText)); await inspect(page2, `${tag}-beweglich`);
+    const png = Buffer.from((await page2.evaluate(() => { const c = Object.assign(document.createElement('canvas'), { width: 600, height: 600 }); c.getContext('2d').fillRect(0, 0, 600, 600); return c.toDataURL(); })).split(',')[1], 'base64'); await page2.locator('[data-file=flex]').nth(1).setInputFiles({ name: 'x.png', mimeType: 'image/png', buffer: png }); await page2.waitForSelector('[data-bf=saveflex]'); await page2.click('[data-bf=saveflex]'); assert.match(await page2.innerText('.bf .error'), /Noch zu setzen/);
+    for (const k of ['hip', 'knee', 'ankle']) { await page2.click(`.bf .chip:has([value=${k}])`); await page2.click('[data-bf=nudge][data-d="0,1"]'); } const v = parseInt(await page2.innerText('#bf_kea'), 10); assert.ok(v > 90 && v < 180, String(v)); await inspect(page2, `${tag}-bein`); await page2.click('[data-bf=saveflex]'); await page2.waitForFunction(() => document.querySelector('#bf_leg')); assert.ok(Object.keys(s.storage.map.get('bikefit').body.tests).some(k => k.startsWith('kea:')));
+    await page2.click('[data-bf=back]'); await page2.click('[data-bf=log]'); await page2.click('[data-bf=stopstore]'); await page2.click('[data-bf=stopstore]'); await page2.waitForFunction(() => !document.querySelector('[data-bf=stopstore]')); assert.ok(![...s.storage.map.keys()].some(k => /^f:|^bikefit$/.test(k))); assert.deepEqual(page2.errors, []); await page2.context().close();
   });
   assert.deepEqual(page.errors, []); await page.context().close();
 }

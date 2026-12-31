@@ -1,7 +1,9 @@
 // BikeFit Lab (seit 1.41): Fahrer von der Seite filmen, Gelenke auf dem Gerät erkennen, Winkel im Treten messen.
-// Video, Bilder und Messwerte bleiben im Arbeitsspeicher und werden nirgends gespeichert oder gesendet.
+// Video, Bilder und Gelenkpunkte bleiben im Arbeitsspeicher. Gespeichert werden nur Messwerte, und nur nach Zustimmung (log.js).
 import * as M from './motion.js';
 import * as pose from './pose.js';
+import * as A from './advice.js';
+import * as Log from './log.js';
 import { MARGIN, NOTES, RANGES, SOURCES, rate } from './refs.js';
 
 const TYPES = { road: 'Rennrad', tri: 'Triathlon / Zeitfahren', gravel: 'Gravel' };
@@ -10,18 +12,25 @@ const JOINTS = {
   hip: ['Hüfte', 'auf den seitlichen Knochen am Oberschenkel (Rollhügel). Er bewegt sich beim Treten kaum.'], knee: ['Knie', 'seitlich auf den Gelenkspalt, etwa in die Mitte des Knies von vorn nach hinten.'], ankle: ['Knöchel', 'auf den Außenknöchel.'], shoulder: ['Schulter', 'auf die Mitte des Schultergelenks.'],
   elbow: ['Ellenbogen', 'seitlich auf das Gelenk.'], wrist: ['Handgelenk', 'auf die Mitte des Gelenks.'], heel: ['Ferse', 'hinten an die Schuhsohle.'], toe: ['Fußspitze', 'vorn an die Schuhsohle.'],
 };
+// Punkte am Rad für die Maße aus dem Bild und am Bein für den Beweglichkeitstest.
+const SPOTS = {
+  rear: ['Hinterachse', 'genau auf die Mitte der hinteren Nabe.'], front: ['Vorderachse', 'genau auf die Mitte der vorderen Nabe.'], bb: ['Tretlager', 'auf die Mitte der Achse, um die sich die Kurbel dreht.'],
+  saddle: ['Sattel oben', 'auf die Oberkante des Sattels, dort wo die Linie vom Tretlager durch die Sattelstütze endet.'], nose: ['Sattelspitze', 'ganz vorn an den Sattel.'], bar: ['Lenker', 'auf die Mitte des Lenkers an der Klemmung. Beim Aerolenker oben auf die Armauflage.'],
+};
+const LEG = { hip: ['Hüfte', 'auf den seitlichen Knochen am Oberschenkel (Rollhügel).'], knee: ['Knie', 'seitlich auf den Gelenkspalt.'], ankle: ['Knöchel', 'auf den Außenknöchel.'] };
+const FRAME = [['rear', 'front'], ['bb', 'saddle'], ['saddle', 'nose'], ['nose', 'bar'], ['rear', 'bb'], ['bb', 'front']], EDIT = ['edit', 'bike', 'flex'];
 const BONES = [['shoulder', 'elbow'], ['elbow', 'wrist'], ['shoulder', 'hip'], ['hip', 'knee'], ['knee', 'ankle'], ['ankle', 'heel'], ['heel', 'toe'], ['toe', 'ankle']];
 const PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>';
 const FORMAT = 'Dieses Video kann der Browser nicht öffnen. Beim iPhone hilft: Einstellungen, Kamera, Formate, „Maximale Kompatibilität“. Nimm es danach neu auf.';
 
 let F, el, ready, st, run = 0;
-const setup = { bike: '', type: 'road', grip: 'hoods', effort: 'mix' };
-const fresh = () => ({ step: 'start', error: '', url: null, video: null, photo: null, w: 0, h: 0, from: 0, len: 10, frames: [], info: {}, near: 'right', all: {}, one: {}, checked: false, a: null, q: null, at: 0, sel: 'knee', joint: 'knee', only: false, speed: 0.5, playing: false, moving: null });
+const setup = { bike: '', type: 'road', grip: 'hoods', effort: 'mix', goal: 'mid' }, pick = { a: '', b: '' };
+const fresh = () => ({ step: 'start', error: '', url: null, video: null, photo: null, w: 0, h: 0, from: 0, len: 10, frames: [], info: {}, near: 'right', all: {}, one: {}, checked: false, a: null, q: null, at: 0, sel: 'knee', joint: 'knee', only: false, speed: 0.5, playing: false, moving: null, every: true, marks: {}, placed: new Set(), k: null, sizes: null, saved: '', stale: false });
 const $ = s => el.querySelector(s), deg = v => (v === null || v === undefined ? '–' : `${Math.round(v)}°`), wait = ms => new Promise(r => setTimeout(r, ms));
 const clock = s => `${F.num(s, 1)} s`;
 
 export function init(f) {
-  F = f; st = fresh(); el = document.createElement('div'); el.className = 'bf';
+  F = f; Log.init(f); st = fresh(); el = document.createElement('div'); el.className = 'bf';
   const css = Object.assign(document.createElement('link'), { rel: 'stylesheet', href: 'bikefit/bikefit.css' });
   ready = new Promise(r => { css.onload = css.onerror = r; }); document.head.append(css);
   el.addEventListener('click', e => { const b = e.target.closest('button[data-bf]'); if (b && !b.disabled) act[b.dataset.bf]?.(b); });
@@ -36,10 +45,11 @@ export const view = () => '<div id="bikefit" class="wide"></div>';
 export async function mount() {
   const box = document.querySelector('#bikefit');
   if (!box) { if (st.step === 'work') { if (st.photo) clear(); else { run++; st.step = 'clip'; } st.error = 'Die Messung wurde angehalten, weil du die Seite verlassen hast.'; draw(); } pause(); return; }
+  if (!Log.db.tried) Log.load().then(() => { if (el.isConnected && ['start', 'log', 'body'].includes(st.step) && !el.contains(document.activeElement)) draw(); else if (el.isConnected && st.step === 'result') extra(); });
   if (el.firstChild) { box.append(el); if (st.playing) st.video.play().catch(pause); return paint(); }
   await ready; if (box.isConnected) { box.append(el); draw(); }
 }
-export function reset() { clear(); if (el) el.replaceChildren(); pose.close(); }
+export function reset() { clear(); Log.forget(); Object.assign(setup, { bike: '', type: 'road', grip: 'hoods', effort: 'mix', goal: 'mid' }); Object.assign(pick, { a: '', b: '' }); if (el) el.replaceChildren(); pose.close(); }
 function clear() {
   run++; pause(); if (st?.video) { st.video.removeAttribute('src'); st.video.load(); } if (st?.url) URL.revokeObjectURL(st.url); st?.photo?.close?.(); st = fresh();
 }
@@ -51,12 +61,14 @@ const error = () => `<p class="error" role="alert">${F.esc(st.error)}</p>`;
 const pages = {
   start() {
     const bikes = F.S.data?.bikes || [];
-    return F.card(`<div class="stack" style="gap:18px"><div><h2>Sitzposition messen</h2><p class="soft small">Die App erkennt deine Gelenke im Video und misst die Winkel, während du trittst. Alles passiert auf diesem Gerät.</p></div>
+    return F.card(`<div class="stack" style="gap:18px"><div><h2>Sitzposition messen</h2><p class="soft small">Die App erkennt deine Gelenke im Video und misst die Winkel, während du trittst. Das Video bleibt auf diesem Gerät.</p></div>
       ${bikes.length ? chips('bike', [...bikes.map(b => [b.id, b.name]), ['', 'Anderes Rad']], setup.bike, 'Dein Rad') : '<p class="soft small">Tipp: Unter „Meine Räder“ kannst du deine Räder anlegen und hier auswählen.</p>'}
       ${chips('type', Object.entries(TYPES), setup.type, 'Radtyp')}${chips('grip', Object.entries(GRIPS[setup.type]), setup.grip, 'Griffposition im Video')}
-      ${seg('effort', Object.fromEntries(Object.entries(RANGES).map(([k, r]) => [k, r.label])), setup.effort, 'Wie anstrengend fährst du im Video?')}</div>`)
+      ${seg('effort', Object.fromEntries(Object.entries(RANGES).map(([k, r]) => [k, r.label])), setup.effort, 'Wie anstrengend fährst du im Video?')}
+      ${chips('goal', Object.entries(Log.GOALS), setup.goal, 'Was ist dir wichtig?')}<p class="soft small">Das Ziel ändert nur die Vorschläge, nie die gemessenen Winkel.</p></div>`)
       + F.card(`<details open><summary>So filmst du richtig</summary>${SKETCH}<ol><li>Rad auf die Rolle stellen, Vorder- und Hinterrad gleich hoch.</li><li>Kamera genau seitlich, etwa 3 Meter entfernt, auf Höhe des Sattels oder etwas darunter. Handy fest hinstellen und gerade ausrichten, am besten quer.</li><li>Rad und Körper ganz im Bild, nichts darf das Bein auf der Kameraseite verdecken.</li><li>Viel Licht, enge Kleidung, die sich vom Hintergrund abhebt. Radschuhe an.</li><li>Mindestens 2 Minuten einfahren, dann 15 bis 20 Sekunden gleichmäßig treten und filmen. Normal filmen, nicht in Zeitlupe.</li></ol></details>`)
-      + F.card(`<div class="stack"><h2>Video oder Foto</h2><label class="btn main file">Video aufnehmen<input type="file" data-file="video" accept="video/*" capture="environment"></label><label class="btn file">Video auswählen<input type="file" data-file="video" accept="video/*"></label><label class="btn file">Nur ein Foto prüfen<input type="file" data-file="photo" accept="image/*"></label>${error()}<p class="soft small">Video und Messwerte verlassen dein Gerät nicht und werden nicht gespeichert. Wenn du die App schließt, sind sie weg. Ein Foto zeigt nur einen Augenblick und bekommt keine Bewertung.</p><p class="soft small">Beim ersten Mal lädt die App rund 21 MB für die Erkennung, am besten im WLAN.</p></div>`);
+      + F.card(`<div class="stack"><h2>Video oder Foto</h2><label class="btn main file">Video aufnehmen<input type="file" data-file="video" accept="video/*" capture="environment"></label><label class="btn file">Video auswählen<input type="file" data-file="video" accept="video/*"></label><label class="btn file">Nur ein Foto prüfen<input type="file" data-file="photo" accept="image/*"></label>${error()}<p class="soft small">Das Video verlässt dein Gerät nicht und wird nicht gespeichert. Messwerte speichert die App nur, wenn du zustimmst. Ein Foto zeigt nur einen Augenblick und bekommt keine Bewertung.</p><p class="soft small">Beim ersten Mal lädt die App rund 21 MB für die Erkennung, am besten im WLAN.</p></div>`)
+      + F.card(`<div class="stack"><h2>Verlauf und Maße</h2><button class="btn" data-bf="log">Frühere Messungen${Log.db.data?.fits.length ? ` (${Log.db.data.fits.length})` : ''}</button><button class="btn" data-bf="sizes">Radmaße</button><button class="btn" data-bf="body">Beweglichkeit und Beinlänge</button></div>`);
   },
   clip() {
     const d = st.video.duration, small = Math.min(st.w, st.h) < 480;
@@ -69,30 +81,70 @@ const pages = {
   edit() {
     const p = st.a.points[st.at], missing = Object.keys(JOINTS).filter(k => !p[k]), many = st.a.points.length > 1;
     return F.card(`<div class="stack"><h2>Gelenkpunkte prüfen</h2><p>Ziehe jeden Punkt an die richtige Stelle. Das ist wichtig: Die KI setzt Hüfte und Knie oft etwas daneben, beim Knie macht das schnell 10° aus.</p>
-      <div class="bf-view edit" ${ratio(crop())}><canvas id="bf_canvas" tabindex="0" role="img" aria-label="Bild mit Gelenkpunkten. Mit den Pfeiltasten verschiebst du den gewählten Punkt."></canvas></div>
-      ${chips('joint', Object.entries(JOINTS).map(([k, [l]]) => [k, l]), st.joint, 'Punkt')}<p class="small" id="bf_hint">${hint()}</p>
-      <div class="bf-nudge" role="group" aria-label="Punkt fein verschieben"><button data-bf="nudge" data-d="-1,0" aria-label="Nach links">←</button><button data-bf="nudge" data-d="1,0" aria-label="Nach rechts">→</button><button data-bf="nudge" data-d="0,-1" aria-label="Nach oben">↑</button><button data-bf="nudge" data-d="0,1" aria-label="Nach unten">↓</button></div>
+      ${editor(crop())}
       ${many ? seg('only', { 0: 'In allen Bildern', 1: 'Nur in diesem Bild' }, st.only ? '1' : '0', 'Änderung gilt') : ''}
       ${missing.length ? `<p class="banner">Hier nicht erkannt: ${missing.map(k => JOINTS[k][0]).join(', ')}.</p>` : ''}
       ${many ? '<div class="pair"><button class="btn" data-bf="prev">Bild zurück</button><button class="btn" data-bf="next">Bild vor</button></div>' : ''}
       <button class="btn main" data-bf="checked">Punkte stimmen</button><button class="btn" data-bf="undo">Korrekturen zurücksetzen</button>${st.checked || !many ? '' : '<button class="btn" data-bf="later">Ohne Prüfung weiter</button>'}</div>`);
   },
+  bike: () => F.card(`<div class="stack"><h2>Radmaße aus dem Bild</h2><p>Ziehe jeden Punkt an die richtige Stelle. Aus dem Radstand rechnet die App Bildpunkte in Millimeter um.</p>
+      ${editor()}<p class="small" id="bf_left">${left()}</p><label class="field">Radstand in mm<span class="soft small">Vorderachse bis Hinterachse, steht in der Geometrietabelle des Herstellers für deine Rahmengröße</span><input id="bf_base" inputmode="numeric" autocomplete="off" value="${sizes().base || ''}"></label>
+      <p class="soft small">Rechne mit etwa 1 bis 2 cm Ungenauigkeit (Annahme der App), bei schräger Kamera oder falschem Radstand mit mehr. Die Sattelhöhe misst du mit dem Maßband genauer und trägst sie danach ein.</p>${error()}<button class="btn main" data-bf="calc">Maße berechnen</button><button class="btn" data-bf="sizes">Zurück</button></div>`),
+  flex: () => F.card(`<div class="stack"><h2>Beinstreckung messen</h2><p>Setze die drei Punkte auf das gehobene Bein.</p>${editor()}<p class="small" id="bf_left">${left()}</p><p><span class="big" id="bf_kea">–</span></p>${Log.consent()}${error()}<button class="btn main" data-bf="saveflex">Wert speichern</button><button class="btn" data-bf="body">Zurück</button></div>`),
+  sizes() {
+    const bike = bikeOf(), s = sizes();
+    return F.card(`<div class="stack"><div><h2>Radmaße</h2><p class="soft small names">${bike ? F.esc(bike.name) : 'Ohne ausgewähltes Rad gelten die Maße nur für diese Messung.'}</p></div>${st.a?.enough && st.video ? '<button class="btn main" data-bf="marks">Aus dem Video ablesen</button>' : '<p class="soft small">Nach einer Messung kannst du die Maße auch aus dem Video ablesen.</p>'}${st.k ? '<p class="banner info">Aus dem Bild berechnet, auf etwa 1 bis 2 cm genau. Verbessere Werte, die du mit dem Maßband gemessen hast.</p>' : ''}
+      ${Log.sizeForm(s)}${Log.legNote(s)}${bike ? Log.consent() : ''}${error()}<button class="btn main" data-bf="savesizes">${bike ? 'Für dieses Rad speichern' : 'Übernehmen'}</button><button class="btn" data-bf="back">Zurück</button></div>`);
+  },
+  log() { const f = Log.db.data?.fits || []; if (!f.some(x => x.id === pick.b) || !f.some(x => x.id === pick.a)) { pick.b = f[0]?.id || ''; pick.a = (f.slice(1).find(x => x.bike === f[0].bike && x.type === f[0].type && x.grip === f[0].grip) || f[1])?.id || ''; } return Log.logPage(pick, TYPES, GRIPS); },
+  body: () => Log.bodyPage(st.error),
   result() {
-    const { a, q } = st, many = a.points.length > 1, bike = (F.S.data?.bikes || []).find(b => b.id === setup.bike), name = [bike?.name, TYPES[setup.type], GRIPS[setup.type][setup.grip], st.near === 'left' ? 'linke Seite' : 'rechte Seite'].filter(Boolean).join(' · ');
+    const { a, q } = st, many = a.points.length > 1, bike = bikeOf(), name = [bike?.name, TYPES[setup.type], GRIPS[setup.type][setup.grip], st.near === 'left' ? 'linke Seite' : 'rechte Seite'].filter(Boolean).join(' · ');
     const top = F.card(`<div class="stack"><div><h2>${many ? 'Messung im Treten' : 'Foto (nur ein Augenblick)'}</h2><p class="soft small names">${F.esc(name)}</p></div>${screen(true)}
       ${many ? `<div class="bf-play"><button data-bf="play" aria-label="Abspielen">${PLAY}</button><button data-bf="prev" aria-label="Bild zurück"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M17 5v14l-9-7zM6 5h2v14H6z"/></svg></button><button data-bf="next" aria-label="Bild vor"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5v14l9-7zM16 5h2v14h-2z"/></svg></button><input type="range" data-range="at" min="0" max="${a.points.length - 1}" step="1" value="${st.at}" aria-label="Stelle im Video"></div>${seg('speed', { '0.25': '¼', '0.5': '½', '1.0': 'Normal' }, st.speed.toFixed(2).replace(/0$/, ''), 'Geschwindigkeit')}` : ''}
+      ${seg('every', { all: 'Alle', one: 'Nur gewählter' }, st.every ? 'all' : 'one', 'Winkel im Bild')}
       <button class="btn" data-bf="edit">Gelenkpunkte korrigieren</button></div>`);
     const side = `<button class="btn" data-bf="side">Andere Körperseite messen</button><button class="btn" data-bf="restart">Neue Messung</button>`;
     return `<div class="col">${top}${many ? F.card(`<h2>Messqualität: ${{ good: 'gut', warn: 'eingeschränkt', bad: 'reicht nicht aus' }[q.level]}</h2><ul class="bf-q" style="margin-top:12px">${q.list.map(x => `<li><i class="bf-dot ${x.level}"></i><span class="small">${x.text}</span></li>`).join('')}</ul>${a.cadence ? `<p class="soft small" style="margin-top:12px">Trittfrequenz etwa ${Math.round(a.cadence)} pro Minute.${Object.keys(st.one).length || Object.keys(st.all).length ? ' Gelenkpunkte von Hand korrigiert.' : ''}</p>` : ''}`) : ''}</div>
-      <div class="col">${many ? kneeCard() : F.card('<h2>Keine Bewertung</h2><p class="soft small">Im Stand gemessene Winkel lassen sich nicht auf das Treten übertragen. Nimm für eine Bewertung ein Video auf.</p>')}
+      <div class="col">${many ? `${kneeCard()}<div class="col" id="bf_extra">${extras()}</div>` : F.card('<h2>Keine Bewertung</h2><p class="soft small">Im Stand gemessene Winkel lassen sich nicht auf das Treten übertragen. Nimm für eine Bewertung ein Video auf.</p>')}
       ${F.card(`<h2>Alle Winkel</h2><p class="soft small">Rechts der Wert im gezeigten Bild. Tippe auf einen Winkel für Erklärung und Verlauf.</p><ul class="bf-list" style="margin:10px -12px 0">${Object.entries(M.ANGLES).map(([k, g]) => { const s = a.stats[k]; return `<li><button data-bf="angle" data-k="${k}" aria-pressed="${k === st.sel}"><span>${g.label}${g.weak ? ' <span class="pill">unzuverlässig</span>' : ''}</span><b data-now="${k}">–</b>${s ? `<small>kleinster ${deg(s.min)}, größter ${deg(s.max)}, Schnitt ${deg(s.mean)}, Umfang ${deg(s.range)}</small>` : many ? '<small>Zu wenige sichere Bilder für eine Auswertung.</small>' : ''}</button></li>`; }).join('')}</ul>`)}
       ${F.card('<div id="bf_angle"></div>')}
-      ${F.card(`<details><summary>Grenzen und Quellen</summary><div class="stack small"><p>Eine Kamera von der Seite sieht nur zwei Dimensionen. Nicht messbar sind damit: Knie nach innen oder außen, Unterschiede zwischen links und rechts, Beckenkippung, Rücken und Nacken. Längen in Millimetern misst die App ebenfalls nicht.</p><p>Die Gelenkpunkte sind eine Schätzung der KI. Auch die Stellung der Kurbel ist geschätzt: Bei zwei geprüften Videos lag „unten“ 10 bis 15° zu spät, das macht am Knie etwa 3° mehr Beugung aus. Vergleiche deshalb nur Aufnahmen mit gleicher Kameraposition. Die App stellt keine Diagnosen. Bei Schmerzen frag bitte einen Arzt oder Physiotherapeuten, für eine genaue Einstellung einen Bikefitter.</p><ul>${Object.values(SOURCES).map(s => `<li>${link(s)}: ${s.what}</li>`).join('')}</ul><p class="soft">Studien gefunden über PubMed und freie Suche. Gelenkerkennung: MediaPipe Pose Landmarker von Google, <a href="bikefit/vendor/LICENSE.txt" target="_blank" rel="noopener">Lizenz Apache 2.0</a>.</p></div></details>`)}
+      ${F.card(`<details><summary>Grenzen und Quellen</summary><div class="stack small"><p>Eine Kamera von der Seite sieht nur zwei Dimensionen. Nicht messbar sind damit: Knie nach innen oder außen, Unterschiede zwischen links und rechts, Beckenkippung, Rücken und Nacken. Radmaße aus dem Bild sind nur auf etwa 1 bis 2 cm genau.</p><p>Die Gelenkpunkte sind eine Schätzung der KI. Auch die Stellung der Kurbel ist geschätzt: Bei zwei geprüften Videos lag „unten“ 10 bis 15° zu spät, das macht am Knie etwa 3° mehr Beugung aus. Vergleiche deshalb nur Aufnahmen mit gleicher Kameraposition. Die App stellt keine Diagnosen. Bei Schmerzen frag bitte einen Arzt oder Physiotherapeuten, für eine genaue Einstellung einen Bikefitter.</p><ul>${Object.values(SOURCES).map(s => `<li>${link(s)}: ${s.what}</li>`).join('')}</ul><p class="soft">Studien gefunden über PubMed und freie Suche. Gelenkerkennung: MediaPipe Pose Landmarker von Google, <a href="bikefit/vendor/LICENSE.txt" target="_blank" rel="noopener">Lizenz Apache 2.0</a>.</p></div></details>`)}
       ${F.card(`<div class="stack">${side}</div>`)}</div>`;
   },
 };
-const link = s => `<a href="https://doi.org/${s.doi}" target="_blank" rel="noopener noreferrer">${s.name}</a>`;
-const hint = () => `<b>${JOINTS[st.joint][0]}:</b> ${JOINTS[st.joint][1]}`;
+const { link } = Log, bikeOf = () => (F.S.data?.bikes || []).find(b => b.id === setup.bike), sizes = () => st.sizes || Log.sizesOf(setup.bike);
+// Was gerade bearbeitet wird: Gelenke, Punkte am Rad oder das Bein beim Beweglichkeitstest.
+const defs = () => ({ bike: SPOTS, flex: LEG })[st.step] || JOINTS, pts = () => (st.step === 'edit' || st.step === 'result' ? st.a.points[st.at] : st.marks);
+const hint = () => `<b>${defs()[st.joint][0]}:</b> ${defs()[st.joint][1]}`;
+const left = () => { const l = Object.entries(defs()).filter(([k]) => !st.placed.has(k)); return l.length ? `Noch zu setzen: ${l.map(([, [n]]) => n).join(', ')}` : 'Alle Punkte gesetzt.'; };
+const editor = c => `<div class="bf-view edit" ${ratio(c)}><canvas id="bf_canvas" tabindex="0" role="img" aria-label="Bild mit Punkten. Mit den Pfeiltasten verschiebst du den gewählten Punkt."></canvas></div>
+      ${chips('joint', Object.entries(defs()).map(([k, [l]]) => [k, l]), st.joint, 'Punkt')}<p class="small" id="bf_hint">${hint()}</p>
+      <div class="bf-nudge" role="group" aria-label="Punkt fein verschieben"><button data-bf="nudge" data-d="-1,0" aria-label="Nach links">←</button><button data-bf="nudge" data-d="1,0" aria-label="Nach rechts">→</button><button data-bf="nudge" data-d="0,-1" aria-label="Nach oben">↑</button><button data-bf="nudge" data-d="0,1" aria-label="Nach unten">↓</button></div>`;
+
+// ---------- Vorschläge, Radmaße, Speichern ----------
+const current = () => ({ bike: setup.bike, type: setup.type, grip: setup.grip, effort: setup.effort, goal: setup.goal, side: st.near, level: st.q.level, checked: st.checked, stats: st.a.stats, sizes: sizes() });
+const earlier = () => Log.mine(setup.bike).filter(f => f.id !== st.saved);
+function tips() {
+  const list = A.advise(current(), { legs: st.k ? A.legsOf(st.a.points, st.k) : null, before: earlier(), loose: Object.keys(Log.db.data?.body?.tests || {}).some(k => k.startsWith('kea:')) }); let n = 0;
+  return `<ol class="bf-tips">${list.map(t => { const tag = t.hint ? 'Hinweis' : ['first', 'keep'].includes(t.kind) ? '' : ++n === 1 ? 'Zuerst' : 'Später, einzeln'; return `<li>${tag ? `<span class="pill">${tag}</span>` : ''}<h3>${t.title}</h3><p class="small">${t.text}</p>${t.source ? `<p class="soft small">Quelle: ${link(SOURCES[t.source])}</p>` : ''}</li>`; }).join('')}</ol>`;
+}
+function extras() {
+  const s = sizes(), last = earlier().find(f => f.type === setup.type && f.grip === setup.grip), ok = st.checked && st.q.level !== 'bad' && st.a.stats.knee, now = { ...current(), stats: shrink() };
+  return F.card(`<div class="stack"><h2>Vorschläge</h2>${chips('goal', Object.entries(Log.GOALS), setup.goal, 'Was ist dir wichtig?')}<div id="bf_tips">${tips()}</div><p class="soft small">Ändere immer nur eine Sache und miss danach neu. Nur für die Sattelhöhe gibt es einen Bereich aus Studien. Zu Lenkerhöhe, Kurbellänge und Schuhplatten fand eine Übersicht über 47 Studien keine klaren Empfehlungen (${link(SOURCES.husband)}).</p></div>`)
+    + (ok && last ? F.card(`<div class="stack"><div><h2>Seit deiner letzten Messung</h2><p class="soft small">Vorher: ${Log.day(last.date)}</p></div>${Log.compareView(last, now)}</div>`) : '')
+    + F.card(`<div class="stack"><h2>Radmaße</h2>${Log.sizeList(s) || '<p class="soft small">Noch keine eingetragen. Mit Maßen siehst du später, was du verstellt hast.</p>'}${Log.legNote(s)}<button class="btn" data-bf="sizes">Radmaße eintragen oder ablesen</button></div>`)
+    + F.card(`<div class="stack"><h2>Messung speichern</h2>${!Log.db.data ? `<p class="soft small">${F.esc(Log.db.error || 'Lädt …')}</p>${Log.db.error ? '<button class="btn" data-bf="reload">Noch einmal laden</button>' : ''}` : !ok ? '<p class="soft small">Speichern geht erst mit geprüften Gelenkpunkten und ausreichender Messqualität, sonst wäre der Vergleich nichts wert.</p>' : st.saved && !st.stale ? '<p>Gespeichert.</p>' : `<label class="field">Notiz (freiwillig)<input id="bf_note" maxlength="200" autocomplete="off" placeholder="z. B. Sattel 5 mm höher"></label>${Log.consent()}<p class="error" role="alert"></p><button class="btn main" data-bf="savefit">${st.saved ? 'Geänderte Werte speichern' : 'Messwerte speichern'}</button>`}<button class="btn" data-bf="log">Frühere Messungen</button></div>`);
+}
+const extra = () => { const b = $('#bf_extra'); if (b) b.innerHTML = extras(); };
+const shrink = () => Object.fromEntries(Object.entries(st.a.stats).filter(([, s]) => s).map(([k, s]) => [k, { min: s.min, max: s.max, mean: s.mean, range: s.range, bottom: s.bottom, bottomSd: s.bottomSd, curve: s.curve.map(c => c.m) }]));
+// Schickt etwas an den Server. Beim ersten Mal braucht es das Häkchen.
+async function store(b, body, done) {
+  const say = t => { const e = $('.error'); if (e) { e.textContent = t; if (t) e.scrollIntoView({ block: 'nearest' }); } else F.toast(t); }; if (!Log.agreed() && !$('#bf_yes')?.checked) return say('Bitte setze zuerst das Häkchen, sonst darf die App nichts speichern.');
+  b.disabled = true; say(''); try { await Log.send({ consent: true, ...body }); done(); } catch (e) { b.disabled = false; say(e.message); }
+}
+const sure = (b, text) => { if (b.dataset.sure) return true; b.dataset.sure = 1; b.textContent = text; return false; };
+const number = id => { const t = $(id).value.trim().replace(',', '.'); return t === '' ? null : Number(t); };
 const SKETCH = '<svg class="setup" viewBox="0 0 330 112" role="img" aria-label="Von oben gesehen: Das Handy steht genau seitlich, etwa 3 Meter vom Rad entfernt."><path d="M70 28h180" stroke="currentColor" stroke-width="6" stroke-linecap="round"/><path d="M225 14v28" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M160 92L62 36M160 92l98-56" stroke="currentColor" stroke-width="1" stroke-dasharray="4 4"/><path d="M160 40v40" stroke="var(--accent)" stroke-width="2" marker-end="none"/><rect x="146" y="92" width="28" height="9" rx="3" fill="var(--accent)"/><text x="212" y="82">3 m, rechter Winkel</text><text x="184" y="104">Handy</text><text x="70" y="14">Rad von oben</text></svg>';
 const ratio = (c = { w: st.w, h: st.h }) => `style="aspect-ratio:${c.w}/${c.h};max-width:min(100%, calc(70vh * ${(c.w / c.h).toFixed(4)}))"`;
 const screen = overlay => `<div class="bf-view" id="bf_screen" ${ratio()}>${overlay || st.photo ? '<canvas id="bf_canvas"></canvas>' : ''}</div>`;
@@ -135,11 +187,13 @@ const to = (step, error = '') => { pause(); area = null; st.step = step; st.erro
 // ---------- Datei öffnen ----------
 async function change(e) {
   const t = e.target, k = t.name?.startsWith('bf_') ? t.name.slice(3) : '';
-  if (t.dataset.file && t.files[0]) { const f = t.files[0]; t.value = ''; return t.dataset.file === 'photo' ? openPhoto(f) : openVideo(f); }
-  if (k === 'len') st.len = +t.value; else if (k === 'speed') { st.speed = +t.value; st.video.playbackRate = st.speed; } else if (k === 'only') st.only = t.value === '1';
+  if (t.dataset.pick) { pick[t.dataset.pick] = t.value; draw(); return $(`[data-pick=${t.dataset.pick}]`).focus({ preventScroll: true }); }
+  if (t.dataset.file && t.files[0]) { const f = t.files[0]; t.value = ''; if (t.dataset.file === 'flex') return openFlex(f); return t.dataset.file === 'photo' ? openPhoto(f) : openVideo(f); }
+  if (k === 'len') st.len = +t.value; else if (k === 'speed') { st.speed = +t.value; st.video.playbackRate = st.speed; } else if (k === 'only') st.only = t.value === '1'; else if (k === 'every') { st.every = t.value === 'all'; paint(); }
   else if (k === 'joint') { st.joint = t.value; $('#bf_hint').innerHTML = hint(); paint(); } else if (k in setup) {
     setup[k] = t.value;
     if (k === 'bike') { const b = (F.S.data?.bikes || []).find(x => x.id === t.value), n = b?.name || ''; if (b) setup.type = /tri|zeitfahr|\btt\b|aero|plasma|speedmax|shiv|p[35]x?\b/i.test(n) ? 'tri' : b.kinds.includes('gravel') && !b.kinds.includes('road') || /gravel/i.test(n) ? 'gravel' : 'road'; }
+    if (k === 'goal' && st.step === 'result') $('#bf_tips').innerHTML = tips();
     if (k === 'bike' || k === 'type') { if (!GRIPS[setup.type][setup.grip]) setup.grip = Object.keys(GRIPS[setup.type])[0]; draw(); $(`[name=bf_${k}]:checked`)?.focus({ preventScroll: true }); }
   }
 }
@@ -175,6 +229,19 @@ async function openPhoto(file) {
     if (!f.left) throw new Error('Auf dem Foto ist kein Mensch zu erkennen. Du musst ganz und von der Seite im Bild sein.');
     st.near = M.direction(st.frames) === 1 ? 'right' : 'left'; compute(); to('edit');
   } catch (e) { if (me === run) { clear(); to('start', e.message); } }
+}
+
+// Foto für den Beweglichkeitstest: ohne KI, die drei Punkte setzt der Nutzer selbst.
+async function openFlex(file) {
+  clear(); const me = run;
+  try { const p = await createImageBitmap(file, { imageOrientation: 'from-image' }); if (me !== run) return p.close(); Object.assign(st, { photo: p, w: p.width, h: p.height, joint: 'hip', marks: { hip: [p.width * 0.35, p.height * 0.75], knee: [p.width * 0.4, p.height * 0.45], ankle: [p.width * 0.55, p.height * 0.25] } }); to('flex'); } catch { if (me === run) to('body', 'Dieses Foto kann der Browser nicht öffnen.'); }
+}
+// Innenwinkel des Knies und wie weit der Oberschenkel von der Senkrechten abweicht.
+const kea = () => { const { hip, knee, ankle } = st.marks; return { v: M.inner(hip, knee, ankle), tilt: Math.abs(Math.atan2(knee[0] - hip[0], hip[1] - knee[1]) * 180 / Math.PI) }; };
+// Erste Lage der Punkte am Rad, grob aus dem Fahrer geschätzt. Gerechnet wird erst, wenn alle gesetzt sind.
+function guess() {
+  const p = st.a.points[st.at], l = st.a.points.map(x => x.ankle).filter(Boolean), mid = i => l.reduce((s, x) => s + x[i], 0) / l.length, bb = [mid(0), mid(1)], hip = p.hip || [bb[0], bb[1] - st.h * 0.4], u = Math.hypot(hip[0] - bb[0], hip[1] - bb[1]), d = st.a.dir, at = (q, x, y) => inside([q[0] + d * x * u, q[1] + y * u]);
+  return { bb, rear: at(bb, -0.55, -0.02), front: at(bb, 0.75, -0.02), saddle: at(hip, 0, 0.12), nose: at(hip, 0.25, 0.13), bar: at(p.wrist || hip, 0, 0.04) };
 }
 
 // ---------- Messung ----------
@@ -219,7 +286,7 @@ async function analyse() {
   // Auf dem iPhone liefert ein Video erst Bilder, wenn es nach einem Tipp einmal kurz lief.
   try { await v.play(); v.pause(); } catch { /* geht oft auch ohne */ }
   if (me !== run) return;
-  Object.assign(st, { frames: [], all: {}, one: {}, checked: false, a: null, at: 0 }); st.step = 'work'; st.error = ''; draw(true);
+  Object.assign(st, { frames: [], all: {}, one: {}, checked: false, a: null, at: 0, marks: {}, placed: new Set(), k: null, saved: '' }); st.step = 'work'; st.error = ''; draw(true);
   try {
     navigator.wakeLock?.request('screen').then(l => { if (me === run) lock = l; else l.release(); }, () => {});
     await loadPose(me); if (me !== run) return;
@@ -245,13 +312,14 @@ async function analyse() {
     const enough = st.a.enough; if (enough) await seek(v, st.a.points[st.at].t + 0.004).catch(() => {}); if (me === run) to(enough ? 'edit' : 'result');
   } catch (e) { if (me === run) to('clip', e.message); } finally { lock?.release().catch(() => {}); }
 }
-function compute() { st.a = M.analyse(st.frames, { near: st.near, all: st.all, one: st.one }); st.q = M.quality(st.a, st.frames, st.info); }
+function compute() { st.a = M.analyse(st.frames, { near: st.near, all: st.all, one: st.one }); st.q = M.quality(st.a, st.frames, st.info); st.stale = true; }
 
 // ---------- Zeichnen ----------
-function bones(g, p, at, k, pick) {
+const LINE = '#5cc8ff', ANGLE = '#ff4fd8'; // Skelett hellblau, Winkel pink: hebt sich von Haut, dunkler Hose und hellem Hintergrund ab und ist keine Farbe der Bewertung
+function bones(g, p, at, k, pick, pairs = BONES, names = Object.keys(M.POINTS)) {
   g.lineCap = 'round'; g.lineJoin = 'round';
-  for (const [w, c] of [[4.5, 'rgba(0,0,0,.55)'], [2.2, '#5cc8ff']]) { g.lineWidth = w * k; g.strokeStyle = c; for (const [a, b] of BONES) if (p[a] && p[b]) { g.beginPath(); g.moveTo(...at(p[a])); g.lineTo(...at(p[b])); g.stroke(); } }
-  for (const n of Object.keys(M.POINTS)) if (p[n]) { const [x, y] = at(p[n]); g.beginPath(); g.arc(x, y, (n === pick ? 5 : 3) * k, 0, 7); g.fillStyle = n === pick ? '#ffb547' : '#fff'; g.fill(); g.lineWidth = k; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke(); }
+  for (const [w, c] of [[4.5, 'rgba(0,0,0,.55)'], [2.2, LINE]]) { g.lineWidth = w * k; g.strokeStyle = c; for (const [a, b] of pairs) if (p[a] && p[b]) { g.beginPath(); g.moveTo(...at(p[a])); g.lineTo(...at(p[b])); g.stroke(); } }
+  for (const n of names) if (p[n]) { const [x, y] = at(p[n]); g.beginPath(); g.arc(x, y, (n === pick ? 5 : 3) * k, 0, 7); g.fillStyle = n === pick ? '#ffb547' : '#fff'; g.fill(); g.lineWidth = k; g.strokeStyle = 'rgba(0,0,0,.7)'; g.stroke(); }
 }
 // Im Fenster zum Prüfen nur der Ausschnitt mit dem Fahrer, damit man die Punkte genau trifft.
 function crop() {
@@ -260,27 +328,36 @@ function crop() {
 }
 let area = null; // Ausschnitt beim Prüfen, bleibt während des Verschiebens gleich
 function paint() {
-  const c = $('#bf_canvas'); if (!c || !st.a || !['edit', 'result'].includes(st.step)) return;
+  const c = $('#bf_canvas'); if (!c || !(EDIT.includes(st.step) || st.a && st.step === 'result')) return;
   const box = c.getBoundingClientRect(), dpr = Math.min(3, devicePixelRatio || 1); if (!box.width) return;
   if (c.width !== Math.round(box.width * dpr)) { c.width = Math.round(box.width * dpr); c.height = Math.round(box.height * dpr); }
-  const g = c.getContext('2d'), p = { ...st.a.points[st.at] }, edit = st.step === 'edit', v = edit ? area ??= crop() : { x: 0, y: 0, w: st.w, h: st.h }, s = c.width / v.w, at = q => [(q[0] - v.x) * s, (q[1] - v.y) * s], src = st.photo || st.video;
+  const g = c.getContext('2d'), p = { ...pts() }, edit = EDIT.includes(st.step), v = edit ? area ??= st.step === 'edit' ? crop() : { x: 0, y: 0, w: st.w, h: st.h } : { x: 0, y: 0, w: st.w, h: st.h }, s = c.width / v.w, at = q => [(q[0] - v.x) * s, (q[1] - v.y) * s], src = st.photo || st.video;
   g.clearRect(0, 0, c.width, c.height); if (st.moving) p[st.joint] = st.moving.now;
   if (edit || st.photo) g.drawImage(src, v.x, v.y, v.w, v.h, 0, 0, c.width, c.height);
-  bones(g, p, at, dpr * 1.1, edit ? st.joint : null);
+  if (st.step === 'bike') bones(g, p, at, dpr * 1.1, st.joint, FRAME, Object.keys(SPOTS)); else if (st.step === 'flex') { bones(g, p, at, dpr * 1.1, st.joint, [['hip', 'knee'], ['knee', 'ankle']], Object.keys(LEG)); keaText(); } else bones(g, p, at, dpr * 1.1, edit ? st.joint : null);
   if (edit) { if (st.moving) loupe(g, c, src, p, dpr); return; }
-  arc(g, p, at, dpr);
+  arcs(g, p, at, dpr);
   const now = st.a.angles[st.at]; el.querySelectorAll('[data-now]').forEach(b => { b.textContent = deg(now[b.dataset.now]); });
   const r = $('[data-range=at]'); if (r && document.activeElement !== r) r.value = st.at; else if (r && st.playing) r.value = st.at;
   const line = (id, x) => { const l = $(id); if (l) l.setAttribute('d', x === null ? '' : `M${x.toFixed(1)} 8V${H - B}`); }, ph = st.a.phase[st.at], [a, b] = st.a.points.length > 1 ? span() : [0, 1];
   line('#bf_turn', ph === null || ph === undefined ? null : X0 + ((ph % 360) + 360) % 360 / 360 * (X1 - X0)); line('#bf_time', X0 + (p.t - a) / (b - a) * (X1 - X0));
 }
-function arc(g, p, at, dpr) {
-  const a = M.ANGLES[st.sel], v = st.a.angles[st.at][st.sel]; if (v === null) return;
-  const flat = a.needs.length === 2, m = at(p[flat ? a.needs[0] : a.needs[1]]), e1 = flat ? [m[0] + st.a.dir * 100, m[1]] : at(p[a.needs[0]]), e2 = at(p[a.needs[a.needs.length - 1]]), w = q => Math.atan2(q[1] - m[1], q[0] - m[0]);
-  let d = w(e2) - w(e1); d -= 2 * Math.PI * Math.round(d / (2 * Math.PI)); g.beginPath(); g.moveTo(...m); g.arc(...m, 26 * dpr, w(e1), w(e1) + d, d < 0); g.closePath(); g.fillStyle = 'rgba(255,181,71,.45)'; g.fill();
-  const mid = w(e1) + d / 2, t = `${a.label} ${deg(v)}`; g.font = `700 ${15 * dpr}px Inter, system-ui, sans-serif`; const tw = g.measureText(t).width, x = Math.max(6 * dpr, Math.min(g.canvas.width - tw - 6 * dpr, m[0] + Math.cos(mid) * 44 * dpr - (Math.cos(mid) < 0 ? tw : 0))), y = Math.max(20 * dpr, Math.min(g.canvas.height - 8 * dpr, m[1] + Math.sin(mid) * 44 * dpr));
-  g.fillStyle = 'rgba(0,0,0,.65)'; g.beginPath(); g.rect(x - 5 * dpr, y - 16 * dpr, tw + 10 * dpr, 22 * dpr); g.fill(); g.fillStyle = '#fff'; g.fillText(t, x, y);
+// Alle zuverlässigen Winkel als pinke Fläche mit Wert, der gewählte größer und mit Namen. Fuß und Sprunggelenk nur, wenn gewählt.
+function arcs(g, p, at, dpr) {
+  const now = st.a.angles[st.at], size = Math.max(14, Math.min(34, g.canvas.width / dpr * 0.05)) * dpr, used = [], keys = Object.keys(M.ANGLES).filter(k => now[k] !== null && (k === st.sel || st.every && !M.ANGLES[k].weak)).sort((a, b) => (a === st.sel) - (b === st.sel)), show = keys.map(k => {
+    const { needs } = M.ANGLES[k], flat = needs.length === 2, m = at(p[flat ? needs[0] : needs[1]]), e1 = flat ? [m[0] + st.a.dir * 100, m[1]] : at(p[needs[0]]), e2 = at(p[needs[needs.length - 1]]), w = q => Math.atan2(q[1] - m[1], q[0] - m[0]), from = w(e1), big = k === st.sel, r = size * (big ? 1.35 : 1) * (k === 'trunk' ? 1.6 : 1); let d = w(e2) - from; d -= 2 * Math.PI * Math.round(d / (2 * Math.PI));
+    g.beginPath(); g.moveTo(...m); g.arc(...m, r, from, from + d, d < 0); g.closePath(); g.fillStyle = big ? 'rgba(255,79,216,.5)' : 'rgba(255,79,216,.28)'; g.fill();
+    if (flat) { g.setLineDash([5 * dpr, 4 * dpr]); g.beginPath(); g.moveTo(...m); g.lineTo(m[0] + st.a.dir * r * 1.5, m[1]); g.lineWidth = 2 * dpr; g.strokeStyle = ANGLE; g.stroke(); g.setLineDash([]); }
+    for (const [l, c] of [[big ? 6 : 4.5, 'rgba(0,0,0,.6)'], [big ? 3.5 : 2.5, ANGLE]]) { g.beginPath(); g.arc(...m, r, from, from + d, d < 0); g.lineWidth = l * dpr; g.strokeStyle = c; g.stroke(); }
+    return { k, m, mid: from + d / 2, r, big };
+  });
+  for (const { k, m, mid, r, big } of show.reverse()) { // der gewählte bekommt zuerst Platz, die anderen weichen aus
+    const px = (big ? 15 : 12) * dpr, t = big ? `${M.ANGLES[k].label} ${deg(now[k])}` : deg(now[k]); g.font = `700 ${px}px Inter, system-ui, sans-serif`; const tw = g.measureText(t).width + 8 * dpr, th = px + 7 * dpr, c = Math.cos(mid), q = Math.sin(mid); let box;
+    for (let n = 0, far = r + 5 * dpr; n < 12; n++, far += 7 * dpr) { box = [Math.max(2, Math.min(g.canvas.width - tw - 2, m[0] + c * (far + tw / 2) - tw / 2)), Math.max(2, Math.min(g.canvas.height - th - 2, m[1] + q * (far + th / 2) - th / 2))]; if (!used.some(u => box[0] < u[0] + u[2] && u[0] < box[0] + tw && box[1] < u[1] + u[3] && u[1] < box[1] + th)) break; }
+    used.push([...box, tw, th]); g.fillStyle = 'rgba(0,0,0,.72)'; g.fillRect(...box, tw, th); g.fillStyle = big ? '#fff' : '#ff9be9'; g.fillText(t, box[0] + 4 * dpr, box[1] + th - 6 * dpr);
+  }
 }
+function keaText() { const b = $('#bf_kea'); if (b) b.textContent = st.placed.size === 3 ? `${Math.round(kea().v)}°` : '–'; }
 // Vergrößerung in der Ecke gegenüber, weil der Finger den Punkt verdeckt.
 function loupe(g, c, src, p, dpr) {
   const [x, y] = p[st.joint], r = 58 * dpr, s = c.width / area.w * 2.2, cx = (x - area.x) / area.w > 0.5 ? r + 8 * dpr : c.width - r - 8 * dpr, cy = r + 8 * dpr;
@@ -309,8 +386,8 @@ async function show(i) {
 // ---------- Gelenkpunkte korrigieren ----------
 const spot = e => { const b = $('#bf_canvas').getBoundingClientRect(); return [area.x + (e.clientX - b.left) / b.width * area.w, area.y + (e.clientY - b.top) / b.height * area.h, area.w / b.width]; };
 function grab(e) {
-  if (st.step !== 'edit' || e.target.id !== 'bf_canvas' || !e.isPrimary) return;
-  const [x, y, k] = spot(e), p = st.a.points[st.at], near = Object.keys(JOINTS).filter(n => p[n]).map(n => [n, Math.hypot(p[n][0] - x, p[n][1] - y)]).sort((a, b) => a[1] - b[1])[0];
+  if (!EDIT.includes(st.step) || e.target.id !== 'bf_canvas' || !e.isPrimary) return;
+  const [x, y, k] = spot(e), p = pts(), near = Object.keys(defs()).filter(n => p[n]).map(n => [n, Math.hypot(p[n][0] - x, p[n][1] - y)]).sort((a, b) => a[1] - b[1])[0];
   if (!near || near[1] > 40 * k) return;
   e.preventDefault(); e.target.setPointerCapture?.(e.pointerId); st.joint = near[0]; const r = $(`[name=bf_joint][value=${st.joint}]`); if (r) r.checked = true; $('#bf_hint').innerHTML = hint();
   st.moving = { from: [x, y], start: p[st.joint], now: p[st.joint] }; paint(); // der Punkt springt nicht unter den Finger, er folgt nur der Bewegung
@@ -318,21 +395,38 @@ function grab(e) {
 const inside = ([x, y]) => [Math.max(0, Math.min(st.w, x)), Math.max(0, Math.min(st.h, y))];
 function move(e) { const m = st?.moving; if (!m || !e.isPrimary) return; const [x, y] = spot(e); m.now = inside([m.start[0] + x - m.from[0], m.start[1] + y - m.from[1]]); paint(); }
 function drop(e) { const m = st?.moving; if (!m || !e.isPrimary) return; st.moving = null; if (m.now !== m.start) place(m.now); else paint(); }
-function nudge(dx, dy) { const p = st.a.points[st.at][st.joint], k = area.w / $('#bf_canvas').getBoundingClientRect().width; if (p) place(inside([p[0] + dx * k, p[1] + dy * k])); }
+function nudge(dx, dy) { const p = pts()[st.joint], k = area.w / $('#bf_canvas').getBoundingClientRect().width; if (p) place(inside([p[0] + dx * k, p[1] + dy * k])); }
 function place(to) {
+  if (st.step !== 'edit') { st.marks[st.joint] = to; st.placed.add(st.joint); st.k = st.step === 'bike' ? null : st.k; $('#bf_left').textContent = left(); $('.error').textContent = ''; return paint(); }
   const n = st.joint, b = st.a.points[st.at].base, o = !st.only && st.a.points.length > 1 && b[n] ? M.toLocal(b, n, [to[0] - b[n][0], to[1] - b[n][1]]) : null;
   if (o) { st.all[n] = o; if (st.one[st.at]) delete st.one[st.at][n]; } else (st.one[st.at] ??= {})[n] = to;
   compute(); paint();
 }
 
 const act = {
+  log: () => to('log'), body: () => { if (st.step === 'flex') clear(); to('body'); }, sizes: () => to('sizes'), back: () => to(st.a ? 'result' : 'start'),
+  async reload(b) { b.disabled = true; await Log.load(); if (st.step === 'result') extra(); else draw(); },
+  async marks() { pause(); if (!st.marks.bb) st.marks = guess(); st.joint = 'rear'; await seek(st.video, st.a.points[st.at].t + 0.004).catch(() => {}); to('bike'); },
+  calc() {
+    const say = t => { $('.error').textContent = t; }, base = number('#bf_base'); if (st.placed.size < Object.keys(SPOTS).length) return say(left());
+    if (!(base >= 800 && base <= 1400)) return say('Der Radstand liegt meist zwischen 950 und 1100 mm.'); const m = A.measure(st.marks, base); if (!m) return say('Die beiden Achsen liegen zu nah beieinander. Prüfe die Punkte.');
+    st.k = m.mmPerPixel; st.sizes = { ...sizes(), ...m.sizes }; to('sizes');
+  },
+  savesizes(b) { let s; try { s = Log.readSizes(el); } catch (e) { $('.error').textContent = e.message; return; } const done = () => { st.sizes = s; if (st.saved) st.stale = true; F.toast('Radmaße übernommen'); to(st.a ? 'result' : 'start'); }; return bikeOf() ? store(b, { action: 'bike', bike: setup.bike, sizes: s }, done) : done(); },
+  savefit(b) { const f = { ...current(), stats: shrink(), turns: st.a.turns.length, cadence: st.a.cadence, note: $('#bf_note').value }; delete f.checked; return store(b, { action: 'save', id: st.saved, fit: f }, () => { st.saved = Log.db.data.saved || ''; st.stale = false; extra(); F.toast('Messung gespeichert'); }); },
+  delfit(b) { if (sure(b, 'Wirklich löschen?')) return store(b, { action: 'delete', id: b.dataset.id }, () => { if (st.saved === b.dataset.id) st.saved = ''; draw(); F.toast('Gelöscht'); }); },
+  stopstore(b) { if (sure(b, 'Wirklich alles löschen?')) return store(b, { action: 'stop' }, () => { st.saved = ''; st.sizes = null; draw(); F.toast('Alles aus dem BikeFit Lab gelöscht'); }); },
+  saveflex(b) { if (st.placed.size < 3) { $('.error').textContent = left(); return; } const { v, tilt } = kea(); if (tilt > 10) { $('.error').textContent = `Der Oberschenkel steht ${Math.round(tilt)}° schräg. Für einen vergleichbaren Wert muss er senkrecht sein. Prüfe die Punkte oder mach ein neues Foto.`; return; } return store(b, { action: 'body', test: 'kea', value: Math.round(v) }, () => { clear(); to('body'); F.toast('Wert gespeichert'); }); },
+  savefloor(b) { const v = number('#bf_floor'); if (v === null || Number.isNaN(v)) { $('.error').textContent = 'Finger zum Boden: Bitte eine Zahl eintragen.'; $('.error').scrollIntoView({ block: 'center' }); return; } return store(b, { action: 'body', test: 'floor', value: v }, () => { to('body'); F.toast('Wert gespeichert'); }); },
+  saveleg(b) { const v = number('#bf_leg'); return store(b, { action: 'body', leg: v !== null && Number.isNaN(v) ? -1 : v }, () => { to('body'); F.toast('Beinlänge gespeichert'); }); },
+  deltest: b => store(b, { action: 'body', test: b.dataset.test, date: b.dataset.date, value: null }, () => { to('body'); F.toast('Gelöscht'); }),
   restart: () => { clear(); to('start'); }, analyse, stop: () => { run++; if (st.photo) { clear(); to('start'); } else to('clip'); },
   play() { if (st.playing) return pause(); const v = st.video, [a, b] = span(); st.playing = true; v.playbackRate = st.speed; if (v.currentTime < a || v.currentTime >= b - 0.05) v.currentTime = a; v.play().catch(() => { pause(); F.toast('Das Video lässt sich gerade nicht abspielen.'); }); const p = $('[data-bf=play]'); p.innerHTML = PAUSE; p.setAttribute('aria-label', 'Anhalten'); },
   prev: () => { pause(); return show(st.at - 1); }, next: () => { pause(); return show(st.at + 1); },
-  async edit() { pause(); area = null; const i = !st.checked && st.a.enough ? M.bottomFrame(st.a, st.frames) : -1; if (i >= 0) st.at = i; if (st.video) await seek(st.video, st.a.points[st.at].t + 0.004).catch(() => {}); to('edit'); },
+  async edit() { pause(); area = null; const i = !st.checked && st.a.enough ? M.bottomFrame(st.a, st.frames) : -1; if (i >= 0) st.at = i; st.joint = JOINTS[st.joint] ? st.joint : 'knee'; if (st.video) await seek(st.video, st.a.points[st.at].t + 0.004).catch(() => {}); to('edit'); },
   checked: () => { st.checked = true; to('result'); }, later: () => to('result'),
   undo: () => { st.all = {}; st.one = {}; compute(); paint(); F.toast('Wieder so, wie die KI sie gesetzt hat'); },
   nudge: b => nudge(...b.dataset.d.split(',').map(Number)),
   angle(b) { st.sel = b.dataset.k; el.querySelectorAll('[data-bf=angle]').forEach(x => x.setAttribute('aria-pressed', x === b)); angleCard(); paint(); },
-  side() { pause(); st.near = st.near === 'left' ? 'right' : 'left'; Object.assign(st, { all: {}, one: {}, checked: false }); compute(); st.at = Math.min(st.at, st.a.points.length - 1); draw(); F.toast(`Jetzt ${st.near === 'left' ? 'linke' : 'rechte'} Seite`); },
+  side() { pause(); st.near = st.near === 'left' ? 'right' : 'left'; Object.assign(st, { all: {}, one: {}, checked: false, saved: '' }); compute(); st.at = Math.min(st.at, st.a.points.length - 1); draw(); F.toast(`Jetzt ${st.near === 'left' ? 'linke' : 'rechte'} Seite`); },
 };

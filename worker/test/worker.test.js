@@ -988,4 +988,21 @@ await test('Übernahme aus TrainingPeaks', async () => {
   const p = (await s.get('/v1/progress?range=m&day=2024-01-15')).data; eq(p.sports.run.n, 1); eq(p.rest.kg, 75); eq(p.first, '2024-01-01');
   s.storage.map.set('d:2025-01-01', { date: '2025-01-01', hrv: 60 }); r = await s.post('/v1/import', { remove: true }); eq(r.data.days + r.data.acts, 0); assert.ok(s.storage.map.has('d:2025-01-01')); assert.ok(![...s.storage.map.keys()].some(k => /^[mn]:/.test(k)));
 });
+await test('BikeFit: nur nach Zustimmung, nur Zahlen, im Export, löschbar', async () => {
+  const s = setup(), post = b => s.post('/v1/bikefit', b), curve = Array(37).fill(100), stats = { knee: { min: 70, max: 145, mean: 110, range: 75, bottom: 143.26, bottomSd: 1, curve, fremd: 1 }, trunk: { min: 30, max: 34, mean: 32, range: 4, bottom: null, bottomSd: null, curve: [1] }, quatsch: { min: 1, max: 2 } };
+  const id = (await s.post('/v1/bikes', { name: 'Testrad', kinds: [] })).data.summary.bikes[0].id, fit = { bike: id, type: 'tri', grip: 'aero', effort: 'easy', goal: 'race', side: 'left', level: 'good', turns: 12, cadence: 88.123, stats, sizes: { saddle: 700.4, setback: -20 }, note: 'x'.repeat(300), video: 'geheim', points: [[1, 2]] };
+  assert.deepEqual((await s.get('/v1/bikefit')).data, { consent: null, bikes: {}, body: { leg: null, tests: {} }, fits: [] });
+  for (const b of [{ action: 'save', fit }, { action: 'body', leg: 90 }, { action: 'bike', bike: id, sizes: {} }]) eq((await post(b)).status, 400); assert.ok(![...s.storage.map.keys()].some(k => /^f:|^bikefit$/.test(k)));
+  let r = (await post({ consent: true, action: 'save', fit })).data; const f = r.fits[0]; eq(r.fits.length, 1); eq(r.saved, f.id); assert.ok(r.consent); eq(f.name, 'Testrad'); eq(f.stats.knee.bottom, 143.3); eq(f.stats.knee.curve.length, 37); eq(f.note.length, 200); assert.deepEqual(f.sizes, { saddle: 700, setback: -20 }); assert.deepEqual(Object.keys(f.stats), ['knee', 'trunk']); assert.doesNotMatch(JSON.stringify(r), /geheim|points|fremd/); assert.ok(!f.stats.trunk.curve);
+  r = (await post({ action: 'save', id: f.id, fit: { ...fit, note: '', turns: 13 } })).data; eq(r.fits.length, 1); eq(r.fits[0].turns, 13); eq(r.fits[0].note.length, 200);
+  for (const x of [{}, { ...fit, stats: {} }, { ...fit, turns: 1 }, { ...fit, sizes: { saddle: 5 } }]) eq((await post({ action: 'save', fit: x })).status, 400);
+  eq((await post({ action: 'bike', bike: 'weg', sizes: {} })).status, 400); r = (await post({ action: 'bike', bike: id, sizes: { saddle: 710, crank: 170 } })).data; assert.deepEqual(r.bikes[id], { saddle: 710, crank: 170 });
+  r = (await post({ action: 'body', leg: 92.5 })).data; r = (await post({ action: 'body', test: 'kea', value: 151 })).data; r = (await post({ action: 'body', test: 'floor', value: 3.5, date: '2026-03-01' })).data; eq(r.body.leg, 92.5); eq(Object.keys(r.body.tests).length, 2);
+  for (const b of [{ leg: 5 }, { test: 'kea', value: 5 }, { test: 'x', value: 5 }, { test: 'kea', value: 150, date: '2099-01-01' }, { test: '__proto__', value: 5 }]) eq((await post({ action: 'body', ...b })).status, 400);
+  r = (await post({ action: 'body', test: 'floor', value: null, date: '2026-03-01' })).data; eq(Object.keys(r.body.tests).length, 1); eq((await post({ action: 'quatsch' })).status, 400);
+  const e = (await s.get('/v1/export')).data; eq(e.bikefits.length, 1); eq(e.bikefit.body.leg, 92.5); assert.ok(!/bikefit|"f:|Beinl/.test((await s.get('/v1/summary')).text));
+  await s.post('/v1/bikes', { delete: id }); r = (await s.get('/v1/bikefit')).data; assert.deepEqual(r.bikes, {}); eq(r.fits[0].name, 'Testrad');
+  r = (await post({ action: 'stop' })).data; eq(r.consent, null); eq(r.fits.length, 0); assert.ok(![...s.storage.map.keys()].some(k => /^f:|^bikefit$/.test(k)));
+  await post({ consent: true, action: 'save', fit }); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
 console.log(`Server: ${ok} Prüfungen bestanden${process.exitCode ? ', es gibt FEHLER' : ''}`);
