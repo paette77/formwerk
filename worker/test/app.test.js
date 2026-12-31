@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { activity, fakeAI, fitZip, loop, PASSWORD, poolSwim, setup } from './helpers.js';
+import { activity, fakeAI, fakePhone, fitZip, loop, PASSWORD, poolSwim, setup } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import { EXERCISES } from '../../app/kraft/data.js';
 import { WEIGHTED } from '../../app/kraft/logic.js';
@@ -30,8 +30,8 @@ const [teil, teile] = (process.env.TEIL || '1/1').split('/').map(Number); let ab
 const mine = () => abschnitt++ % teile === teil - 1;
 const bad = (where, what) => { problems++; console.error(`FEHLER ${where}: ${what}`); };
 
-async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block', home = HOME } = {}) {
-  const ctx = await browser.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: width < 900 ? 2 : 1, hasTouch: width < 900, isMobile: width < 900, locale: 'de-DE', serviceWorkers });
+async function open(server, { width = 390, theme = 'dark', connected = true, last = null, serviceWorkers = 'block', home = HOME, from = browser } = {}) {
+  const ctx = await from.newContext({ viewport: { width, height: 844 }, deviceScaleFactor: width < 900 ? 2 : 1, hasTouch: width < 900, isMobile: width < 900, locale: 'de-DE', serviceWorkers });
   const page = await ctx.newPage(); page.setDefaultTimeout(8000); const net = { down: false, fail: null };
   page.errors = [];
   page.on('pageerror', e => page.errors.push(e.message));
@@ -120,7 +120,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
       if (k !== 'strength') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${k}-${r}`); }
       if (k === 'strength') await step(`${tag}: alle Muskeln`, async () => assert.equal(await page.locator('#main .item').count(), 11));
     }
-    if (tab === 'more') for (const k of ['areas', 'goals', 'strength', 'theme', 'server', 'calc']) { await more(page, k); await inspect(page, `${tag}-more-${k}`); await page.click('.head [data-more=""]'); await step(`${tag}: zurück aus ${k}`, async () => assert.equal(await page.locator('#find').count(), 1)); }
+    if (tab === 'more') for (const k of ['areas', 'goals', 'strength', 'push', 'theme', 'server', 'calc']) { await more(page, k); await inspect(page, `${tag}-more-${k}`); await page.click('.head [data-more=""]'); await step(`${tag}: zurück aus ${k}`, async () => assert.equal(await page.locator('#find').count(), 1)); }
   }
   await page.click('#tabs [data-tab=home]');
   await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .band').count(), 1); await has(page, /Bereich (bis )?\d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
@@ -940,12 +940,48 @@ for (const [width, theme] of [[320, 'dark'], [390, 'light'], [1280, 'dark']]) {
   await step(`${tag}: gelöscht`, async () => { await page.waitForTimeout(200); assert.equal(await page.locator('[data-tp=ask]').count(), 0); assert.ok(![...s.storage.map.keys()].some(k => /^[mn]:/.test(k))); });
   assert.deepEqual(page.errors, []); await page.context().close();
 }
+if (mine()) for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) { // Mitteilungen: Browserteil nachgebaut, Server echt
+  const s = await normal(), phone = await fakePhone(s), page = await open(s, { width, theme }), tag = `${width}-mitteilungen`;
+  await page.addInitScript(({ endpoint, keys }) => {
+    const w = window; w.fake = { permission: 'default', answer: 'granted', sub: null, asked: 0 };
+    const sub = { endpoint, toJSON: () => ({ endpoint, keys }), unsubscribe: async () => { w.fake.sub = null; return true; } };
+    const pushManager = { getSubscription: async () => w.fake.sub, subscribe: async o => { w.fake.opt = [o.userVisibleOnly, o.applicationServerKey.length]; return (w.fake.sub = sub); } }, reg = { pushManager };
+    Object.defineProperty(navigator, 'serviceWorker', { value: { ready: Promise.resolve(reg), getRegistration: async () => reg, register: async () => reg, addEventListener() {} } });
+    w.PushManager = function PushManager() {}; w.Notification = { get permission() { return w.fake.permission; }, requestPermission: async () => { w.fake.asked++; return (w.fake.permission = w.fake.answer); } };
+  }, { endpoint: phone.endpoint, keys: phone.keys });
+  await page.goto(HOME); await settle(page); await go(page, 'more'); await step(`${tag}: Zeile`, () => has(page, /Mitteilungen\s*Aus/)); await page.click('#main [data-more=push]'); await page.waitForSelector('#push');
+  await step(`${tag}: aus`, async () => { await has(page, /ausgeschaltet/); assert.equal(await page.evaluate(() => window.fake.asked), 0); assert.equal(await page.locator('[data-push]').count(), 0); }); await inspect(page, `${tag}-aus`);
+  await step(`${tag}: nichts vorausgewählt`, async () => assert.equal(await page.locator('#push input:checked').count(), 0)); await page.click('#push .btn.main'); await step(`${tag}: nichts gewählt`, async () => assert.match(await page.innerText('#push .error'), /mindestens eine/));
+  await page.check('#push [name=t_today]'); await page.fill('#push [name=at_today]', '06:30'); await step(`${tag}: Uhrzeit nur bei Auswahl`, async () => assert.equal(await page.locator('#push [name=at_check]:visible').count(), 0));
+  await page.click('#push .btn.main'); await page.waitForSelector('[data-push=test]'); await step(`${tag}: an`, async () => { await has(page, /eingeschaltet/); assert.deepEqual(await page.evaluate(() => window.fake.opt), [true, 65]); const [d] = [...s.storage.map].filter(([k]) => k.startsWith('q:')).map(([, v]) => v); assert.deepEqual([d.topics, d.times.today], [{ today: true, coach: false, check: false }, '06:30']); });
+  await page.click('[data-push=test]'); await step(`${tag}: Probe`, async () => { await page.waitForFunction(() => /Probe gesendet/.test(document.querySelector('#toast').textContent)); assert.equal(phone.got[0].title, 'Es klappt'); }); await inspect(page, `${tag}-an`);
+  await page.click('#main .head button'); await step(`${tag}: Zeile an`, () => has(page, /Mitteilungen\s*1 Gerät/)); await page.click('#main [data-more=push]'); await page.waitForSelector('[data-push=off]'); assert.equal(await page.isChecked('#push [name=t_coach]'), false);
+  await page.click('[data-push=off]'); await page.waitForSelector('[data-push=off]', { state: 'detached' }); await step(`${tag}: wieder aus`, async () => { assert.equal([...s.storage.map.keys()].some(k => k.startsWith('q:')), false); assert.equal(await page.evaluate(() => window.fake.sub), null); });
+  await page.evaluate(() => { window.fake.answer = 'denied'; }); await page.check('#push [name=t_coach]'); await page.click('#push .btn.main'); await step(`${tag}: gesperrt`, async () => { await page.waitForSelector('#push', { state: 'detached' }); await has(page, /gesperrt/); }); await inspect(page, `${tag}-gesperrt`);
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+if (mine()) { // Mitteilung kommt im echten Service Worker an, ein Tipp öffnet die passende Ansicht. Der einfache Testbrowser verbietet Mitteilungen, deshalb der vollständige.
+  const full = await chromium.launch({ channel: 'chromium' }), page = await open(await normal(), { serviceWorkers: 'allow', from: full }); await page.context().grantPermissions(['notifications'], { origin: new URL(HOME).origin }); await page.goto(HOME); await settle(page);
+  await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page);
+  const cdp = await page.context().newCDPSession(page); let id = null; cdp.on('ServiceWorker.workerRegistrationUpdated', e => { id ??= e.registrations.find(r => r.scopeURL === HOME)?.registrationId; }); await cdp.send('ServiceWorker.enable'); for (let i = 0; i < 40 && !id; i++) await page.waitForTimeout(50);
+  await step('Mitteilung kommt an', async () => {
+    await cdp.send('ServiceWorker.deliverPushMessage', { origin: new URL(HOME).origin, registrationId: id, data: JSON.stringify({ title: 'Dein Training heute', body: 'Dauerlauf', tag: 'today', go: 'cal' }) });
+    let l = []; for (let i = 0; i < 40 && !l.length; i++) { await page.waitForTimeout(50); l = await page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map(n => [n.title, n.body, n.data.go])); }
+    assert.deepEqual(l, [['Dein Training heute', 'Dauerlauf', 'cal']]);
+  });
+  await step('Tipp öffnet den Kalender', async () => {
+    const sw = page.context().serviceWorkers()[0]; await sw.evaluate(async () => { const [n] = await self.registration.getNotifications(); const e = new NotificationEvent('notificationclick', { notification: n }); self.dispatchEvent(e); });
+    await page.waitForFunction(() => document.querySelector('#tabs [data-tab=cal]')?.getAttribute('aria-current') === 'page');
+  });
+  await page.goto(HOME + '?go=cal'); await settle(page); await step('Start über eine Mitteilung', async () => { assert.equal(await page.locator('#tabs [data-tab=cal][aria-current=page]').count(), 1); assert.equal(page.url(), HOME); assert.deepEqual(page.errors, []); });
+  await full.close();
+}
 if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen nie im Cache
   const page = await open(await normal(), { serviceWorkers: 'allow' }); await page.goto(HOME); await settle(page);
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 96); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 97); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -981,7 +1017,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 96); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 97); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');

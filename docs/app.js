@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.36.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.37.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -43,6 +43,7 @@ const PAST_OLD = { late: ['', 'spät schwer gegessen'], caffeine: ['', 'Koffein 
 const { nap: _nap, boots: _boots, ...MAYBE } = PASTS; // kommt als Erklärung für eine schlechte Erholung infrage
 const pastDay = (c, from) => Object.entries(from).filter(([k]) => (k === 'alc' ? c?.alc : c?.yesterday?.includes(k))).map(([, v]) => v[1]);
 const ICON = {
+  bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4"/>',
   cal: '<path d="M5 6h14a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM4 11h16M8 3v5M16 3v5"/>',
   home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>', chart: '<path d="M4 20V11M10 20V4M16 20v-7M21 20H3"/>',
   moon: '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.500 10.500z"/>', more: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -156,6 +157,16 @@ async function loadRacePlan() {
   R.watch();
   return R;
 }
+// Mitteilungen (push.js), lädt erst beim ersten Öffnen der Seite.
+let P = null;
+async function loadPush() {
+  if (P) return P;
+  try { const m = await import('./push.js'); if (!P) { m.init({ S, $, ERR, esc, api, card, toast, submit, forms, render: () => render() }); P = m; } return P; } catch { throw new Error('Die Mitteilungen lassen sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+// Beim Abmelden gilt die Adresse für Mitteilungen auf diesem Gerät nicht mehr.
+async function endPush() { P?.reset(); try { await (await (await navigator.serviceWorker?.getRegistration())?.pushManager?.getSubscription())?.unsubscribe(); } catch { /* der Server räumt sie selbst auf */ } }
+// Tipp auf eine Mitteilung: zur passenden Ansicht.
+function goTo(tab) { if (!['home', 'cal'].includes(tab) || !signedIn()) return; S.tab = tab; S.more = null; closeSheet(); render(); scrollTo(0, 0); }
 // Übernahme aus TrainingPeaks (tpimport.js), lädt erst beim ersten Öffnen.
 let T = null;
 async function loadImport() {
@@ -1168,6 +1179,7 @@ async function movePlan(id, date) {
 const themeName = () => ({ dark: 'Dunkel', light: 'Hell', auto: 'Automatisch' }[mem.get('theme') || 'dark']);
 const MORE = {
   areas: { title: 'Trainingsbereiche', view: () => (Z ? Z.view() : card('<p class="soft">Trainingsbereiche laden …</p>', 'wide')) },
+  push: { title: 'Mitteilungen', view: () => (P ? P.view() : card('<p class="soft">Mitteilungen laden …</p>', 'wide')) },
   goals: { title: 'Wochenziele', view() {
     const g = S.data.settings, step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
     return card(`<div class="stack">${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`);
@@ -1187,6 +1199,7 @@ function openMore(key) {
   if (key) moreAt = scrollY;
   const from = S.more; S.more = key || null; render(); scrollTo(0, key ? 0 : moreAt);
   (key ? $('#main .head button') : $(`#main [data-more="${from}"]`))?.focus({ preventScroll: true });
+  if (key === 'push') loadPush().then(m => { m.reset(); render(); }, e => toast(e.message));
   if (key === 'areas' && !Z) loadAreas().then(render, e => toast(e.message));
 }
 function moreList() {
@@ -1214,6 +1227,7 @@ function moreList() {
       row('user', 'Kraft und Körper', 'data-profile="body"', { sub: b ? join([STRENGTH[b.strength], b.gear, b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`]) : '', words: 'größe alter geburtsjahr geräte' }),
     ], 'Alles ist freiwillig. Aus deinem Profil gehen nur Trainingszeiten und Krafterfahrung an die KI, und nur für einen KI-Plan.') : '')
     + group('App', [
+      st.push !== undefined && row('bell', 'Mitteilungen', 'data-more="push"', { value: st.push ? (st.push === 1 ? '1 Gerät' : `${num(st.push)} Geräte`) : 'Aus', words: 'push benachrichtigung erinnerung nachricht' }),
       row('half', 'Darstellung', 'data-more="theme"', { value: themeName(), words: 'dunkel hell design' }),
       row('link', 'Garmin und Server', 'data-more="server"', { value: st.lastOk ? stamp(st.lastOk) : '', words: 'verbindung uhr neu laden geräte abmelden aufzeichnungen' }),
       row('info', 'So wird gerechnet', 'data-more="calc"', { words: 'hilfe erklärung erholung belastung quellen studien' }),
@@ -1534,7 +1548,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { endPush(); L?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1557,8 +1571,9 @@ const PRIVACY = `<div class="text">
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung oder zu hoher Belastung eine leichtere Einheit vorzuschlagen. Dafür rechnet er jeden Tag eine persönliche Belastungsgrenze aus, sie wird nicht gespeichert. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf, deinen Fortschritt über Wochen, Monate und Jahre und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingskonzept, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster weitere Infos zum Krafttraining, zum Beispiel Wünsche oder Beschwerden, und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, keine eigenen Trainingsbereiche, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Beim Plan bis zum Rennen tippst du einmal auf „Plan erstellen“. Dein Server schickt dann für jede Woche bis zum Rennen eine Anfrage mit denselben Angaben, auch wenn die App geschlossen ist. Dazu kommt, was die KI für die Wochen davor geplant hat (Sportart, Titel, Dauer). Schreibst du dort weitere Infos zum Krafttraining und stimmst zu, geht dein Text für jede Woche in einer zweiten Anfrage mit, wie beim Wochenplan. Dein Server löscht ihn, sobald alle Wochen geplant sind, du den Plan übernimmst oder verwirfst, spätestens am Renntag. Du kannst den Plan jederzeit anhalten. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist, ein Plan bis zum Rennen längstens bis zum Renntag. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
+  <h3>Mitteilungen</h3><p>Nur wenn du sie auf einem Gerät einschaltest. Rechtsgrundlage ist deine Einwilligung, du kannst sie dort jederzeit wieder ausschalten. Dein Server speichert dafür je Gerät die Adresse beim Mitteilungsdienst mit zwei Schlüsseln, deine Auswahl, die Uhrzeiten, wann du es eingeschaltet hast und den Tag der letzten Mitteilung. Verschickt wird über den Dienst deines Geräts: Apple, Google, Mozilla oder Microsoft, alle mit Sitz in den USA. Der Text ist verschlüsselt, nur dein Gerät kann ihn lesen. Der Dienst sieht, dass und wann eine Mitteilung kommt, von welchem Server und an welches Gerät. Im Text stehen Name und Dauer deiner heutigen Einheiten, dass der Morgen-Check offen ist oder was der KI-Coach macht, nie Gesundheitswerte. Er erscheint auch auf dem Sperrbildschirm. Beim Abmelden dieses Geräts wird die Adresse gelöscht.</p>
   <h3>Bild teilen</h3><p>Das Bild einer Einheit und ein Foto dafür verarbeitet nur dein Gerät, sie werden nicht hochgeladen und nicht gespeichert. Erst wenn du es teilst, bekommt die gewählte App das Bild, zum Beispiel Instagram (Meta). Dort gelten deren Regeln. Puls und Kalorien sind anfangs nicht auf dem Bild, Start, Ziel und private Orte fehlen so wie in deiner Strecke.</p>
-  <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan. Sonst bekommt niemand etwas.</p>
+  <h3>Wer etwas sieht</h3><p>${OWN ? 'Cloudflare betreibt den Server und liefert die App aus. Cloudflare sieht beim Aufruf technisch bedingt deine IP-Adresse und sitzt in den USA.' : 'Cloudflare betreibt den Server, GitHub liefert die App aus. Beide sehen beim Aufruf technisch bedingt deine IP-Adresse. Beide Firmen sitzen in den USA.'} Anfragen können kurz über Server außerhalb der EU laufen, auch wenn die Datenbank in der EU liegt. Garmin sieht, dass deine Daten abgerufen werden. Anthropic bekommt nur die oben genannten Angaben zum KI-Plan, der Mitteilungsdienst nur das unter „Mitteilungen“ Genannte. Sonst bekommt niemand etwas.</p>
   <h3>Wie lange</h3><p>Bis du löschst, auch die Trainingsbibliothek. Krafteinheiten, Ergebnisse der Athletik-Tests, geplante Einheiten, Wochenziele und deine Angaben zu Anstrengung, Befinden und gefahrenem Rad werden nach 400 Tagen von selbst gelöscht, Verläufe und Strecken nach etwa vier Monaten. Anstrengung und Befinden von Garmin bleiben, bis du alles löschst. Eine Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr. Nach „Alles löschen“ kann Cloudflare technische Sicherungen noch bis zu 30 Tage aufbewahren.</p>
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Die App stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
@@ -1660,7 +1675,7 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
   planown: async b => { const p = findPlan(b.dataset.id); if (p && await submit(b, b.closest('.box').querySelector('.error'), () => savePlan({ ...p, steps: null }, 'Übernommen'))) { const q = findPlan(p.id); if (q) unitSheet(q); } },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken und private Orte.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken, private Orte und Mitteilungen.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => OWN ? openSheet('Abmelden?', `<p>Die Anmeldung und alle Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}${ERR}<button class="btn main" data-act="logout">Abmelden</button><button class="btn" data-act="close">Abbrechen</button>`) : openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}<button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
@@ -1750,4 +1765,6 @@ loadAreas().then(render, () => { /* neuer Versuch beim Öffnen der Seite */ });
 loadKraft().then(render, () => { /* neuer Versuch beim nächsten Tippen */ });
 render();
 if (signedIn()) load();
+const wish = new URLSearchParams(location.search).get('go'); if (wish) { history.replaceState(null, '', location.pathname); goTo(wish); }
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) goTo(e.data.go); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Modus geht es auch */ });

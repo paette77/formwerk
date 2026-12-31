@@ -105,6 +105,15 @@ Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent 
 
 Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 
+## Mitteilungen (freiwillig, ab Version 1.37)
+
+1. Auf dem iPhone muss die App auf dem Home-Bildschirm liegen (Schritt 7), mindestens mit iOS 16.4. Öffne sie über das Symbol.
+2. Tippe auf **Mehr**, dann **Mitteilungen**, und wähle aus, was du möchtest.
+3. Tippe auf **Zustimmen und einschalten** und erlaube die Mitteilungen.
+4. Mit **Probe senden** siehst du gleich, ob es klappt.
+
+Das gilt je Gerät. Nach dem Abmelden schaltest du sie neu ein.
+
 ## Datenschutz
 
 - **Mitnehmen:** „Mehr“, dann „Daten exportieren“. Die Datei enthält Gesundheitsdaten, bewahre sie sicher auf.

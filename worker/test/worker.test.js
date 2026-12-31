@@ -1,7 +1,8 @@
 // Start: node test/worker.test.js  –  nachgebauter Speicher, nachgebautes Garmin.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { fitZip, poolSwim, loop, PASSWORD, activity, setup, fakeAI } from './helpers.js';
+import * as Push from '../src/push.js';
+import { fakePhone, fitZip, poolSwim, loop, PASSWORD, activity, setup, fakeAI } from './helpers.js';
 import { addDays, localToUtc } from '../src/model.js';
 import * as N from '../src/normalize.js';
 import { chunks } from '../src/garmin.js';
@@ -784,6 +785,53 @@ await test('Wettkampf: Laufen, Rennrad, Gravel', async () => {
   const s = setup(), post = async b => (await s.post('/v1/race', { name: 'X', date: addDays(T, 60), ...b })), first = r => r.data.summary.season.races[0];
   let x = first(await post({ type: 'gravel_long', km: 160, goal: { total: 21600 } })); assert.deepEqual([x.peak, x.km, x.pace.ride.kmh, x.pace.run], [11, 160, 26.7, null]);
   x = first(await post({ id: x.id, type: 'gravel_long' })); eq(x.km, 160); x = first(await post({ id: x.id, type: 'run_half', goal: { total: 6330 } })); eq(x.km, undefined); eq(x.pace.run.perKm, 300); eq((await post({ type: 'run_other', km: 5000 })).status, 400);
+});
+await test('Mitteilungen: Verschlüsselung wie im Beispiel von RFC 8291, Absender', async () => {
+  const pub = 'BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8', raw = Push.unb64(pub), jwk = { kty: 'EC', crv: 'P-256', x: Push.b64(raw.slice(1, 33)), y: Push.b64(raw.slice(33)), d: 'yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw' }, EC = { name: 'ECDH', namedCurve: 'P-256' };
+  const pair = { publicKey: await crypto.subtle.importKey('raw', raw, EC, true, []), privateKey: await crypto.subtle.importKey('jwk', jwk, EC, false, ['deriveBits']) };
+  const out = await Push.encrypt({ p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' }, 'When I grow up, I want to be a watermelon', { salt: Push.unb64('DGv6ra1nlYgDCS1FRnbzlw'), pair });
+  eq(Push.b64(out), 'DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN');
+  const keys = await Push.newKeys(), h = await Push.sender(keys, 'https://web.push.apple.com/abc', 'https://app.test', 1e12), [, t, k] = /^vapid t=([^,]+), k=(.+)$/.exec(h), [a, b, sig] = t.split('.'); eq(k, keys.pub);
+  assert.deepEqual(JSON.parse(Buffer.from(b, 'base64url')), { aud: 'https://web.push.apple.com', exp: 1e9 + 43200, sub: 'https://app.test' });
+  const key = await crypto.subtle.importKey('raw', Push.unb64(k), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']); eq(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, Push.unb64(sig), new TextEncoder().encode(`${a}.${b}`)), true);
+});
+await test('Mitteilungen: anmelden, Uhrzeit, einmal am Tag, Fehler, abschalten', async () => {
+  const s = setup({ iso: '2026-03-10T05:00:00Z' }), p = await fakePhone(s), go = (action, more = {}) => s.post('/v1/push', { action, endpoint: p.endpoint, ...more }); // 6:00 Uhr
+  const all = { topics: { today: true, check: true, coach: true }, times: { today: '07:00', check: '08:00' } }, on = (more = {}) => go('save', { keys: p.keys, ...all, ...more });
+  let r = await go('state'); eq(r.data.device, null); eq(Push.unb64(r.data.key).length, 65); eq((await go('state')).data.key, r.data.key); eq((await go('test')).status, 400);
+  for (const bad of [{ endpoint: 'https://boese.test/x' }, { endpoint: 'http://web.push.apple.com/x' }, { endpoint: 'https://fcm.googleapis.com.boese.test/x' }, { endpoint: 'https://fcm.googleapis.com:8443/x' }, { endpoint: 5 }, { keys: { p256dh: 'x', auth: 'y' } }, { keys: null }, { keys: { ...p.keys, p256dh: Push.b64(new Uint8Array(65).fill(4)) } }, { topics: {} }, { times: { today: '25:00', check: '08:00' } }, { times: null }]) eq((await on(bad)).status, 400, JSON.stringify(bad));
+  eq((await s.get('/v1/summary')).data.status.push, 0); r = await on(); eq(r.status, 200); eq((await s.get('/v1/summary')).data.status.push, 1); assert.deepEqual((await go('state')).data.device, all);
+  eq((await go('test')).status, 200); eq(p.got[0].title, 'Es klappt'); const c = p.calls[0]; assert.match(c.headers.Authorization, /^vapid t=/); eq(c.headers['Content-Encoding'], 'aes128gcm'); eq(c.redirect, 'manual'); p.got.length = 0;
+  await s.post('/v1/plan', { date: T, sport: 'run', name: 'Dauerlauf', note: 'GEHEIM', dur: 2700 }); await s.post('/v1/plan', { date: T, sport: 'strength', name: '', dur: 0 }); await s.post('/v1/plan', { date: addDays(T, 1), sport: 'run', name: 'Morgen', dur: 2700 });
+  await s.pushCron(); eq(p.got.length, 0); s.later(60); p.status = 500; await s.pushCron(); eq(p.got.length, 0); // Dienst gestört: beim nächsten Mal noch einmal
+  p.status = 201; s.later(5); await s.pushCron(); await s.pushCron(); eq(p.got.length, 1); eq(p.got[0].body, 'Dauerlauf, 45 Minuten\nKrafttraining'); assert.doesNotMatch(JSON.stringify(p.got), /GEHEIM/);
+  s.later(55); await s.pushCron(); eq(p.got.length, 2); assert.match(p.got[1].body, /Morgen-Check/); s.later(5); await s.pushCron(); eq(p.got.length, 2);
+  // Am nächsten Tag: Check schon ausgefüllt, danach ein freier Tag und ein Wettkampf.
+  s.later(24 * 60 - 65); await s.pushCron(); eq(p.got.length, 3); assert.match(p.got[2].body, /^Morgen/); await s.post('/v1/checkin', { feel: 2 }); s.later(60); await s.pushCron(); eq(p.got.length, 3);
+  s.later(23 * 60); await s.pushCron(); eq(p.got.length, 3); await s.post('/v1/race', { name: 'Geheimlauf', date: addDays(T, 3), type: 'sprint', prio: 'C' }); s.later(24 * 60); await s.pushCron(); eq(p.got[3].title, 'Heute ist Wettkampftag'); assert.doesNotMatch(JSON.stringify(p.got), /Geheimlauf/);
+  // Uhrzeit ändern: spätere gilt noch heute, frühere erst morgen. Nur gewählte Arten.
+  await on({ topics: { check: true }, times: { today: '05:00', check: '09:00' } }); s.later(120); await s.pushCron(); eq(p.got.length, 5); await on({ times: { today: '06:55', check: '09:00' } }); await s.pushCron(); eq(p.got.length, 5);
+  // Export ohne Zugänge
+  const x = await s.get('/v1/export'); assert.deepEqual(Object.keys(x.data.pushDevices[0]).sort(), ['created', 'sent', 'service', 'times', 'topics']); assert.ok(!x.text.includes('geraet-1') && !x.text.includes(p.keys.auth) && !x.text.includes(s.storage.map.get('push').jwk.d));
+  p.status = 410; eq((await go('test')).status, 410); eq((await go('state')).data.device, null); p.status = 201; // auf dem Gerät abgeschaltet
+  await on(); eq((await go('off')).status, 200); eq((await s.get('/v1/summary')).data.status.push, 0);
+  await on(); s.env.APP_PASSWORD = 'neu'; const n = p.calls.length; await s.store.notify(Push.coachText('x')); eq(p.calls.length, n); s.env.APP_PASSWORD = PASSWORD; eq((await go('state')).data.device, null); // neues Passwort: Gerät ist abgemeldet
+  await on(); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
+});
+await test('Mitteilungen: enden mit der Anmeldung, höchstens zehn Geräte', async () => {
+  const s = setup(), b = browser(s), p = await fakePhone(s), all = { topics: { coach: true }, times: { today: '07:00', check: '08:00' } }, n = () => [...s.storage.map.keys()].filter(k => k.startsWith('q:')).length, on = () => b.call('POST', '/v1/push', { action: 'save', endpoint: p.endpoint, keys: p.keys, ...all });
+  await b.login(); eq((await on()).status, 200); await s.store.notify(Push.coachText('x')); eq(p.got.length, 1); await b.call('POST', '/v1/logout', {}); eq(n(), 0);
+  await b.login(); await on(); s.later(61 * 1440); await s.store.notify(Push.coachText('x')); eq(p.got.length, 1); eq(n(), 0); await b.login(); await on(); await b.call('POST', '/v1/logout-all', {}); eq(n(), 0);
+  for (let i = 0; i < 11; i++) eq((await s.post('/v1/push', { action: 'save', endpoint: 'https://fcm.googleapis.com/' + i, keys: p.keys, ...all })).status, i < 10 ? 200 : 400);
+});
+await test('Mitteilungen des KI-Coachs: fertig und angehalten, nicht beim Anhalten von Hand', async () => {
+  const s = setup(), ai = fakeAI(s), p = await fakePhone(s), go = b => s.post('/v1/ai-race', b); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });
+  await s.post('/v1/push', { action: 'save', endpoint: p.endpoint, keys: p.keys, topics: { coach: true }, times: { today: '07:00', check: '08:00' } });
+  const race = (await s.post('/v1/race', { name: 'Geheimlauf', date: addDays(T, 13), type: 'sprint', prio: 'A' })).data.summary.season.races[0].id;
+  await go({ action: 'start', race }); await go({ action: 'stop' }); eq(p.got.length, 0); await go({ action: 'go' }); await s.alarm(); eq(p.got.length, 0); await s.alarm(); await s.alarm(); assert.deepEqual(p.got.map(m => m.body), ['Dein Plan bis zum Rennen ist fertig.']);
+  await go({ action: 'discard' }); await go({ action: 'start', race }); ai.status = 401; await s.alarm(); assert.deepEqual([p.got.length, p.got[1].body], [2, 'Der Plan bis zum Rennen ist angehalten.']); await go({ action: 'discard' }); ai.status = 200;
+  p.status = 500; await go({ action: 'start', race }); for (let i = 0; i < 3; i++) await s.alarm(); eq((await s.get('/v1/ai-race')).data.plan.state, 'ready'); p.status = 201; await go({ action: 'discard' }); // gestörter Dienst stört den Plan nicht
+  await s.post('/v1/ai-draft', { monday: '2026-03-09', hours: 6, async: true }); for (let i = 0; i < 50 && p.got.length < 3; i++) await new Promise(r => setTimeout(r, 10)); eq(p.got[2].body, 'Dein Wochenplan ist fertig.');
 });
 await test('KI-Kosten und Grenze', async () => {
   const s = setup(), ai = fakeAI(s), monday = '2026-03-09', cost = async () => (await s.get('/v1/summary')).data.status.ai, draft = () => s.post('/v1/ai-draft', { monday, hours: 6 });

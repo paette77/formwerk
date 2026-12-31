@@ -16,5 +16,6 @@
   // GARMIN_API_KEY und APP_PASSWORD gehören NICHT hierher, sondern als Secret ins Cloudflare-Dashboard.
   "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
-  "triggers": { "crons": ["40 4,5 * * *"] }
+  // Morgens Garmin abrufen. Alle fünf Minuten nachsehen, ob eine Mitteilung fällig ist (PUSH_CRON in src/index.js).
+  "triggers": { "crons": ["40 4,5 * * *", "*/5 * * * *"] }
 }

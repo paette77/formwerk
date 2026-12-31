@@ -142,7 +142,23 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
     return { status: res.status, headers: res.headers, text, data };
   };
   const send = request => worker.fetch(request, e); // ganze Anfrage, z. B. mit Cookie statt Passwort
-  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), later: min => { clock.now += min * 60000; } };
+  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), pushCron: () => worker.scheduled({ cron: '*/5 * * * *' }, e), later: min => { clock.now += min * 60000; } };
+}
+
+// Nachgebautes Gerät für Mitteilungen: eigene Schlüssel, liest wie ein echtes. box.got sind die gelesenen Nachrichten, box.status die Antwort des Dienstes.
+export async function fakePhone(s, host = 'web.push.apple.com', name = 'geraet-1') {
+  const { subtle } = crypto, b = x => Buffer.from(x).toString('base64url'), pair = await subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']), auth = crypto.getRandomValues(new Uint8Array(16)), pub = Buffer.from(await subtle.exportKey('raw', pair.publicKey));
+  const box = { got: [], calls: [], status: 201, endpoint: `https://${host}/${name}`, keys: { p256dh: b(pub), auth: b(auth) } }, before = s.store.http, T = t => Buffer.from(t);
+  const kdf = async (key, salt, info, n) => Buffer.from(await subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, await subtle.importKey('raw', key, 'HKDF', false, ['deriveBits']), n * 8));
+  s.store.http = async (url, init) => {
+    if (url !== box.endpoint) return before(url, init);
+    box.calls.push(init); if (box.status > 299) return new Response('x', { status: box.status });
+    const m = Buffer.from(init.body), salt = m.subarray(0, 16), theirs = m.subarray(21, 86);
+    const shared = Buffer.from(await subtle.deriveBits({ name: 'ECDH', public: await subtle.importKey('raw', theirs, { name: 'ECDH', namedCurve: 'P-256' }, false, []) }, pair.privateKey, 256)), ikm = await kdf(shared, auth, Buffer.concat([T('WebPush: info\0'), pub, theirs]), 32);
+    const key = await subtle.importKey('raw', await kdf(ikm, salt, T('Content-Encoding: aes128gcm\0'), 16), 'AES-GCM', false, ['decrypt']), open = Buffer.from(await subtle.decrypt({ name: 'AES-GCM', iv: await kdf(ikm, salt, T('Content-Encoding: nonce\0'), 12) }, key, m.subarray(86)));
+    box.got.push(JSON.parse(open.subarray(0, -1))); return new Response(null, { status: 201 });
+  };
+  return box;
 }
 
 // Nachgebaute KI: merkt sich die Anfragen und plant an den ersten beiden erlaubten Tagen. Antwortet in kleinen Stücken wie die echte.

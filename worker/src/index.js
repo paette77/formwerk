@@ -18,9 +18,10 @@ import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } from './raceplan.js';
+import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.36.0';
+const VERSION = '1.37.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -34,6 +35,7 @@ const holdsUp = e => ['key', 'rate'].includes(e.kind) || (e.kind === 'other' && 
 const AI_PER_DAY = 10; // Kostenbremse
 const PLAN_TRIES = 3, PLAN_WAIT = 2 * MIN; // KI-Plan bis zum Rennen: Versuche je Woche und Pause dazwischen
 const DAY = 1440 * MIN;
+const PUSH_CRON = '*/5 * * * *'; // genau wie in wrangler.jsonc
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
 const WRONG_MAX = 10, WRONG_WINDOW = 60 * MIN, LOCK = 15 * MIN; // Sperre nach zehn verschiedenen falschen Passwörtern
 
@@ -75,7 +77,7 @@ export default {
     return out;
   },
   async scheduled(event, env) {
-    await (await storeOf(env).fetch(new Request('https://intern/cron', { method: 'POST' }))).text();
+    await (await storeOf(env).fetch(new Request(`https://intern/${event?.cron === PUSH_CRON ? 'cron-push' : 'cron'}`, { method: 'POST' }))).text();
   },
 };
 
@@ -215,6 +217,7 @@ export class Store {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/cron') { await this.refresh('cron'); await this.filesSoon(); return json({ ok: true }); }
+      if (url.pathname === '/cron-push') { await this.pushDue(); return json({ ok: true }); }
       if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request, url);
       const access = await this.access(request, url);
       if (access.denied) return access.denied;
@@ -297,8 +300,8 @@ export class Store {
   loggedOut() { const res = json({ ok: true }); res.headers.append('Set-Cookie', setCookie('', 0)); return res; }
 
   routes = {
-    'POST /v1/logout': async (q, b, key) => { if (key) await this.db.delete(key); return this.loggedOut(); },
-    'POST /v1/logout-all': async () => { await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k)); return this.loggedOut(); },
+    'POST /v1/logout': async (q, b, key) => { if (key) { await this.db.delete(key); await this.dropDevices(d => d.login === key); } return this.loggedOut(); },
+    'POST /v1/logout-all': async () => { await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k)); await this.dropDevices(() => true); return this.loggedOut(); },
     'GET /v1/ping': async () => {
       const m = await this.meta();
       return json({ ok: true, app: 'formwerk', version: VERSION, garminKey: !!this.env.GARMIN_API_KEY, lastOk: m.lastOk || null, error: m.error || null, paused: !!m.paused, region: this.region });
@@ -371,6 +374,7 @@ export class Store {
     'POST /v1/ai-clear': () => this.aiClear(),
     'GET /v1/ai-race': async () => json({ plan: await this.racePlanView() }),
     'POST /v1/ai-race': (q, b) => this.racePlanDo(b),
+    'POST /v1/push': (q, b, key) => this.pushDo(b, key),
     'POST /v1/exercise': (q, b) => this.dropExercise(b),
     'POST /v1/plan-swap': (q, b) => this.swapExercise(b),
     'POST /v1/week': (q, b) => this.saveWeek(b),
@@ -685,7 +689,7 @@ export class Store {
       strength: { ...strengthView({ setup: kraft, sessions: Object.values(sess), ratings, today }), custom: await this.custom() },
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
-        ownApp: true, logins: (await this.logins()).length, // die App gibt es auch unter der Server-Adresse
+        ownApp: true, logins: (await this.logins()).length, push: (await this.db.list({ prefix: 'q:', limit: MAX_DEVICES })).size, // die App gibt es auch unter der Server-Adresse
         ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), racePlan: await this.racePlanState(), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
         files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
         privacy: showPrivacy(privat),
@@ -936,7 +940,7 @@ export class Store {
     if (goal !== old) await this.db.put('goal', goal); // Das Konzept gilt auch für die Auswertung und den nächsten Plan.
     const job = this.runDraft({ monday: b.monday, hours, dates, goal, focus, note, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
     this.job = job;
-    if (b.async === true) { job.catch(e => console.error(e?.stack)); this.ctx.waitUntil?.(job.catch(() => {})); return json({ ok: true, running: true }); }
+    if (b.async === true) { const told = job.then(d => this.notify(coachText(d.state === 'ready' ? 'Dein Wochenplan ist fertig.' : 'Der Wochenplan hat nicht geklappt.'))).catch(e => console.error(e?.stack)); this.ctx.waitUntil?.(told); return json({ ok: true, running: true }); }
     const d = await job;
     return d.state === 'ready' ? json({ ok: true, ...await this.draftView(d) }) : fail(502, 'ai', d.message);
   }
@@ -1102,6 +1106,9 @@ export class Store {
     else if (v.state === 'stop' && v.weeks.every(w => w.done)) Object.assign(v, { state: 'ready', message: null });
     if (v.state === 'ready') delete v.note; // der Freitext wird nicht mehr gebraucht
     await this.db.put('rennplan', v);
+    // Nur was von selbst passiert ist. Anhalten von Hand hat keine Meldung.
+    if (r.state === 'run' && v.state === 'ready') await this.notify(coachText('Dein Plan bis zum Rennen ist fertig.'));
+    else if (r.state === 'run' && v.state === 'stop' && v.message) await this.notify(coachText('Der Plan bis zum Rennen ist angehalten.'));
     return v;
   }
   async racePlanStep() {
@@ -1249,6 +1256,63 @@ export class Store {
     return json({ ok: true, removed: units.length, summary: await this.summary() });
   }
 
+  // ---------- Mitteilungen ----------
+  // „q:“ und Prüfsumme der Adresse: ein Gerät mit Auswahl, Uhrzeiten und Tag der letzten Mitteilung. „push“: Schlüssel des Absenders, entsteht beim ersten Mal, wird nie ausgegeben.
+  // Ein Gerät gilt nur, solange seine Anmeldung und das Passwort gelten.
+  async pushKeys() {
+    const old = await this.db.get('push'); if (old) return old;
+    const made = await newKeys(); // inzwischen kann ein zweiter Aufruf fertig sein
+    return await this.db.get('push') || (await this.db.put('push', made), made);
+  }
+  pushSeal() { return sign(this.env.APP_PASSWORD, 'push'); }
+  async dropDevices(test) { await this.deleteKeys(Object.entries(await this.listAll('q:')).filter(([, d]) => test(d)).map(([k]) => 'q:' + k)); }
+  async pushDo(b, login) {
+    if (b.action === 'state') {
+      const d = b.endpoint ? await this.db.get('q:' + await deviceId(cleanEndpoint(b.endpoint))) : null, on = d && d.login === (login || null) && d.seal === await this.pushSeal();
+      return json({ key: (await this.pushKeys()).pub, device: on ? { topics: d.topics, times: d.times } : null });
+    }
+    if (b.action === 'save') {
+      const device = await cleanDevice(b), id = await deviceId(device.endpoint), all = await this.listAll('q:'), now = this.now(), old = all[id], past = already(device.times, this.today(), localMinutes(now, this.tz));
+      if (!old && Object.keys(all).length >= MAX_DEVICES) throw new BadRequest(`Mehr als ${MAX_DEVICES} Geräte sind nicht möglich.`);
+      // Eine neue, spätere Uhrzeit gilt noch heute.
+      const sent = { ...Object.fromEntries(Object.entries(old?.sent || {}).filter(([k]) => old.times[k] === device.times[k])), ...past };
+      await this.db.put('q:' + id, { ...device, login: login || null, seal: await this.pushSeal(), created: old?.created || now, sent });
+      return json({ ok: true, device: { topics: device.topics, times: device.times } });
+    }
+    const id = await deviceId(cleanEndpoint(b.endpoint));
+    if (b.action === 'off') { await this.db.delete('q:' + id); return json({ ok: true }); }
+    if (b.action !== 'test') throw new BadRequest('Das geht nicht.');
+    const d = await this.db.get('q:' + id); if (!d) throw new BadRequest('Dieses Gerät ist nicht angemeldet.');
+    const r = await this.sendPush(id, d, TEST_TEXT);
+    return r === 'ok' ? json({ ok: true }) : r === 'gone' ? fail(410, 'gone', 'Dieses Gerät nimmt keine Mitteilungen mehr an. Schalte sie neu ein.') : fail(502, 'push', 'Die Mitteilung ließ sich gerade nicht senden. Bitte später noch einmal.');
+  }
+  async sendPush(id, device, message) {
+    const login = device.login && await this.db.get(device.login);
+    if (device.seal !== await this.pushSeal() || (device.login && !(login?.until > this.now()))) { await this.db.delete('q:' + id); return 'gone'; }
+    const r = await push({ device, message, keys: await this.pushKeys(), contact: this.env.ALLOWED_ORIGIN, now: this.now(), fetch: this.http });
+    if (r === 'gone') await this.db.delete('q:' + id);
+    return r;
+  }
+  // Meldung des KI-Coachs an alle Geräte, die sie möchten. Ein Fehler dabei darf den Plan nie stören.
+  async notify(message) {
+    try { await Promise.all(Object.entries(await this.listAll('q:')).filter(([, d]) => d.topics.coach).map(([id, d]) => this.sendPush(id, d, message))); } catch (e) { console.error(e?.stack); }
+  }
+  // Alle fünf Minuten. Liest nur, was nötig ist, damit die Rechenzeit klein bleibt.
+  async pushDue() {
+    const all = Object.entries(await this.listAll('q:')), today = this.today(), now = localMinutes(this.now(), this.tz), due = k => all.filter(([, d]) => isDue(d, k, today, now));
+    const tell = (list, topic, message) => Promise.all(list.map(async ([id, d]) => {
+      if (message && await this.sendPush(id, d, message) === 'error') return; // in fünf Minuten noch einmal
+      const cur = await this.db.get('q:' + id); if (cur) await this.db.put('q:' + id, { ...cur, sent: { ...cur.sent, [topic]: today } });
+    }));
+    const a = due('today'), b = due('check');
+    if (a.length) {
+      const done = new Set(((await this.db.get('a:' + today)) || []).map(x => sportOf(x.type)));
+      const plans = Object.values(await this.listAll('p:')).filter(p => p.date === today && !p.off && !done.has(p.sport)).sort((x, y) => (x.created || 0) - (y.created || 0));
+      await tell(a, 'today', todayText(plans, Object.values(await this.listAll('r:')).some(r => r.date === today)));
+    }
+    if (b.length) await tell(b, 'check', await this.db.get('c:' + today) ? null : CHECK_TEXT);
+  }
+
   // ---------- Datenschutz ----------
   async exportAll() {
     const values = async prefix => Object.values(await this.listAll(prefix));
@@ -1259,6 +1323,7 @@ export class Store {
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
+      pushDevices: (await values('q:')).map(({ endpoint, topics, times, created, sent }) => ({ service: new URL(endpoint).hostname, topics, times, created, sent })), // Adresse und Schlüssel sind Zugänge, sie fehlen bewusst
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
   }

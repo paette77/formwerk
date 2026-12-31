@@ -1,7 +1,7 @@
 // Bei jedem Update hochzählen (zusammen mit VERSION in app.js).
-const CACHE = 'formwerk-v57';
+const CACHE = 'formwerk-v58';
 // „index.html“ liegt unter „./“, weil Cloudflare die lange Adresse dorthin umleitet.
-const FILES = ['./', 'style.css', 'app.js', 'builder.js', 'areas.js', 'longterm.js', 'tpimport.js', 'raceplan.js', 'share.js', 'figures.js', 'athletes.png', 'kraft/atlas.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2',
+const FILES = ['./', 'style.css', 'app.js', 'builder.js', 'areas.js', 'longterm.js', 'tpimport.js', 'raceplan.js', 'push.js', 'share.js', 'figures.js', 'athletes.png', 'kraft/atlas.png', 'manifest.webmanifest', 'icon.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/inter.woff2',
   // Bereich Kraft: geht auch ohne Netz, deshalb mit allen Bildern.
   ...['kraft', 'logic', 'data', 'plan', 'anim', 'anims', 'musclemap'].map(n => `kraft/${n}.js`),
   ...`ab_wheel ankle_mob back_squat band_dislocate band_pulldown band_row bb_rdl bench_press bird_dog bulgarian cable_abduction cable_row calf_machine calf_sl calf_stretch calf_weighted cat_cow chest_press chest_stretch child_pose clamshell copenhagen dead_bug deep_squat external_rot face_pull glute_bridge goblet ham_slide ham_stretch hip_flexor hip_thrust hip_thrust_bb hollow inverted_row jefferson jump_squat kh_press lat_pulldown leg_press leg_swing lunge_jump monster_walk open_book pallof pigeon pistol_box plank pogo pull_apart pullup pushup quad_stretch rdl row_kh side_leg side_plank side_stretch skip sl_balance sl_hop sl_rdl soleus split_squat split_squat_kh squat_bw step_up suitcase trapbar wgs ytw`.split(' ').map(n => `kraft/bilder/${n}.webp`)];
@@ -32,5 +32,20 @@ self.addEventListener('fetch', e => {
     if (!hit) return fresh;
     e.waitUntil(fresh.catch(() => {}));
     return hit;
+  })());
+});
+// Mitteilungen: Der Text kommt verschlüsselt vom eigenen Server, das Gerät hat ihn schon entschlüsselt.
+self.addEventListener('push', e => {
+  let m = {}; try { m = e.data.json(); } catch { /* ohne lesbaren Text */ }
+  e.waitUntil(self.registration.showNotification(m.title || '365 Coach', { body: m.body || '', tag: m.tag || 'coach', icon: 'icon-192.png', lang: 'de', data: { go: m.go === 'cal' ? 'cal' : 'home' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const go = e.notification.data?.go || 'home', scope = self.registration.scope;
+  e.waitUntil((async () => {
+    const open = (await self.clients.matchAll({ type: 'window', includeUncontrolled: true })).find(c => c.url.startsWith(scope));
+    if (!open) return self.clients.openWindow(`${scope}?go=${go}`);
+    open.postMessage({ go });
+    return open.focus();
   })());
 });

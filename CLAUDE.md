@@ -20,6 +20,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/longterm.js` Fortschritt über Zeiträume: Training und Erholung, Vergleich mit dem Zeitraum davor
   - `src/raceplan.js` KI-Plan bis zum Rennen: Sportart und Schwerpunkte des Wettkampfs, Wochen und Tage
   - `src/library.js` Baukasten und Trainingsbibliothek: Einheiten prüfen, aus dem Kalender übernehmen
+  - `src/push.js` Mitteilungen aufs Handy: Verschlüsselung, Absender, Texte, Fälligkeit
   - `src/strength.js` Krafttraining: Einstellungen prüfen, zusätzliche Angaben je Einheit, letzte Werte je Übung
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
@@ -28,17 +29,18 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - `app/tpimport.js` (seit 1.31): Übernahme aus TrainingPeaks, lädt erst beim ersten Öffnen.
 - `app/longterm.js` (seit 1.29): Reiter „Fortschritt“ in der Analyse (bis 1.30 ein Fenster), lädt erst beim ersten Öffnen.
 - `app/raceplan.js` (seit 1.35): Fenster und Karten zum KI-Plan bis zum Rennen, lädt im Hintergrund.
+- `app/push.js` (seit 1.37): Seite „Mitteilungen“ unter „Mehr“, lädt erst beim ersten Öffnen. Empfang und Antippen stehen in `app/sw.js`.
 - `app/share.js` (seit 1.24, vom Nutzer nach dem Vorbild von Strava gewünscht): Bild einer Einheit zum Teilen, gezeichnet auf einem Canvas. Entsteht nur auf dem Gerät: Foto und Bild nie hochladen oder speichern. Strecke nur aus `GET /v1/unit`, also ohne Start, Ziel und private Orte, ohne Karte. Puls und Kalorien sind anfangs aus. Logo immer drauf. Seit 1.25.3 neue, freigegebene Sportlermotive auf dunklem Hintergrund (figures.js und athletes.png), abschaltbar. Die alten Zeichnungen bleiben entfernt. Fotos als `data:` laden, `blob:` sperrt die CSP. Das Bild muss vor dem Tipp fertig sein, sonst öffnet iOS das Teilen-Menü nicht.
 - `app/kraft/`: Krafttraining, ES-Module, laden gleich nach dem Start im Hintergrund. `kraft.js` Karten für Übersicht, Kalender, Analyse (Bereich Kraft) und „Mehr“ samt Trainingsbegleiter · `logic.js` reine Rechenregeln · `data.js`, `plan.js`, `anim.js`, `anims.js`, `musclemap.js`, `bilder/` aus der Athletik-App (nur Bildpfade geändert, Bilder verkleinert). Änderungen an Übungen möglichst in beiden Apps gleich halten.
 - Anmeldung: unter der Server-Adresse mit Cookie (`OWN` in `app.js`), unter GitHub Pages und für die Trainings-App mit Passwort in `Authorization`.
 - Gerechnet wird nur im Server. Die App zeigt an und schickt Eingaben. Ausnahme `app/kraft/`: Übungsauswahl nach Regeln und Gewichtsvorschlag laufen auf dem Gerät, weil das Training ohne Netz gehen muss. Der Baukasten zeigt beim Bauen Summen und Watt zur Vorschau, gespeichert wird, was der Server rechnet.
 
 ## Feste Regeln
-- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `m:` und `n:` aus TrainingPeaks, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `u:` Trainingsbibliothek, `e:` Anstrengung und Befinden je Einheit, `kraft` Einstellungen fürs Krafttraining (`level`, `equipment`, `weak`, `weakness`, `own`, `swaps`, `weights`, `tests`), `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert und beim Schwimmen je Tempo (`pace`), Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden, Kalorien und Bahnen (`pool`), `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `rennplan` Stand des KI-Plans bis zum Rennen und `j:` seine fertigen Wochen, `uebungen` von der KI vorgeschlagene und aufgenommene Übungen, `kikosten` je Monat) nie umbenennen oder löschen, nur ergänzen.
+- Gespeicherte Felder und Schlüssel (`d:`, `a:`, `m:` und `n:` aus TrainingPeaks, `s:`, `c:`, `w:`, `p:`, `r:`, `v:`, `u:` Trainingsbibliothek, `e:` Anstrengung und Befinden je Einheit, `kraft` Einstellungen fürs Krafttraining (`level`, `equipment`, `weak`, `weakness`, `own`, `swaps`, `weights`, `tests`), `raeder` Räder, `b:` gewähltes Rad je Fahrt, `h:` Sekunden je Pulswert und beim Schwimmen je Tempo (`pace`), Stand der Originaldatei, Anstrengung und Befinden von Garmin, `t:` Verlauf ohne Ort mit Runden, Kalorien und Bahnen (`pool`), `g:` Strecke, `privat` private Orte, `puls` letzter Fehler dabei, `settings`, `goal`, `profile`, `ki`, `meta`, `hr`, `garmin:token`, `l:` Anmeldungen, `sperre`, `entwurf` letzter KI-Entwurf, `rennplan` Stand des KI-Plans bis zum Rennen und `j:` seine fertigen Wochen, `uebungen` von der KI vorgeschlagene und aufgenommene Übungen, `kikosten` je Monat, `q:` Geräte für Mitteilungen, `push` Schlüssel des Absenders) nie umbenennen oder löschen, nur ergänzen.
 - `jurisdiction('eu')` und der Name `formwerk` in `storeOf` nie ändern: Sonst entsteht ein neuer, leerer Speicher und die EU-Bindung ist weg.
 - Secrets (`GARMIN_API_KEY`, `APP_PASSWORD`, `ANTHROPIC_API_KEY`) nur im Cloudflare-Dashboard, nie im Repository oder Chat.
 - Keine echten Gesundheitswerte im Repository, auch nicht in Tests oder Beispielen. Keine Gesundheitswerte in Protokollen.
-- DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern.
+- DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern. Einzige Ausnahme für Mitteilungen: die Dienste der Gerätehersteller (`HOSTS` in `push.js`), vom Nutzer am 31.12.2026 so freigegeben.
 - Bei jedem Update, egal ob App oder Server, `VERSION` in `app/app.js` und in `worker/src/index.js` gemeinsam auf dieselbe Nummer erhöhen (vom Nutzer so gewünscht, der Modelltest prüft es), dazu `CACHE` in `app/sw.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
 - Ändert sich das Auslesen der Garmin-Daten: `NORM_VERSION` in `worker/src/index.js` erhöhen, dann lädt der Server alles einmal neu.
 - `worker/src/index.js` darf nur `Store` und `default` exportieren, sonst startet Cloudflare nicht.
@@ -201,5 +203,12 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Nur der Fortschritt liest sie. Erholung, Belastungssteuerung, Formkurve und KI nie.
   - Der Aufbau der Dateien stammt aus öffentlichen Quellen, nicht aus einer Datei des Nutzers. Unbekannte Werte nennt die Vorschau, geraten wird nie.
 
+- Mitteilungen (seit 1.37, vom Nutzer so gewünscht): „Training heute“, „Morgen-Check“ und „KI-Coach“, je Gerät einzeln einschalten, anfangs aus und ohne vorausgewählte Häkchen (DSGVO).
+  - Im Text nie Gesundheitswerte, Gründe, Notizen oder Fehlermeldungen: Er steht auf dem Sperrbildschirm. Neue Arten kommen in `TOPICS`, mit eigenem Schalter und Satz in `PRIVACY`.
+  - `POST /v1/push` mit `action` (`state`, `save`, `off`, `test`). Fällige verschickt ein eigener Zeitplan alle fünf Minuten (`PUSH_CRON`, gleich wie in `wrangler.jsonc`), nicht der Wecker: Der gehört Garmin und dem KI-Plan. Nach der Uhrzeit wird eine Stunde lang versucht (Annahme).
+  - `pushDue` liest nur das Nötige und nie `summary()`, im kostenlosen Plan sind 10 ms Rechenzeit je Aufruf erlaubt.
+  - Der Schlüssel unter `push` entsteht im Server und wird nie exportiert oder ausgegeben, Adresse und Schlüssel der Geräte auch nicht. Ein Gerät fällt weg, sobald seine Anmeldung endet oder sich `APP_PASSWORD` ändert (`seal`).
+  - Vorgesehen, aber noch nicht gebaut: Wochenrückblick am Sonntagabend, Erinnerung vor einem Rennen.
+
 ## Noch nicht gebaut, Aufbau dafür offen halten
-Mitteilungen (Web-Push), 3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, verschiebbare Kacheln.
+3D-Muskelfigur, Supplement-Liste, feste Sportzeiten, Lernen der Ermüdung aus dem Morgen-Check, verschiebbare Kacheln.
