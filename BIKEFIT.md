@@ -78,6 +78,9 @@ Kurbel: 0° oben, 90° vorn, 180° unten. Ein Foto liefert nur statische Werte.
 ## Bewertung
 Farbe bekommt nur die Kniebeugung am unteren Punkt, nach der Übersicht von Swart und Holliday 2019 ([DOI](https://doi.org/10.1249/JSR.0000000000000665)): 33 bis 43° bei lockerem, 30 bis 40° bei hartem Fahren, unbekannt 30 bis 43°. Grün: im Bereich. Gelb: höchstens 8° daneben (etwa der Messfehler, Annahme). Rot: mehr. Grau: Messung zu schlecht oder Punkte nicht geprüft. Für die anderen Gelenke fehlen laut derselben Übersicht Werte aus dem Treten. Alle Quellen stehen in `refs.js` und in der App.
 
+### Zielbild in den Grafiken (seit 1.45)
+Jeder Winkel hat in `TARGETS` eine typische Form der Kurve und eine Erklärung, wie man beide Grafiken liest. Nur das Knie bekommt einen grünen Balken bei „unten“ (Bereich wie oben, als Innenwinkel). Sonst gibt es keinen Zielwert: Eine Normkurve mit belegten Grenzen wurde nicht gefunden. Form von Knie, Hüfte und Sprunggelenk nach Whittle 2025 ([DOI](https://doi.org/10.3390/sports13040110)), dort aus älteren Studien zitiert. Umfang zum Vergleich nach Carpes 2009 ([DOI](https://doi.org/10.1080/14763140903414409)), nur 5 Radfahrer. Tiefere Ferse nach Cannon 2007 ([DOI](https://doi.org/10.1007/s00421-006-0391-6)). Die ruhige Linie bei Oberkörper, Schulter und Ellenbogen ist eine Faustregel der App, die Form beim Fuß aus dem Sprunggelenk abgeleitet.
+
 ## Gemessene Genauigkeit (31.12.2026)
 Verglichen mit von Hand markierten Punkten in 480 Bildern von 20 Fahrern (öffentlicher Datensatz, nicht im Repository). Handmarkierung ist selbst nicht exakt. Es sind je Fahrer nur 24 Bilder, also höchstens etwa eine Umdrehung.
 

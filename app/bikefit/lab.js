@@ -7,7 +7,7 @@ import * as Log from './log.js';
 import * as Fr from './front.js';
 import * as V from './views.js';
 import * as Live from './live.js';
-import { MARGIN, NOTES, RANGES, SOURCES, rate } from './refs.js';
+import { MARGIN, NOTES, RANGES, SOURCES, TARGETS, crankPlace, rate } from './refs.js';
 
 const TYPES = { road: 'Rennrad', tri: 'Triathlon / Zeitfahren', gravel: 'Gravel' };
 const GRIPS = { road: { hoods: 'Bremsgriffe', tops: 'Oberlenker', drops: 'Unterlenker' }, tri: { aero: 'Aeroposition', base: 'Basislenker' }, gravel: { hoods: 'Bremsgriffe', tops: 'Oberlenker', drops: 'Unterlenker' } };
@@ -193,13 +193,22 @@ function kneeCard() {
 function angleCard() {
   const box = $('#bf_angle'); if (!box) return;
   const g = M.ANGLES[st.sel], s = st.a.stats[st.sel], note = st.sel === 'knee' && !s ? '' : typeof NOTES[st.sel] === 'string' ? NOTES[st.sel] : NOTES[st.sel][setup.type];
-  box.innerHTML = `<h2>${g.label}</h2><p class="small" style="margin-top:6px">${g.text}</p><p class="soft small" style="margin-top:6px">${note}</p>${s ? `<h3 style="margin-top:16px">Über eine Umdrehung</h3><p class="soft small">Schnitt aus ${s.n} Umdrehungen, hell die Schwankung</p>${turnChart(s)}<h3 style="margin-top:16px">Über das ganze Video</h3>${timeChart()}` : ''}`;
+  box.innerHTML = `<h2>${g.label}</h2><p class="small" style="margin-top:6px">${g.text}</p><p class="soft small" style="margin-top:6px">${note}</p>${s ? graphs(s) : ''}`;
+}
+// Beide Grafiken mit Zielbild und Erklärung. Außer beim Knie unten ist nichts davon eine Bewertung.
+function graphs(s) {
+  const t = TARGETS[st.sel], low = s.curve.reduce((a, c) => (c.m < a.m ? c : a)), high = s.curve.reduce((a, c) => (c.m > a.m ? c : a)), sd = s.curve.reduce((a, c) => a + c.sd, 0) / s.curve.length, h = x => `<h3 style="margin-top:16px">${x}</h3>`, r = RANGES[setup.effort], where = c => (t.wave ? ` (${crankPlace(c.at)})` : '');
+  return `${h('Zielbild')}<p class="small">${t.text}${t.refs.length ? ` <span class="soft">Quellen: ${t.refs.map(k => link(SOURCES[k])).join(', ')}.</span>` : ''}</p>
+    ${h('Über eine Umdrehung')}<p class="soft small">Von links nach rechts läuft dein Pedal einmal im Kreis. Die Linie ist der Winkel, im Schnitt aus ${s.n} Umdrehungen. Der helle Rand ist die Schwankung: je schmaler, desto gleichmäßiger. Gestrichelt ist das Bild, das du oben siehst.</p>${turnChart(s)}
+    <p class="small"><b>Bei dir:</b> am kleinsten ${deg(low.m)}${where(low)}, am größten ${deg(high.m)}${where(high)}. Umfang je Umdrehung ${deg(s.range)}, Schwankung im Schnitt ±${F.num(sd, 1)}°.</p>
+    ${st.sel === 'knee' ? `<p class="soft small"><i class="bf-dot green"></i>Grüner Balken: ${180 - r.to} bis ${180 - r.from}°, das sind ${r.from} bis ${r.to}° Beugung.</p>` : ''}${t.range ? `<p class="soft small">Zum Vergleich: Bei fünf Radfahrern lag der Umfang bei ${t.range[0]} ± ${t.range[1]}° (${link(SOURCES.range)}). Das ist kein Ziel, dafür waren es zu wenige.</p>` : ''}
+    ${h('Über das ganze Video')}<p class="soft small">${t.wave ? 'Jede Welle ist eine Umdrehung. Gut lesbar ist das Bild, wenn alle Wellen gleich hoch sind und auf gleicher Höhe bleiben.' : 'Gut lesbar ist das Bild, wenn die Linie auf einer Höhe bleibt.'} Einzelne Zacken sind oft Messfehler. Wandert die Linie nach oben oder unten, hast du die Haltung geändert oder das Handy hat sich bewegt.</p>${timeChart()}${t.wave ? `<p class="soft small">Gleichmäßig heißt nicht automatisch schnell: Einen klaren Zusammenhang fand eine Studie nicht (${link(SOURCES.whittle)}).</p>` : ''}`;
 }
 const W = 340, H = 170, L = 36, B = 22, X0 = L, X1 = W - 8;
 function axis(lo, hi) { const span = Math.max(10, hi - lo), step = [5, 10, 20, 30, 50].find(s => span / s <= 5) || 50, a = Math.floor((lo - 1) / step) * step, b = Math.max(a + step, Math.ceil((hi + 1) / step) * step), y = v => 8 + (b - v) / (b - a) * (H - B - 8); let g = ''; for (let v = a; v <= b; v += step) g += `<path class="grid" d="M${X0} ${y(v)}H${X1}"/><text x="${X0 - 6}" y="${y(v) + 4}" text-anchor="end">${v}°</text>`; return { y, g }; }
 function turnChart(s) {
-  const { y, g } = axis(Math.min(...s.curve.map(c => c.m - c.sd)), Math.max(...s.curve.map(c => c.m + c.sd))), x = d => X0 + d / 360 * (X1 - X0), pt = (c, k) => `${x(c.at).toFixed(1)} ${y(c.m + k * c.sd).toFixed(1)}`;
-  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Verlauf über eine Kurbelumdrehung, von ${deg(s.min)} bis ${deg(s.max)}">${g}<path class="band" d="M${s.curve.map(c => pt(c, 1)).join('L')}L${[...s.curve].reverse().map(c => pt(c, -1)).join('L')}Z"/><path class="line" d="M${s.curve.map(c => pt(c, 0)).join('L')}"/><path class="now" id="bf_turn" d=""/>${[[0, 'oben', 'start'], [90, 'vorn', 'middle'], [180, 'unten', 'middle'], [270, 'hinten', 'middle'], [360, 'oben', 'end']].map(([d, l, a]) => `<text x="${x(d)}" y="${H - 5}" text-anchor="${a}">${l}</text>`).join('')}</svg></div>`;
+  const r = st.sel === 'knee' ? RANGES[setup.effort] : null, goal = r ? [180 - r.to, 180 - r.from] : [], { y, g } = axis(Math.min(...s.curve.map(c => c.m - c.sd), ...goal), Math.max(...s.curve.map(c => c.m + c.sd), ...goal)), x = d => X0 + d / 360 * (X1 - X0), pt = (c, k) => `${x(c.at).toFixed(1)} ${y(c.m + k * c.sd).toFixed(1)}`;
+  return `<div class="chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Verlauf über eine Kurbelumdrehung, von ${deg(s.min)} bis ${deg(s.max)}${r ? `. Zielbereich unten ${goal[0]} bis ${goal[1]} Grad` : ''}">${g}${r ? `<rect class="goal" x="${x(180) - 7}" y="${y(goal[1])}" width="14" height="${y(goal[0]) - y(goal[1])}" rx="4"/>` : ''}<path class="band" d="M${s.curve.map(c => pt(c, 1)).join('L')}L${[...s.curve].reverse().map(c => pt(c, -1)).join('L')}Z"/><path class="line" d="M${s.curve.map(c => pt(c, 0)).join('L')}"/><path class="now" id="bf_turn" d=""/>${[[0, 'oben', 'start'], [90, 'vorn', 'middle'], [180, 'unten', 'middle'], [270, 'hinten', 'middle'], [360, 'oben', 'end']].map(([d, l, a]) => `<text x="${x(d)}" y="${H - 5}" text-anchor="${a}">${l}</text>`).join('')}</svg></div>`;
 }
 const span = () => { const p = st.a.points; return [p[0].t, p[p.length - 1].t]; };
 function timeChart() {

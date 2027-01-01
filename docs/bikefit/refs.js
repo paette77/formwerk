@@ -15,6 +15,9 @@ export const SOURCES = {
   debraux: { name: 'Debraux 2011', doi: '10.1080/14763141.2011.592209', what: 'Übersicht: Der Luftwiderstand hängt von der Fläche von vorn und vom Widerstandsbeiwert ab. Die Fläche allein reicht nicht.' },
   area: { name: 'Debraux 2009', doi: '10.1055/s-0028-1105940', what: '9 Radfahrer: Die Fläche von vorn lässt sich aus Fotos zuverlässig bestimmen, dort von Hand am Computer umrandet.' },
   chabroux: { name: 'Chabroux 2012', doi: '10.1123/jab.28.3.317', what: '9 Profis im Windkanal, Zeitfahren: Ellenbogen zusammen und Hände an den Schalthebeln senkten den Widerstand, ein höherer Sattel erhöhte ihn um etwa 3 %.' },
+  whittle: { name: 'Whittle 2025', doi: '10.3390/sports13040110', what: '10 trainierte Radfahrer im Zeitfahren: Knie und Hüfte sind unten am weitesten gestreckt, die Fußspitze ist vorn am stärksten angezogen und hinten am stärksten gestreckt (dort aus älteren Studien zitiert). Kein klarer Zusammenhang zwischen gleichmäßiger Bewegung und Tempo.' },
+  range: { name: 'Carpes 2009', doi: '10.1080/14763140903414409', what: 'Nur 5 Radfahrer bei 300 Watt: Umfang je Umdrehung an der Hüfte 34 ± 4°, am Knie 57 ± 10°, am Sprunggelenk 19 ± 4°, am Pedal 37 ± 5°.' },
+  cannon: { name: 'Cannon 2007', doi: '10.1007/s00421-006-0391-6', what: '11 trainierte Radfahrer: Mit absichtlich tieferer Ferse traten sie 2,6 % weniger sparsam als mit ihrer gewohnten Technik.' },
   neural: { name: 'Studie zu KI-Gelenkpunkten auf dem Rad 2023', doi: '10.1007/s11332-023-01075-7', what: '26 Radfahrer: typische Fehler von 3 bis 9° mit der hier genutzten KI, am Fuß schlecht. Davon lag nur die Zusammenfassung vor.' },
   openpose: { name: 'Bini 2023', doi: '10.1080/02640414.2023.2194725', what: 'Ähnliche KI: Fehler an Hüfte und Knie 4 bis 8°, am Knöchel 15 bis 22°.' },
 };
@@ -22,6 +25,19 @@ export const SOURCES = {
 // Kniebeugung (180° minus Innenwinkel) am unteren Punkt nach Swart und Holliday 2019.
 export const RANGES = { easy: { label: 'Locker', from: 33, to: 43 }, hard: { label: 'Hart', from: 30, to: 40 }, mix: { label: 'Weiß nicht', from: 30, to: 43 } };
 export const MARGIN = 8; // Grad neben dem Bereich, die noch Gelb sind: So groß ist etwa der Messfehler der KI (Annahme)
+
+// Zielbild je Winkel für die Grafiken: typische Form, nie ein Idealwert. wave: bewegt sich mit jeder Umdrehung. range: Umfang bei fünf Radfahrern (Carpes 2009), nur zum Vergleich.
+export const TARGETS = {
+  knee: { wave: true, range: [57, 10], refs: ['swart', 'whittle'], text: 'Eine runde Welle: oben ist das Knie am stärksten gebeugt, unten am weitesten gestreckt. Unten sollte die Linie durch den grünen Balken laufen. Das ist der Bereich aus Studien.' },
+  hip: { wave: true, range: [34, 4], refs: ['whittle'], text: 'Eine runde Welle, flacher als beim Knie: oben ist die Hüfte am engsten, unten am weitesten offen. Einen belegten Zielwert gibt es nicht.' },
+  trunk: { refs: [], text: 'Eine fast gerade Linie: Der Oberkörper bleibt ruhig, kleine Wellen sind normal. Das ist eine Faustregel der App, ein belegter Grenzwert fehlt.' },
+  shoulder: { refs: [], text: 'Eine fast gerade Linie: Die Schulter bleibt ruhig, kleine Wellen sind normal. Das ist eine Faustregel der App, ein belegter Grenzwert fehlt.' },
+  elbow: { refs: [], text: 'Eine fast gerade Linie: Der Arm bleibt ruhig, kleine Wellen sind normal. Das ist eine Faustregel der App, ein belegter Grenzwert fehlt.' },
+  ankle: { wave: true, range: [19, 4], refs: ['whittle', 'cannon'], text: 'Eine Welle: vorn ist die Fußspitze am stärksten angezogen (kleiner Winkel), hinten am stärksten gestreckt. Einen belegten Zielwert gibt es nicht. Die Ferse absichtlich tiefer zu drücken, machte das Treten in einer Studie weniger sparsam.' },
+  foot: { wave: true, range: [37, 5], refs: ['whittle', 'cannon'], text: 'Eine Welle: Beim Treten nach unten wird der Fuß meist flacher, beim Hochkommen zeigt die Spitze stärker nach unten. Einen belegten Zielwert gibt es nicht. Die Ferse absichtlich tiefer zu drücken, machte das Treten in einer Studie weniger sparsam.' },
+};
+// Stellung der Kurbel in Worten, in acht Abschnitten.
+export const crankPlace = d => ['oben', 'zwischen oben und vorn', 'vorn', 'zwischen vorn und unten', 'unten', 'zwischen unten und hinten', 'hinten', 'zwischen hinten und oben'][Math.round(((d % 360) + 360) % 360 / 45) % 8];
 
 // Innenwinkel des Knies am unteren Punkt einordnen. checked: Punkte von Hand geprüft, ok: Messung reicht aus.
 export function rate(angle, { checked, effort = 'mix', ok }) {
@@ -35,7 +51,7 @@ export function rate(angle, { checked, effort = 'mix', ok }) {
 
 // Was sich zu den anderen Winkeln sagen lässt, je Radtyp.
 export const NOTES = {
-  knee: 'Mehr zur Einordnung steht oben unter „Knie am unteren Punkt“.',
+  knee: 'Die Einordnung steht oben unter „Knie am unteren Punkt“.',
   hip: 'Es gibt keinen belegten Richtwert. Ein kleiner Wert heißt, dass Hüfte und Oberkörper oben am Pedal eng zusammenkommen.',
   trunk: { road: 'Es gibt keinen belegten Richtwert. Der Wert hängt stark von der Griffposition ab.', tri: 'Für die Aeroposition gibt es keinen besten Winkel für alle: Flacher spart Luftwiderstand, kann aber Leistung kosten.', gravel: 'Es gibt keinen belegten Richtwert. Der Wert hängt stark von der Griffposition ab.' },
   shoulder: 'Es gibt keinen belegten Richtwert.', elbow: 'Es gibt keinen belegten Richtwert.',
