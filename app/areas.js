@@ -18,8 +18,8 @@ const SCALES = {
 };
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 const GERMAN = ['Kompensationsbereich (KB)', 'Grundlagenausdauer 1 (GA1)', 'Grundlagenausdauer 2 (GA2)', 'Entwicklungsbereich (EB)', 'Spitzenbereich (SB)'], THREE = ['LIT', 'MIT', 'HIT'];
-// Laufbereiche des Nutzers aus TrainingPeaks („TRIAHOLIC Zones RUN“), Prozent vom Schwellentempo.
-const RUN = ['Regeneration (RE)', ...GERMAN.slice(1)], RUN_STARTS = [69, 80, 94, 106];
+// Bereiche des Nutzers aus TrainingPeaks („TRIAHOLIC Zones“, Fotos vom 01.01.2027): Beginn von Bereich 2 bis 5 in Prozent der Schwelle, bei Pace als Tempo. Sie ersetzen dort alle anderen Methoden mit 5 Zonen.
+const OWN = ['Regeneration (RE)', ...GERMAN.slice(1)], TRIAHOLIC = { ftp: [56, 76, 91, 106], runPace: [69, 80, 94, 106], css: [91, 94, 98, 103] };
 // Beginn von Zone 2 bis 5 in Prozent, passend zu den Richtwerten des Servers (Pace als Tempo, CSS bei 1:40). Alles Richtwerte, keine Messung.
 const FIVE = { ftp: [56, 76, 91, 106], lthrRide: [81, 90, 94, 100], runPace: [77.5, 87.7, 94.3, 101], lthrRun: [85, 90, 95, 100], css: [89.3, 94.3, 98, 103.1] };
 const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'Maximalpuls'], ['hrr', 'Maximal- und Ruhepuls']] : [])];
@@ -27,12 +27,13 @@ const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'M
 function methods(key, type) {
   const m = (id, label, names, starts) => ({ id, label, names, starts });
   if (type === 'thr') {
-    // Keine Methode nach Coggan (seit 1.51.1, Wunsch des Nutzers).
-    const s = FIVE[key];
-    return [...(key === 'runPace' ? [m('triaholic', '5 Zonen TRIAHOLIC (RE, GA1, GA2, EB, SB)', RUN, RUN_STARTS)] : []), ...(key === 'ftp' ? [] : [m('five', `5 Zonen${key === 'css' ? '' : ' nach Friel'}`, NAMES, s)]), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, [s[1], 100])];
+    // Nichts nach Coggan und beim Laufen nichts nach Friel (seit 1.51.1, Wunsch des Nutzers).
+    const s = FIVE[key], three = m('three', '3 Zonen (LIT, MIT, HIT)', THREE, key === 'css' ? [80, 100] : [s[1], 100]);
+    if (TRIAHOLIC[key]) return [m('triaholic', '5 Zonen TRIAHOLIC', OWN, TRIAHOLIC[key]), three];
+    return [...(key === 'lthrRide' ? [m('five', '5 Zonen nach Friel', NAMES, s)] : []), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), three];
   }
   const s = [60, 70, 80, 90];
-  return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, type === 'max' ? [82, 87] : [75, 82])];
+  return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen (LIT, MIT, HIT)', THREE, type === 'max' ? [82, 87] : [75, 82])];
 }
 // Stufen für so viele Bereiche, wie aufeinander folgen.
 const SPREAD = { 1: [2], 2: [2, 4], 3: [2, 3, 5], 4: [1, 2, 3, 5] }, spread = n => SPREAD[n] || Array.from({ length: n }, (_, i) => Math.min(i + 1, 5));
