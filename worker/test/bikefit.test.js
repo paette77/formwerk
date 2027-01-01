@@ -143,6 +143,9 @@ test('Von vorn und hinten: Kniebahn je Seite, richtige Seite, Trittfrequenz', ()
     near(a.knee.left.out, 60 * PCT, 2.5, `${view} links`); near(a.knee.right.out, -25 * PCT, 2.5, `${view} rechts`); assert.equal(a.knee.left.curve.length, 37); assert.ok(Fr.sides(a)[0].clear);
   }
 });
+test('Zwei Meter Abstand reichen: gleicher Unterschied zwischen links und rechts wie bei vier Metern', () => {
+  for (const view of ['front', 'back']) { const [nah, fern] = [2000, 4000].map(away => Fr.analyse(film3({ view, away, left: 60, right: -25 }), { view }).knee); near(nah.left.out - nah.right.out, fern.left.out - fern.right.out, 1, view); near(nah.left.out, fern.left.out, 1.5, view); }
+});
 test('Von vorn: gleiche Beine ergeben keinen Unterschied', () => { const a = Fr.analyse(film3({ left: 30, right: 30, jitter: 3 }), { view: 'front' }); for (const r of Fr.sides(a)) assert.ok(!r.clear && r.diff <= 2, JSON.stringify(r)); });
 test('Von hinten: einzelne vertauschte Seiten werden erkannt, falsche Ansicht gemeldet', () => {
   const f = film3({ view: 'back', left: 60, right: 0, flip: i => i % 11 < 2 }), a = Fr.analyse(f, { view: 'back' }); near(a.knee.left.out, 60 * PCT, 2.5); near(a.knee.right.out, 0, 2.5); assert.ok(a.swapped > 0.1 && a.swapped < 0.3);

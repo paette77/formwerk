@@ -120,6 +120,17 @@ Ein gerechneter Fahrer im Raum vor einer Lochkamera in 4 m Abstand: Kniebahn auf
 
 Live-Kamera mit einem echten Video als Kamerabild (Chromium): Kniebeugung unten 44° (Datei direkt: 43°), Trittfrequenz 67 (direkt 64).
 
+### Abstand der Kamera (1.1.2027)
+Die App rät seit 1.44 zu 2 m statt 3 m (Seite) und 4 m (vorn, hinten). Gerechnet mit einem Fahrer im Raum und einer Lochkamera, größter Fehler über mehrere Körperbreiten und Kamerahöhen. Nur die Perspektive, ohne Erkennungsfehler und Verzerrung der Linse.
+
+| Abstand, von der Seite | Kniewinkel | Oberkörper | Hüftwinkel |
+|---|---|---|---|
+| 1,5 m | 2,4° | 2,3° | 3,5° |
+| 2 m | 1,7° | 1,7° | 2,5° |
+| 3 m | 1,1° | 1,1° | 1,6° |
+
+Von vorn und hinten ändert sich die Kniebahn zwischen 4 und 2 m um höchstens 1,2 Prozentpunkte, der Unterschied links gegen rechts um 0,5. Die Erkennung selbst liegt weiter daneben. Mit der normalen Kamera (etwa 63 mal 38 Grad, Annahme) passt ein 1,55 m hoher und 1,25 m breiter Fahrer im Hochformat ab 1,8 m ganz ins Bild, quer erst ab 2,3 m. Ausnahme Körperfläche: Steht der Lenker 45 cm vor dem Körper, fällt sie bei 2 m rund 40 % zu klein aus, bei 4 m rund 20 %. Deshalb nur bei gleichem Abstand vergleichen.
+
 ## Grenzen
 - Eine Kamera von der Seite: kein Knie nach innen oder außen, kein Becken, kein Rücken oder Nacken.
 - Von vorn und hinten: Steht die Kamera nicht auf der Linie des Rads, entsteht ein scheinbarer Unterschied zwischen links und rechts. Drehung des Knies und Beinlängen sind nicht messbar.

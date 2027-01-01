@@ -168,21 +168,14 @@ button.unit { width: 100%; min-height: 44px; }
 .unit.plan { background: none; border: 1px dashed var(--s); border-left: 4px dashed var(--s); }
 .unit.missed { opacity: .65; }
 /* Ziehen im Kalender: Karte unter Finger oder Maus, Lücke am alten Platz, Zieltag umrandet */
-#weeks [data-drag], #month [data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } @media (hover: hover) { #weeks [data-drag], #month [data-drag] { cursor: grab; } }
+#weeks [data-drag] { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; } @media (hover: hover) { #weeks [data-drag] { cursor: grab; } }
 body.dragging { cursor: grabbing; -webkit-user-select: none; user-select: none; } body.dragging * { cursor: grabbing !important; } .unit.dragged { opacity: .35; }
 button.unit.ghost { position: fixed; z-index: 40; margin: 0; pointer-events: none; background: var(--card2, var(--card1)); border-style: solid; box-shadow: 0 12px 32px rgb(0 0 0 / .45); }
-/* Monatsansicht (seit 1.40), nur wo die Woche nicht ohnehin als sieben Spalten steht */
-@media (min-width: 1180px) { .calsw [data-cal=month] { display: none; } }
-#month { padding-top: 4px; } .mhead h2 { font-size: 18px; text-align: center; } .mhead .icon { font-size: 30px; line-height: 1; color: var(--accent-text); } .mhead .icon:disabled { opacity: .3; }
-.mgrid, .mnames { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; } .mnames { grid-column: 1 / -1; text-align: center; } .mgrid { touch-action: pan-y; }
-.mday { min-height: 64px; padding: 5px 2px; border-radius: 12px; background: var(--card1); display: grid; gap: 4px; align-content: start; justify-items: center; border: 1.5px solid transparent; } .mday b { font-size: 14px; font-weight: 600; } .mday.out { opacity: .45; } .mday.today b { color: var(--accent-text); font-weight: 800; } .mday[aria-pressed=true] { border-color: var(--accent); }
-.mday span { display: grid; grid-template-columns: repeat(2, 17px); gap: 2px; } .mday span > :only-child { grid-column: 1 / -1; justify-self: center; } .mday i, .mday em { display: grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; font-style: normal; font-size: 11px; } .mday i { background: var(--s); color: var(--card1); border: 1px solid var(--s); } .mday i.open { background: none; color: var(--s); } .mday i.race { background: none; border: 0; } .mday i.missed { opacity: .55; } .mday .ic { width: 12px; height: 12px; } .mday em { color: var(--soft); }
-@media (max-width: 359px) { .mgrid { margin: 0 -14px; gap: 0; } .mnames { gap: 0; } .mday { border-width: 2px; background-clip: padding-box; padding: 5px 0; } }
-.mday.drop, .day.drop { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px; }
+.day.drop { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 16px; }
 .day .add { font-size: 22px; min-height: 44px; margin: -10px -6px -10px 0; }
 /* Safari auf dem iPhone zeichnet Datumsfelder sonst breiter als das Fenster */
 input[type=date], input[type=time] { appearance: none; -webkit-appearance: none; min-width: 0; max-width: 100%; } ::-webkit-date-and-time-value { text-align: left; }
-.field textarea { resize: vertical; font: inherit; }
+.field textarea { resize: vertical; font-family: inherit; line-height: inherit; } /* nie unter 16 px: Sonst vergrößert das iPhone beim Antippen die ganze Seite und lässt sie so */
 .pair .field { align-content: end; }
 /* Baukasten: ein aufklappbarer Block je Schritt */
 .field select { appearance: none; -webkit-appearance: none; text-overflow: ellipsis; padding-right: 34px; background-image: linear-gradient(45deg, transparent 50%, var(--soft) 50%), linear-gradient(-45deg, transparent 50%, var(--soft) 50%); background-size: 6px 6px; background-position: right 19px center, right 13px center; background-repeat: no-repeat; }
@@ -231,6 +224,19 @@ main { overflow-anchor: none; }
 .wkhead { padding: 0 4px; } .wk h2 { font-size: 18px; } .thisweek { color: var(--accent-text); font-weight: 650; }
 .day.empty { padding: 0 12px; } .day.empty h3 { color: var(--soft); font-weight: 550; } .day.empty.today h3 { color: var(--accent-text); } .day.empty .row { min-height: 44px; } .day.empty .add { margin: 0 -6px 0 0; }
 .utop, .flowbars { display: none; } @media (max-width: 899.98px) { .pc, .side { display: none !important; } }
+/* Handy quer (seit 1.44, vom Nutzer so gewünscht): Woche als sieben Spalten, Kopfzeile und Reiter flach */
+@media (orientation: landscape) and (min-width: 640px) and (max-width: 899.98px) and (max-height: 500px) {
+  main:has(#weeks) { --l: max(16px, env(safe-area-inset-left)); --r: max(16px, env(safe-area-inset-right)); max-width: none; gap: 8px; padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  body:has(#weeks) #tabs { padding-top: 2px; padding-bottom: max(2px, calc(env(safe-area-inset-bottom) - 8px)); }
+  body:has(#weeks) #tabs button { min-height: 44px; max-width: 170px; grid-auto-flow: column; justify-content: center; align-items: center; gap: 8px; font-size: 13px; }
+  .calbar { display: flex; flex-wrap: wrap; align-items: center; margin: calc(-16px - env(safe-area-inset-top)) calc(-1 * var(--r)) 0 calc(-1 * var(--l)); padding: calc(6px + env(safe-area-inset-top)) var(--r) 6px var(--l); }
+  .calbar .head { flex: 1; } .calbar .head .brand { display: none; } .calbar .seg { grid-auto-columns: auto; padding: 0; } .calbar .seg button { padding: 0 12px; font-size: 14px; } .calbar .banner { flex: 1 0 100%; }
+  #weeks { gap: 18px; } .wk { gap: 6px; }
+  .weeksum { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; padding: 8px 12px; border-radius: 14px; } .weeksum .sums { margin: 0; flex-wrap: nowrap; } .wkhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; } .wk h2 { font-size: 16px; }
+  .week { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+  .day, .day.empty { border: 0; padding: 0; gap: 4px; } .day > .row { min-height: 44px; gap: 0; padding-left: 4px; } .day .add, .day.empty .add { margin: 0; } .day h3 { font-size: 14px; white-space: nowrap; } .day.today h3 { color: var(--accent-text); } .day ul { gap: 4px; }
+  .day .unit { padding: 6px; border-left-width: 3px; line-height: 1.3; -webkit-hyphens: auto; hyphens: auto; } .day .unit b { font-size: 13px; } .day .unit .small, .day .unit { font-size: 12px; text-wrap: balance; }
+}
 /* Ab hier PC (seit 1.38, vom Nutzer nach dem Vorbild von pushinglimits.club gewünscht): schwebende Leiste, Farbverlauf, Karten ohne Rand, runde Knöpfe */
 @media (min-width: 900px) {
   :root { --bg: #040711; --card1: #111a30; --card2: #111a30; --field: #0a1122; --glass: rgba(22, 32, 58, .72); --thumb: #2b3a60; --glow1: rgba(47, 123, 255, .30); --glow2: rgba(0, 200, 230, .10); --lift: 0 1px 2px rgba(0, 0, 0, .4), 0 14px 36px -12px rgba(0, 0, 0, .7); }

@@ -76,7 +76,7 @@ async function inspect(page, name) {
       if (e.closest('details:not([open]) > :not(summary)') || e.closest('.scroll, [inert]')) continue; // inert: die gerade weggewischte Woche
       if (r.right > innerWidth + 1 || r.left < -1) out.push(`ragt heraus: ${e.tagName}.${e.className}`);
       if (e.matches('button, .chip, .seg label, summary') && (r.height < 43.5 || r.width < 43.5)) out.push(`Tippfläche ${Math.round(r.width)}×${Math.round(r.height)}: ${e.textContent.trim() || e.getAttribute('aria-label')}`);
-      if (e.matches('input') && parseFloat(getComputedStyle(e).fontSize) < 16) out.push('Eingabefeld unter 16 px');
+      if (e.matches('input, textarea, select') && parseFloat(getComputedStyle(e).fontSize) < 16) out.push('Eingabefeld unter 16 px');
       if (e.closest('.calbar') || (e.closest('#tabs, .foot, .rest, header') && !e.closest('.head'))) continue;
       for (const n of e.childNodes) if (n.nodeType === 3 && n.textContent.trim()) {
         const g = document.createRange(); g.selectNodeContents(n);
@@ -184,21 +184,21 @@ for (const width of [375, 1280]) {
     await page.waitForTimeout(100); await page.mouse.move(...await at(unit)); await page.mouse.down(); await page.mouse.move(...await at(`[data-date="${addDays(T, 4)}"]`), { steps: 8 }); await page.mouse.up();
     await page.waitForFunction(d => /Intervalle/.test(document.querySelector(`[data-date="${d}"]`).innerText), addDays(T, 4));
   });
-  if (width < 900) await step('Monatsansicht', async () => {
-    await page.click('[data-cal=month]'); await page.waitForSelector('#month'); assert.equal(await page.locator('.mday').count() % 7, 0); assert.equal(await page.locator('.mday.today').getAttribute('data-date'), T);
-    await page.click(`.mday[data-date="${addDays(T, 2)}"]`); assert.match(await page.locator('#month .day').innerText(), /Donnerstag, 12\. März[^]*Intervalle/); await inspect(page, `${tag}-monat`); await page.setViewportSize({ width: 320, height: 844 }); await inspect(page, `320-plan-monat`); await page.setViewportSize({ width, height: 844 });
-    // Vom Tag auf den Monat ziehen und zurück
-    const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] }), mid = async q => { const r = await page.locator(q).boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
-    for (const [a, b] of [[2, 5], [5, 2]]) {
-      await page.click(`.mday[data-date="${addDays(T, a)}"]`); await page.waitForTimeout(100);
-      const [x, y] = await mid('#month .day button.plan'), [x2, y2] = await mid(`.mday[data-date="${addDays(T, b)}"]`);
-      await touch('touchStart', x, y); await page.waitForSelector('.ghost'); for (let i = 1; i <= 8; i++) await touch('touchMove', x + (x2 - x) * i / 8, y + (y2 - y) * i / 8);
-      await page.waitForSelector(`.mday.drop[data-date="${addDays(T, b)}"]`); await touch('touchEnd'); await page.waitForSelector(`.mday[data-date="${addDays(T, b)}"] .open`);
+  if (width < 900) await step('Handy quer', async () => {
+    assert.equal(await page.locator('[data-cal=month]').count(), 0); await page.click('[data-cal=season]'); await page.click('[data-cal=week]'); await page.waitForSelector('#weeks');
+    const cols = () => page.evaluate(() => new Set([...document.querySelector('.day.today').closest('.week').children].map(d => Math.round(d.getBoundingClientRect().left))).size);
+    const top = () => page.evaluate(() => { const y = document.querySelector('.calbar').offsetHeight + 12, e = [...document.querySelectorAll('.wk')].find(w => w.getBoundingClientRect().bottom > y + 24); return [e.dataset.w, Math.round(e.getBoundingClientRect().top - y)]; });
+    const turn = async (w, h) => { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(450); };
+    assert.equal(await cols(), 1);
+    for (const [w, h] of [[667, 375], [844, 390]]) {
+      await turn(width, 844); await turn(w, h); assert.equal(await cols(), 7); assert.ok(Math.abs((await top())[1]) <= 2, `Woche nicht oben: ${await top()}`); assert.ok(await page.evaluate(() => document.querySelector('.calbar').offsetHeight + document.querySelector('#tabs').offsetHeight) < 125, 'Kopfzeile und Reiter zu hoch');
+      await inspect(page, `${tag}-quer-${w}`); if (OUT) await page.screenshot({ path: join(OUT, `${tag}-quer-${w}-bild.png`) });
     }
-    await page.click('[data-month="1"]'); await has(page, /April 2026/); await page.click('[data-month="-1"]'); await page.click('[data-month="-1"]'); await has(page, /Februar 2026/); assert.ok(await page.locator('.mday i:not(.open)').count() > 0);
-    for (let i = 0; i < 4 && await page.locator('[data-month="-1"]').isEnabled(); i++) { await page.click('[data-month="-1"]'); await page.waitForFunction(() => !/Frühere Wochen laden/.test(document.querySelector('#month').innerText)); }
-    await page.click('[data-act=caltoday]'); await has(page, /März 2026/); assert.ok(await page.locator('#caltoday').isHidden());
-    await page.click('[data-cal=week]'); await page.waitForSelector('#weeks');
+    // Eine andere Woche bleibt beim Drehen stehen, „Heute“ führt zurück
+    await page.evaluate(() => { const l = [...document.querySelectorAll('.wk')], e = l[l.findIndex(w => w.querySelector('.day.today')) - 6]; scrollBy(0, e.getBoundingClientRect().top - document.querySelector('.calbar').offsetHeight - 12); }); await page.waitForTimeout(300);
+    const [week] = await top(); await turn(width, 844); assert.equal(await cols(), 1); assert.equal((await top())[0], week); await turn(844, 390); assert.equal((await top())[0], week);
+    await page.click('#caltoday'); await page.waitForTimeout(200); await turn(width, 844); const r = await page.locator('.day.today').boundingBox(); assert.ok(r.y > 60 && r.y < 760, `heute nicht im Bild: ${r.y}`);
+    await turn(844, 390); await page.click('#tabs [data-tab=home]'); await inspect(page, `${tag}-quer-start`); await turn(width, 844); await page.click('#tabs [data-tab=cal]'); await page.waitForSelector('#weeks'); await page.waitForTimeout(200);
   });
   if (width < 900) await step('Mit dem Finger ziehen', async () => {
     const cdp = await page.context().newCDPSession(page), touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });

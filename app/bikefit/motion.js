@@ -235,7 +235,7 @@ export function quality(a, frames, info = {}) {
 export function framed(f, w, h, view) {
   if (!f?.left) return 'Niemand zu erkennen. Stell dich oder setz dich ins Bild.';
   const sides = view === 'side' ? [direction([f]) === 1 ? f.right : f.left] : [f.left, f.right], p = sides.flatMap(s => ['shoulder', 'hip', 'knee', 'ankle'].map(n => s[n])), m = 0.02;
-  if (p.some(([x, y]) => x < w * m || x > w * (1 - m) || y < h * m || y > h * (1 - m))) return 'Du bist nicht ganz im Bild. Stell das Handy weiter weg.';
+  if (p.some(([x, y]) => x < w * m || x > w * (1 - m) || y < h * m || y > h * (1 - m))) return `Du bist nicht ganz im Bild. ${w > h ? 'Stell das Handy hochkant oder etwas weiter weg.' : 'Stell das Handy etwas weiter weg.'}`;
   if (p.some(q => q[2] < LIMITS.see)) return 'Nicht alle Gelenke sind zu sehen. Gibt es genug Licht und ist das Bein frei?';
   const wide = Math.abs(f.left.shoulder[0] - f.right.shoulder[0]), long = Math.hypot((f.left.shoulder[0] + f.right.shoulder[0] - f.left.hip[0] - f.right.hip[0]) / 2, (f.left.shoulder[1] + f.right.shoulder[1] - f.left.hip[1] - f.right.hip[1]) / 2);
   if (view === 'side' && wide > long * 0.6) return 'Das sieht nicht nach einer Aufnahme von der Seite aus.';
