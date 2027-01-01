@@ -123,27 +123,47 @@ const PROGRESS = [
   { sport: 'ride', fits: (a, type) => a.watts > 0 && /cycl|bik|rid/.test(type), value: a => a.watts },
 ];
 const ENOUGH = 3, monthBefore = (m, n) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 - n, 1)).toISOString().slice(0, 7);
+const usable = (acts, rest, today) => Object.values(acts).flat().filter(a => a.date <= today && a.dur >= 600 && a.avgHr > rest + 20);
+const weighted = (l, f) => l.reduce((s, a) => s + f(a) * a.dur, 0) / l.reduce((s, a) => s + a.dur, 0);
+// Mittelwerte je Zeitraum, umgerechnet auf same: das mittlere Tempo oder die mittleren Watt aller Einheiten.
+function compareForm(all, rest, { sport, value }) {
+  const show = v => (sport === 'run' ? Math.round(1000 / v) : Math.round(v)); // Laufen in Sekunden je Kilometer
+  const same = weighted(all, value), ref = weighted(all, a => a.avgHr);
+  return {
+    ref: Math.round(ref), same: show(same),
+    part: l => { if (!l.length) return { n: 0 }; const out = weighted(l, value), hr = weighted(l, a => a.avgHr); return { n: l.length, out: show(out), hr: Math.round(hr), pulse: Math.round(rest + (hr - rest) * same / out), eff: out / (hr - rest) }; },
+  };
+}
+const formChange = (a, b) => Math.round((b.eff / a.eff - 1) * 1000) / 10, formTrend = c => (c >= 2 ? 'better' : c <= -2 ? 'worse' : 'same'), bare = ({ eff, ...m }) => m;
 export function progress({ acts, rest, today }) {
   if (!(rest > 0)) return [];
-  const list = Object.values(acts).flat().filter(a => a.date <= today && a.dur >= 600 && a.avgHr > rest + 20), thisMonth = today.slice(0, 7);
-  return PROGRESS.flatMap(({ sport, fits, value }) => {
-    const mine = list.filter(a => fits(a, String(a.type || '').toLowerCase())), of = m => mine.filter(a => a.date.startsWith(m));
+  const list = usable(acts, rest, today), thisMonth = today.slice(0, 7);
+  return PROGRESS.flatMap(kind => {
+    const mine = list.filter(a => kind.fits(a, String(a.type || '').toLowerCase())), of = m => mine.filter(a => a.date.startsWith(m));
     const skip = of(thisMonth).length >= ENOUGH ? 0 : 1, names = [2, 1, 0].map(n => monthBefore(thisMonth, n + skip)), all = names.flatMap(of);
     if (all.length < ENOUGH) return [];
-    const avg = (l, f) => l.reduce((s, a) => s + f(a) * a.dur, 0) / l.reduce((s, a) => s + a.dur, 0);
-    const show = v => (sport === 'run' ? Math.round(1000 / v) : Math.round(v)); // Laufen in Sekunden je Kilometer
-    const same = avg(all, value), ref = avg(all, a => a.avgHr);
-    const months = names.map(month => {
-      const l = of(month); if (!l.length) return { month, n: 0 };
-      const out = avg(l, value), hr = avg(l, a => a.avgHr);
-      return { month, n: l.length, out: show(out), hr: Math.round(hr), pulse: Math.round(rest + (hr - rest) * same / out), eff: out / (hr - rest) };
-    });
+    const { ref, same, part } = compareForm(all, rest, kind), months = names.map(month => ({ month, ...part(of(month)) }));
     // Verglichen wird der letzte Monat mit dem ersten, beide mit mindestens drei Einheiten.
-    const good = months.filter(m => m.n >= ENOUGH), a = good[0], b = good.at(-1), change = good.length > 1 && b === months[2] ? Math.round((b.eff / a.eff - 1) * 1000) / 10 : null;
-    return [{
-      sport, ref: Math.round(ref), same: show(same), months: months.map(({ eff, ...m }) => m), since: change === null ? null : a.month, change,
-      trend: change === null ? null : change >= 2 ? 'better' : change <= -2 ? 'worse' : 'same',
-    }];
+    const good = months.filter(m => m.n >= ENOUGH), a = good[0], b = good.at(-1), change = good.length > 1 && b === months[2] ? formChange(a, b) : null;
+    return [{ sport: kind.sport, ref, same, months: months.map(bare), since: change === null ? null : a.month, change, trend: change === null ? null : formTrend(change) }];
+  });
+}
+// Formverlauf über Quartale (q, höchstens acht) oder Jahre (y, höchstens fünf). since: ab diesem Tag sind die Daten je Sportart vollständig.
+// Der laufende Zeitraum (open) und ein nur zum Teil geladener (part) stehen in der Kurve, zählen aber nicht im Vergleich.
+// Quartale vergleichen mit demselben Quartal im Vorjahr, damit das Wetter ähnlich ist, sonst mit dem vollen davor.
+export const formStart = (today, by) => (by === 'y' ? `${today.slice(0, 4) - 5}-01-01` : `${monthBefore(today.slice(0, 7), 24 + (today.slice(5, 7) - 1) % 3)}-01`);
+export function formPeriods({ acts, rest, today, by, since = {} }) {
+  if (!(rest > 0)) return [];
+  const step = by === 'y' ? 12 : 3, list = usable(acts, rest, today), starts = [];
+  for (let m = formStart(today, by).slice(0, 7); m <= today.slice(0, 7); m = monthBefore(m, -step)) starts.push(m);
+  return PROGRESS.flatMap(kind => {
+    const mine = list.filter(a => kind.fits(a, String(a.type || '').toLowerCase())), of = m => mine.filter(a => a.date >= m && a.date < monthBefore(m, -step));
+    let names = starts.filter((m, i) => i < starts.length - 1 || of(m).length >= ENOUGH).slice(1 - starts.length); names = names.slice(Math.max(0, names.findIndex(m => of(m).length)));
+    const all = names.flatMap(of); if (all.length < ENOUGH) return [];
+    const { ref, same, part } = compareForm(all, rest, kind), from = since[kind.sport];
+    const parts = names.map(m => ({ from: `${m}-01`, ...part(of(m)), ...(m === starts.at(-1) ? { open: true } : {}), ...(!from || from > addDays(`${m}-01`, 14) ? { part: true } : {}) }));
+    const good = parts.filter(x => x.n >= ENOUGH && !x.open && !x.part), b = good.at(-1), year = b && `${b.from.slice(0, 4) - 1}${b.from.slice(4)}`, a = good.length > 1 ? good.find(x => x.from === year) || good.at(-2) : null, change = a && formChange(a, b);
+    return [{ sport: kind.sport, ref, same, parts: parts.map(bare), compare: a ? { from: a.from, to: b.from, diff: b.pulse - a.pulse, change, trend: formTrend(change) } : null }];
   });
 }
 

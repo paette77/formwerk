@@ -756,6 +756,25 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
+// ---------- Formverlauf über Quartale und Jahre ----------
+for (const [width, theme] of [[320, 'light'], [375, 'dark'], [1280, 'light']]) if (mine()) {
+  const s = setup({ iso: ISO }), page = await open(s, { width, theme }), tag = `formjahre-${width}-${theme}`; await s.get('/v1/summary');
+  const put = (d, i, hr) => s.storage.put('a:' + d, [{ id: 'f' + i, date: d, time: '07:00', type: i % 2 ? 'running' : 'road_biking', name: 'Erfunden', dur: 3600, dist: i % 2 ? 9800 + i % 5 * 60 : 30000, watts: i % 2 ? null : 170 + i % 4, avgHr: hr, zones: [0, 3600, 0, 0, 0] }]); // erfundene Werte
+  for (let d = '2025-09-20', i = 0; d < T; d = addDays(d, 4), i++) await put(d, i, 139 - Math.round(i / 12));
+  await s.storage.put('hr', { max: 188, rest: 50, floors: [94, 113, 132, 150, 169] }); await page.goto(HOME); await settle(page); await area(page, 'endurance'); await page.click('[data-formby=q]');
+  const ready = () => page.waitForFunction(() => document.querySelector('#formlong') && !/Wird geladen/.test(document.querySelector('#formlong').innerText));
+  await ready(); await step(`${tag}: noch wenig Daten`, () => has(page, /zwei volle Quartale[^]*Hohler Punkt[^]*nicht alles geladen[^]*ältere Daten von Garmin/)); await inspect(page, `${tag}-wenig`);
+  for (let d = '2023-01-03', i = 0; d < '2025-09-20'; d = addDays(d, 4), i++) await put(d, i, 150 - Math.round(i / 24)); await s.storage.put('aelter', { state: 'done', goal: '2023-01-01', start: '2025-11-01', at: '2023-01-01', gaps: 0 });
+  await page.reload(); await settle(page); await area(page, 'endurance'); await page.click('[data-formby=q]'); await ready();
+  await step(`${tag}: Quartale`, async () => { await has(page, /↓ \d+ Schläge\s+Okt–Dez 2025 gegenüber Okt–Dez 2024\s+Dein Puls ist bei gleicher Leistung gesunken[^]*Mittelwert\s+Watt\s+Puls\s+Fahrten\s+Jan–Mär 2026\s+läuft noch/); assert.deepEqual([await page.locator('[data-formline] .pt').count(), await page.locator('[data-formline] .pt.weak').count()], [8, 1]); }); await inspect(page, `${tag}-quartale`);
+  await page.click('[data-form=run]'); await step(`${tag}: Laufen`, () => has(page, /min\/km[^]*Okt–Dez 2025 gegenüber Okt–Dez 2024[^]*gleicher Pace/));
+  await page.click('[data-formby=y]'); await ready(); await step(`${tag}: Jahre`, async () => { await has(page, /2025 gegenüber 2024[^]*2026\s+läuft noch[^]*2025[^]*2024[^]*2023/); assert.equal(await page.locator('[data-formline] .pt').count(), 4); }); await page.click('#main summary:has-text("So liest du die Grafik")'); await inspect(page, `${tag}-jahre`);
+  await page.click('[data-formby=m]'); await step(`${tag}: Monate`, async () => assert.equal(await page.locator('[data-formline] .pt').count(), 3));
+  // Ohne Netz: Hinweis und neuer Versuch
+  await page.reload(); await settle(page); await page.route('**/v1/form*', r => r.abort()); await area(page, 'endurance'); await page.click('[data-formby=y]'); await page.waitForSelector('[data-act=formagain]'); await inspect(page, `${tag}-offline`); await page.unroute('**/v1/form*'); await page.click('[data-act=formagain]'); await page.waitForSelector('[data-formline]');
+  await page.context().close();
+}
+
 // ---------- Trainingsanalyse ----------
 for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [1280, 'light']]) {
   if (!mine()) continue;

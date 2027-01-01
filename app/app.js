@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.49.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.50.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -177,7 +177,7 @@ function goTo(tab) { if (!['home', 'cal'].includes(tab) || !signedIn()) return; 
 let T = null;
 async function loadImport() {
   if (T) return T;
-  try { const m = await import('./tpimport.js'); if (!T) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, submit, toast, today: isoToday, changed: () => L?.reset() }); T = m; } return T; } catch { throw new Error('Die Übernahme lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+  try { const m = await import('./tpimport.js'); if (!T) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, submit, toast, today: isoToday, changed: () => { formReset(); L?.reset(); } }); T = m; } return T; } catch { throw new Error('Die Übernahme lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 // Bild einer Einheit zum Teilen (share.js), lädt erst beim ersten Öffnen und geht danach auch ohne Netz.
 let I = null;
@@ -949,33 +949,61 @@ function weekCard() {
   const table = past.length ? `<details><summary class="small">Die Wochen davor</summary><ul class="units">${past.map(x => `<li><div class="row"><span class="small">Ab ${dayText(x.monday)}</span><span class="soft small">${x.easy} % locker${g && x.watch ? ' (Uhr)' : ''} · ${dur(x.sec)} h</span></div>${bar(x.easy)}</li>`).join('')}</ul></details>` : '';
   return card(`<div class="stack"><div><h2>Locker und intensiv</h2><p class="soft small">Diese Woche</p></div>${share}${a.hints.map(h => `<p class="banner info">${esc(h)}</p>`).join('')}${table}${gap}</div>`);
 }
-// Formverlauf (vom Nutzer so gewünscht): alle Einheiten, ein Mittelwert je Monat, drei Monate im Vergleich. Gezeigt wird der Puls bei gleicher Leistung oder Pace.
+// Formverlauf (vom Nutzer so gewünscht): alle Einheiten, ein Mittelwert je Zeitraum. Gezeigt wird der Puls bei gleicher Leistung oder Pace.
+// Monate stehen in der Zusammenfassung, Quartale und Jahre lädt die App erst beim Antippen (GET /v1/form). Sie bleiben nur im Arbeitsspeicher.
 const formOut = (p, v) => (p.sport === 'run' ? `${mss(v)} min/km` : `${num(v)} W`);
 const formMonth = (m, month = 'short') => dayText(`${m}-01`, { month });
-function formOne(p) {
-  const run = p.sport === 'run', name = run ? 'Laufen' : 'Rad', same = run ? 'gleicher Pace' : 'gleicher Leistung', at = p.months.map((m, i) => ({ ...m, i })).filter(m => m.n), last = at.at(-1);
-  const v = [p.ref, ...at.map(m => m.pulse)], lo = Math.min(...v, p.ref - 4) - 3, hi = Math.max(...v, p.ref + 4) + 3, w = CH.w - CH.l - CH.r, x = i => CH.l + w * (i + 0.5) / 3, y = n => CH.b - (n - lo) / (hi - lo) * (CH.b - CH.t);
-  const d = p.trend === null ? null : p.trend === 'same' ? 0 : last.pulse - p.months.find(m => m.month === p.since).pulse, n = Math.abs(d), since = p.since ? `seit ${formMonth(p.since, 'long')}` : '';
-  const head = d === null ? '' : d ? `${d < 0 ? '↓' : '↑'} ${num(n)} ${n === 1 ? 'Schlag' : 'Schläge'}` : 'Etwa gleich';
-  const text = d === null ? 'Für einen Vergleich braucht es mindestens zwei Monate mit je drei Einheiten.'
-    : d < 0 ? `Dein Puls ist ${since} bei ${same} <b>gesunken</b>. Das spricht für eine bessere Form.` : d > 0 ? `Dein Puls ist ${since} bei ${same} <b>gestiegen</b>. Hitze, Müdigkeit oder viel Training können dahinterstecken.` : `Dein Puls ist ${since} bei ${same} fast unverändert.`;
-  const row = (title, f) => `<tr><th>${title}</th>${p.months.map(m => `<td>${m.n ? f(m) : '–'}</td>`).join('')}</tr>`;
-  return `<div class="stack"><p class="soft">Dein Puls bei ${formOut(p, p.same)}</p>${head ? `<p class="big">${head}</p>` : ''}<p>${text}</p>
-    <svg class="longs s-${p.sport}" viewBox="0 0 ${CH.w} ${CH.h}" data-formline="${p.sport}" role="img" aria-label="${name}: Puls bei ${formOut(p, p.same)}: ${at.map(m => `${formMonth(m.month, 'long')} ${num(m.pulse)}`).join(', ')}">
+const QUARTERS = ['Jan–Mär', 'Apr–Jun', 'Jul–Sep', 'Okt–Dez'], quarter = d => (d.slice(5, 7) - 1) / 3;
+const formSpan = (d, by) => (by === 'y' ? d.slice(0, 4) : `${QUARTERS[quarter(d)]} ${d.slice(0, 4)}`);
+const formHead = (diff, trend) => { const n = trend === 'same' ? 0 : Math.abs(diff); return n ? `${diff < 0 ? '↓' : '↑'} ${num(n)} ${n === 1 ? 'Schlag' : 'Schläge'}` : 'Etwa gleich'; };
+function formText(p, diff, trend, when) {
+  const same = p.sport === 'run' ? 'gleicher Pace' : 'gleicher Leistung';
+  return trend === 'same' || !diff ? `Dein Puls ist${when} bei ${same} fast unverändert.` : diff < 0 ? `Dein Puls ist${when} bei ${same} <b>gesunken</b>. Das spricht für eine bessere Form.` : `Dein Puls ist${when} bei ${same} <b>gestiegen</b>. Hitze, Müdigkeit oder viel Training können dahinterstecken.`;
+}
+// points: { label, sub, long, n, pulse, weak }. weak = unvollständiger Zeitraum, hohler Punkt.
+function formCurve(p, points) {
+  const at = points.map((m, i) => ({ ...m, i })).filter(m => m.n), v = [p.ref, ...at.map(m => m.pulse)], lo = Math.min(...v, p.ref - 4) - 3, hi = Math.max(...v, p.ref + 4) + 3, w = CH.w - CH.l - CH.r, x = i => (CH.l + w * (i + 0.5) / points.length).toFixed(1), y = n => CH.b - (n - lo) / (hi - lo) * (CH.b - CH.t), deep = points.some(m => m.sub) ? 15 : 0;
+  return `<svg class="longs s-${p.sport}" viewBox="0 0 ${CH.w} ${CH.h + deep}" data-formline="${p.sport}" role="img" aria-label="${p.sport === 'run' ? 'Laufen' : 'Rad'}: Puls bei ${formOut(p, p.same)}: ${at.map(m => `${m.long} ${num(m.pulse)}`).join(', ')}">
     <rect class="warm" x="${CH.l}" width="${w}" y="${CH.t}" height="${y(p.ref) - CH.t}"/><rect class="calm" x="${CH.l}" width="${w}" y="${y(p.ref)}" height="${CH.b - y(p.ref)}"/><path class="ref" d="M${CH.l} ${y(p.ref)}H${CH.w - CH.r}"/><text x="${CH.l - 6}" y="${y(p.ref) + 4}" text-anchor="end">${num(p.ref)}</text>
-    ${at.length > 1 ? `<path class="line" d="${at.map((m, i) => `${i ? 'L' : 'M'}${x(m.i).toFixed(1)} ${y(m.pulse).toFixed(1)}`).join('')}"/>` : ''}${at.map(m => `<circle class="pt" cx="${x(m.i).toFixed(1)}" cy="${y(m.pulse).toFixed(1)}" r="5"/><text class="on" x="${x(m.i).toFixed(1)}" y="${(y(m.pulse) - 11).toFixed(1)}" text-anchor="middle">${num(m.pulse)}</text>`).join('')}
-    ${p.months.map((m, i) => `<text x="${x(i).toFixed(1)}" y="${CH.h - 4}" text-anchor="middle">${formMonth(m.month)}</text>`).join('')}</svg>
-    <p class="soft small"><b class="down">Grün:</b> Puls tiefer als im Schnitt, das ist gut. <b class="up">Gelb:</b> höher als im Schnitt.</p>
+    ${at.length > 1 ? `<path class="line" d="${at.map((m, i) => `${i ? 'L' : 'M'}${x(m.i)} ${y(m.pulse).toFixed(1)}`).join('')}"/>` : ''}${at.map(m => `<circle class="pt${m.weak ? ' weak' : ''}" cx="${x(m.i)}" cy="${y(m.pulse).toFixed(1)}" r="5"/><text class="on" x="${x(m.i)}" y="${(y(m.pulse) - 11).toFixed(1)}" text-anchor="middle">${num(m.pulse)}</text>`).join('')}
+    ${points.map((m, i) => `<text x="${x(i)}" y="${CH.h - 4}" text-anchor="middle">${m.label}</text>${m.sub ? `<text x="${x(i)}" y="${CH.h + 11}" text-anchor="middle">${m.sub}</text>` : ''}`).join('')}</svg>
+    <p class="soft small"><b class="down">Grün:</b> Puls tiefer als im Schnitt, das ist gut. <b class="up">Gelb:</b> höher als im Schnitt.${at.some(m => m.weak) ? ' <b>Hohler Punkt:</b> Der Zeitraum ist noch nicht vollständig.' : ''}</p>`;
+}
+function formOne(p) {
+  const run = p.sport === 'run', row = (title, f) => `<tr><th>${title}</th>${p.months.map(m => `<td>${m.n ? f(m) : '–'}</td>`).join('')}</tr>`;
+  const diff = p.trend === null ? null : p.months.filter(m => m.n).at(-1).pulse - p.months.find(m => m.month === p.since).pulse;
+  return `<div class="stack"><p class="soft">Dein Puls bei ${formOut(p, p.same)}</p>${diff === null ? '<p>Für einen Vergleich braucht es mindestens zwei Monate mit je drei Einheiten.</p>' : `<p class="big">${formHead(diff, p.trend)}</p><p>${formText(p, diff, p.trend, ` seit ${formMonth(p.since, 'long')}`)}</p>`}
+    ${formCurve(p, p.months.map(m => ({ ...m, label: formMonth(m.month), long: formMonth(m.month, 'long') })))}
     <table class="versus months"><tr><td class="soft small">Mittelwert</td>${p.months.map(m => `<th>${formMonth(m.month)}</th>`).join('')}</tr>${row(run ? 'Pace' : 'Watt', m => (run ? mss(m.out) : num(m.out)))}${row('Puls', m => num(m.hr))}${row(run ? 'Läufe' : 'Fahrten', m => num(m.n))}</table></div>`;
 }
+function formMany(p, by) {
+  const run = p.sport === 'run', c = p.compare, years = by === 'y', name = d => formSpan(d, by);
+  return `<div class="stack"><p class="soft">Dein Puls bei ${formOut(p, p.same)}</p>${c ? `<p class="big">${formHead(c.diff, c.trend)}</p><p class="soft small">${name(c.to)} gegenüber ${name(c.from)}</p><p>${formText(p, c.diff, c.trend, '')}</p>` : `<p>Für einen Vergleich braucht es zwei volle ${years ? 'Jahre' : 'Quartale'} mit je drei Einheiten.</p>`}
+    ${formCurve(p, p.parts.map((m, i) => ({ ...m, weak: m.open || m.part, long: name(m.from), label: years ? m.from.slice(0, 4) : `Q${quarter(m.from) + 1}`, sub: !years && (!i || !quarter(m.from)) ? m.from.slice(0, 4) : '' })))}
+    <table class="versus spans"><tr><td class="soft small">Mittelwert</td><th>${run ? 'Pace' : 'Watt'}</th><th>Puls</th><th>${run ? 'Läufe' : 'Fahrten'}</th></tr>${[...p.parts].reverse().map(m => `<tr><th>${name(m.from)}${m.open ? '<span>läuft noch</span>' : m.part ? '<span>nicht alles geladen</span>' : ''}</th>${m.n ? `<td>${run ? mss(m.out) : num(m.out)}</td><td>${num(m.hr)}</td><td>${num(m.n)}</td>` : '<td>–</td><td>–</td><td>0</td>'}</tr>`).join('')}</table></div>`;
+}
+let formLoaded = {}, formTurn = 0; // geladene Quartale und Jahre: { q: { stamp, data, error }, y: … }
+async function mountForm() {
+  const by = $('#formlong')?.dataset.by, stamp = S.data?.status.now; if (!by || formLoaded[by]?.stamp === stamp) return;
+  const my = formTurn, old = formLoaded[by]?.data; formLoaded[by] = { stamp, data: old };
+  let next; try { next = { stamp, data: await api('GET', '/v1/form?by=' + by) }; } catch (e) { next = { stamp, data: old, error: e.message }; }
+  if (my !== formTurn) return; // inzwischen abgemeldet oder Daten geändert
+  formLoaded[by] = next; if ($('#formlong')) render();
+}
+const formReset = () => { formLoaded = {}; formTurn++; };
 function progressCard() {
   const all = S.data.analysis?.progress; if (!all) return '';
   const list = all.filter(p => p.months), old = all.length && !list.length; // ältere Daten auf dem Gerät kennen die Monate noch nicht
+  const by = S.formBy || 'm', long = by === 'm' ? null : formLoaded[by] || {}, from = long?.data?.sports || (long ? [] : list);
   // Ein Schalter statt zwei Kurven (Wunsch des Nutzers). Ohne Auswahl zuerst Rad, außer es gibt nur Läufe.
-  const has = k => list.find(p => p.sport === k), sport = S.form || (!has('ride') && has('run') ? 'run' : 'ride'), one = has(sport);
+  const has = k => list.some(p => p.sport === k), sport = S.form || (!has('ride') && has('run') ? 'run' : 'ride'), one = from.find(p => p.sport === sport);
   const none = sport === 'run' ? 'Hier fehlen noch Werte. Es braucht mindestens drei Läufe mit Puls.' : 'Hier fehlen noch Werte. Es braucht mindestens drei Fahrten mit Puls und Wattmessung.';
-  return card(`<div class="stack"><div><h2>Formverlauf</h2><p class="small">Wie viel Puls brauchst du für dieselbe Leistung oder Pace? Geht die Linie nach unten, schlägt dein Herz dafür langsamer.</p></div>${old ? '<p class="soft">Die neuen Werte kommen, sobald die App wieder Verbindung zu deinem Server hat.</p>' : `<div class="seg" role="group" aria-label="Sportart">${[['ride', 'Rad'], ['run', 'Laufen']].map(([k, l]) => `<button data-form="${k}" aria-pressed="${k === sport}">${l}</button>`).join('')}</div>${one ? `<div class="twin">${formOne(one)}</div>` : `<p class="soft">${none}</p>`}`}${one ? `
-    <details><summary class="small">So liest du die Grafik</summary><div class="stack small"><p>Die App nimmt alle deine Läufe und alle Radfahrten mit Wattmessung und bildet für jeden Monat einen Mittelwert. Das siehst du in der Tabelle.</p><p>Mal bist du schneller unterwegs, mal langsamer. Damit sich die Monate vergleichen lassen, rechnet die App sie auf dieselbe Pace oder Leistung um. Übrig bleibt nur dein Puls, das ist die Linie.</p><ul class="plain"><li><b>Gestrichelt</b> ist dein mittlerer Puls aus allen drei Monaten.</li><li><b>Punkt darunter:</b> weniger Puls für dieselbe Leistung oder Pace.</li><li><b>Punkt darüber:</b> mehr Puls dafür, zum Beispiel durch Hitze oder Müdigkeit.</li></ul><p><b>Zielbild:</b> Die Linie sinkt von Monat zu Monat.</p><p>Weil alle Einheiten zählen, können auch viele Intervalle, Berge oder Wettkämpfe in einem Monat den Wert verschieben. Der laufende Monat kommt dazu, sobald er drei Einheiten hat.</p></div></details>` : ''}<p class="soft small">Das ist ein Trend, kein Leistungstest.</p></div>`, 'wide chart');
+  const pick = (key, label, options, now) => `<div class="seg" role="group" aria-label="${label}">${options.map(([k, l]) => `<button data-${key}="${k}" aria-pressed="${k === now}">${l}</button>`).join('')}</div>`, o = long?.data?.older;
+  const more = o?.state === 'run' ? 'Dein Server lädt gerade ältere Daten von Garmin. Schau später noch einmal nach.' : o?.options.length ? 'Weiter zurück vergleichen: Lade unter „Fortschritt“ ganz unten ältere Daten von Garmin.' : '';
+  const body = long ? (one ? `<div class="twin">${formMany(one, by)}</div>` : long.data ? `<p class="soft">${none}</p>` : long.error ? '' : '<p class="soft">Wird geladen …</p>') + (long.error ? `<p class="soft">Das lässt sich gerade nicht laden. ${esc(long.error)}</p><button class="btn" data-act="formagain">Noch einmal versuchen</button>` : '') + (more ? `<div class="stack"><p class="soft small">${more}</p><button class="btn" data-stats="week">Zu „Fortschritt“</button></div>` : '')
+    : old ? '<p class="soft">Die neuen Werte kommen, sobald die App wieder Verbindung zu deinem Server hat.</p>' : one ? `<div class="twin">${formOne(one)}</div>` : `<p class="soft">${none}</p>`;
+  return card(`<div class="stack"${long ? ` id="formlong" data-by="${by}"` : ''}><div><h2>Formverlauf</h2><p class="small">Wie viel Puls brauchst du für dieselbe Leistung oder Pace? Geht die Linie nach unten, schlägt dein Herz dafür langsamer.</p></div>${pick('form', 'Sportart', [['ride', 'Rad'], ['run', 'Laufen']], sport)}${pick('formby', 'Zeitraum', [['m', 'Monate'], ['q', 'Quartale'], ['y', 'Jahre']], by)}${body}${one ? `
+    <details><summary class="small">So liest du die Grafik</summary><div class="stack small"><p>Die App nimmt alle deine Läufe und alle Radfahrten mit Wattmessung und bildet für jeden Monat, jedes Quartal oder jedes Jahr einen Mittelwert. Das siehst du in der Tabelle.</p><p>Mal bist du schneller unterwegs, mal langsamer. Damit sich die Zeiträume vergleichen lassen, rechnet die App sie auf dieselbe Pace oder Leistung um. Übrig bleibt nur dein Puls, das ist die Linie.</p><ul class="plain"><li><b>Gestrichelt</b> ist dein mittlerer Puls aus allen gezeigten Zeiträumen.</li><li><b>Punkt darunter:</b> weniger Puls für dieselbe Leistung oder Pace.</li><li><b>Punkt darüber:</b> mehr Puls dafür, zum Beispiel durch Hitze oder Müdigkeit.</li></ul><p><b>Zielbild:</b> Die Linie sinkt mit der Zeit.</p><p><b>Quartale</b> sind drei Monate: Q1 ist Januar bis März. Verglichen wird mit demselben Quartal im Vorjahr, weil das Wetter dann ähnlich ist. Fehlt es, nimmt die App das volle Quartal davor. <b>Jahre</b> vergleicht sie mit dem vollen Jahr davor.</p><p>Weil alle Einheiten zählen, können auch viele Intervalle, Berge oder Wettkämpfe den Wert verschieben. Der laufende Zeitraum kommt dazu, sobald er drei Einheiten hat.</p></div></details>` : ''}<p class="soft small">Das ist ein Trend, kein Leistungstest.</p></div>`, 'wide chart');
 }
 function habitCard() {
   const names = { ...PASTS, lateHard: ['Spät hart trainiert', 'spät hart trainiert'] }, all = S.data.analysis?.habits; if (!all) return '';
@@ -1370,7 +1398,7 @@ const CALC = `<div class="text soft">
         <p>Bei acht trainierten Schwimmern lag die CSS etwas über dem Tempo, bei dem das Laktat gerade noch stabil bleibt (PubMed: <a href="https://doi.org/10.1055/s-2004-821227" target="_blank" rel="noopener noreferrer">Dekerle 2005</a>). Sie ist also ein Richtwert.</p>
         <p>Belastung und Intensität einer Einheit: beim Rad aus Watt und FTP, beim Laufen aus Tempo und Schwellenpace, beim Schwimmen aus Tempo und CSS. Der Server mittelt über 30 Sekunden und gewichtet harte Abschnitte stärker. Eine Stunde an der Schwelle ergibt 100. Steigungen gleicht er nicht aus. Geplante Werte schätzt er aus der Mitte jeder Zone. Die Formkurve rechnet weiter nach dem Puls.</p>
         <p>Entkopplung: Bei gleichmäßigen Läufen ab 60 und Radfahrten ab 90 Minuten mit Watt vergleicht er Tempo oder Leistung je Pulsschlag in beiden Hälften, ohne die ersten zehn Minuten. Hügelige Läufe bleiben weg. Unter 3 % heißt „niedrig“, bis 8 % „mäßig“, darüber „hoch“. Diese Grenzen sind eine Festlegung dieser App. Bei 82.303 Freizeitläufern waren im Marathon die mit niedriger Entkopplung schneller (PubMed: <a href="https://doi.org/10.1007/s40279-022-01680-5" target="_blank" rel="noopener noreferrer">Smyth 2022</a>). Das ist ein Zusammenhang, kein Beweis.</p>
-        <p>Formverlauf: Der Server nimmt alle Läufe und alle Radfahrten mit Watt und Puls ab zehn Minuten. Für jeden von drei Monaten bildet er den Mittelwert von Tempo oder Watt und Puls, lange Einheiten zählen dabei mehr. Dann rechnet er den Puls auf dasselbe Tempo oder dieselben Watt um. Dafür nimmt er an, dass der Puls über dem Ruhepuls gleichmäßig mit der Leistung steigt. Verglichen wird der letzte Monat mit dem ersten, ab je drei Einheiten. Ab 2 % Unterschied gilt es als Veränderung. Ein ähnlicher Wert passte bei 45 Freizeitläufern mittelstark zur Entwicklung im Leistungstest (PubMed: <a href="https://doi.org/10.1519/JSC.0000000000000349" target="_blank" rel="noopener noreferrer">Vesterinen 2014</a>).</p>
+        <p>Formverlauf: Der Server nimmt alle Läufe und alle Radfahrten mit Watt und Puls ab zehn Minuten. Für jeden Monat, jedes Quartal oder jedes Jahr bildet er den Mittelwert von Tempo oder Watt und Puls, lange Einheiten zählen dabei mehr. Dann rechnet er den Puls auf dasselbe Tempo oder dieselben Watt um. Dafür nimmt er an, dass der Puls über dem Ruhepuls gleichmäßig mit der Leistung steigt. Verglichen werden der letzte Monat mit dem ersten von dreien, das letzte volle Quartal mit demselben im Vorjahr und das letzte volle Jahr mit dem davor, ab je drei Einheiten. Er rechnet überall mit deinem heutigen Ruhepuls. Ab 2 % Unterschied gilt es als Veränderung. Ein ähnlicher Wert passte bei 45 Freizeitläufern mittelstark zur Entwicklung im Leistungstest (PubMed: <a href="https://doi.org/10.1519/JSC.0000000000000349" target="_blank" rel="noopener noreferrer">Vesterinen 2014</a>).</p>
         <p>Gewohnheiten: Verglichen werden Schlafdauer und HRV nach Tagen mit und ohne deine Angabe, ab je zehn Nächten. „Spät hart trainiert“ erkennt die App selbst: mindestens 10 Minuten über locker, Ende höchstens 4 Stunden vor dem Einschlafen. „Nachts gestört“ wird nicht verglichen, das wäre selbstverständlich. Unter 15 Minuten oder 5 % gilt es als etwa gleich. Alle diese Grenzen sind Annahmen. Die Analyse ändert deinen Plan nicht.</p>
         <h3>Trainingszonen</h3><p>Gerechnet aus deinen Leistungswerten im Profil: Leistung in Prozent der FTP, Pace und Puls in Prozent der Schwelle, Schwimmen als Abstand zur CSS. Das sind übliche Richtwerte, keine Messung. Die Werte sind nur so gut wie dein letzter Test.</p><p>Unter „Mehr“ bei „Trainingsbereiche“ kannst du eine Methode mit 3 oder 5 Zonen wählen oder eigene Bereiche festlegen. Jeder bekommt eine Stufe von 1 bis 5. Bereiche, die sich mit anderen überschneiden, zählen dabei nicht mit. Mit diesen Stufen rechnet der Server Belastung, locker und intensiv weiter, die App zeigt überall deine Bereiche. Zone 1 bis 5 meint in diesen Erklärungen immer die Stufe.</p>
         <h3>Morgen-Check</h3><p>Fünf Fragen mit je 1 bis 5 Punkten, zusammen höchstens 25. Fragen dieser Art werden bei Sportlern häufig verwendet, wie eng sie mit der Belastung zusammenhängen, ist aber uneinheitlich (Übersicht: doi.org/10.4085/1062-6050-0528.19).</p>
@@ -1436,7 +1464,7 @@ function render() {
   main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
   if (endless()) { if (at) holdAt(at); else toToday(); calSeen(); }
-  mountLong(); B?.mount();
+  mountLong(); mountForm(); B?.mount();
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
   const nav = $('#tabs');
   nav.hidden = start || !S.data;
@@ -1648,7 +1676,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; L?.reset(); B?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1729,6 +1757,7 @@ const actions = {
   },
   weightdel: async b => { if (await submit(b, sheetErr(), () => saveWeight(null))) closeSheet(); },
   plandel: async b => { if (await submit(b, sheetErr(), () => savePlan({ delete: b.dataset.id }, 'Gelöscht'))) closeSheet(); },
+  formagain: () => { formReset(); render(); },
   bikes: bikesSheet, bikenew: () => bikeSheet(), bikeedit: b => bikeSheet((S.data.bikes || []).find(x => x.id === b.dataset.id)),
   bikedel: async b => { if (await submit(b, sheetErr(), () => post('/v1/bikes', { delete: b.form.dataset.id }, 'Gelöscht'))) bikesSheet(); },
   privat: privacySheet,
@@ -1813,6 +1842,7 @@ document.addEventListener('click', e => {
   else if (d.kraft) loadKraft().then(k => k.open(d.kraft), e => toast(e.message));
   else if (d.range) { S.range = +d.range; render(); }
   else if (d.form) { S.form = d.form; render(); }
+  else if (d.formby) { S.formBy = d.formby; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
   else if (d.more !== undefined) openMore(d.more);
   else if (d.profile) profileSheets[d.profile]?.(d.nr);

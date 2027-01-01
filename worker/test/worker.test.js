@@ -788,6 +788,15 @@ await test('Wettkampf: Laufen, Rennrad, Gravel', async () => {
   let x = first(await post({ type: 'gravel_long', km: 160, goal: { total: 21600 } })); assert.deepEqual([x.peak, x.km, x.pace.ride.kmh, x.pace.run], [11, 160, 26.7, null]);
   x = first(await post({ id: x.id, type: 'gravel_long' })); eq(x.km, 160); x = first(await post({ id: x.id, type: 'run_half', goal: { total: 6330 } })); eq(x.km, undefined); eq(x.pace.run.perKm, 300); eq((await post({ type: 'run_other', km: 5000 })).status, 400);
 });
+await test('Formverlauf über Quartale und Jahre: gerechnet, nicht gespeichert', async () => {
+  const s = setup(), day = (d, hr, o = {}) => s.storage.put('a:' + d, [{ id: d, date: d, time: '07:00', type: 'road_biking', name: 'X', dur: 3600, dist: 30000, avgHr: hr, watts: 180, zones: [0, 3600, 0, 0, 0], ...o }]); await s.get('/v1/summary');
+  for (const [y, hr] of [[2024, 140], [2025, 130]]) for (const m of ['01', '05', '11']) await day(`${y}-${m}-05`, hr);
+  await s.storage.put('hr', { max: 188, rest: 50, floors: [94, 113, 132, 150, 169] }); await s.storage.put('aelter', { state: 'done', goal: '2024-01-01', start: '2025-11-01', at: '2024-01-01', gaps: 0 });
+  await s.storage.put('n:2024-03-03', [{ id: 'tp1', date: '2024-03-03', time: '', type: 'running', name: 'Übernommen', dur: 3600, dist: 9000, avgHr: 140, zones: [0, 3600, 0, 0, 0] }]);
+  const keys = [...s.storage.map.keys()].length, r = await s.get('/v1/form?by=y'); eq(r.status, 200); const ride = r.data.sports.find(x => x.sport === 'ride'); assert.deepEqual([r.data.by, ride.compare.from, ride.compare.to, ride.compare.trend, ride.parts.map(x => x.n)], ['y', '2024-01-01', '2025-01-01', 'better', [3, 3]]); eq(r.data.older.state, 'done');
+  const q = (await s.get('/v1/form?by=zz')).data; eq(q.by, 'q'); assert.ok(q.sports[0].parts.every(x => x.from >= '2024-01-01')); eq([...s.storage.map.keys()].length, keys);
+  eq((await s.call('GET', '/v1/form', undefined, { Authorization: 'Bearer falsch' })).status, 401);
+});
 await test('Ältere Wochen für den Endloskalender', async () => {
   const s = setup(), day = addDays(T, -200), get = async before => (await s.get('/v1/weeks?before=' + before)); await s.get('/v1/summary');
   for (const [d, id] of [[day, 501], [addDays(day, -100), 502]]) await s.storage.put('a:' + d, [activity(id, d, '07:00', 'running', 40)].map(a => ({ id: String(id), date: d, time: '07:00', type: 'running', name: 'Alter Lauf', dur: 2400, dist: 8000, avgHr: 130, zones: [0, 2400, 0, 0, 0] })));

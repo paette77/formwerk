@@ -488,6 +488,22 @@ test('Formverlauf: alle Einheiten, ein Mittelwert je Monat, drei Monate', () => 
   eq(run(three('03', 140, 2.5))[0].trend, null); eq(run([...three('01', 140, 2.5), act('2026-03-02', 140, 2.5), ...three('02', 140, 2.5).slice(1)])[0].trend, null); eq(run(l.slice(0, 2)).length, 0); eq(Y.progress({ acts: { x: l }, rest: null, today: T }).length, 0);
   const ride = run(l.map((a, i) => ({ ...a, type: 'virtual_ride', avgHr: 140, watts: i < 6 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.same, ride.trend, ride.months.map(m => m.out)], ['ride', 177, 'worse', [180, 180, 170]]); eq(run(l.map(a => ({ ...a, type: 'gravel_cycling' }))).length, 0);
 });
+test('Formverlauf über Quartale und Jahre', () => {
+  const act = (date, avgHr, o = {}) => ({ date, type: 'running', dur: 3600, dist: 9000, avgHr, ...o }), month = (m, hr) => ['03', '10', '20'].map(d => act(`${m}-${d}`, hr));
+  const get = (l, by, today = '2026-03-10', since = { run: '2023-01-01', ride: '2023-01-01' }) => Y.formPeriods({ acts: { x: l }, rest: 50, today, by, since });
+  const l = [...month('2024-02', 150), ...month('2024-11', 148), ...month('2025-02', 146), ...month('2025-06', 144), ...month('2025-11', 140), act('2026-01-05', 130), act('2026-02-05', 130), act('2026-03-05', 130)];
+  const q = get(l, 'q')[0]; assert.deepEqual(q.parts.map(x => [x.from, x.n, x.pulse ?? null, !!x.open]), [['2024-04-01', 0, null, false], ['2024-07-01', 0, null, false], ['2024-10-01', 3, 148, false], ['2025-01-01', 3, 146, false], ['2025-04-01', 3, 144, false], ['2025-07-01', 0, null, false], ['2025-10-01', 3, 140, false], ['2026-01-01', 3, 130, true]].slice(2));
+  // Dasselbe Quartal im Vorjahr, nicht das davor. Der laufende Zeitraum zählt nicht mit.
+  assert.deepEqual(q.compare, { from: '2024-10-01', to: '2025-10-01', diff: -8, change: 8.9, trend: 'better' });
+  const few = get(l.slice(6, 15), 'q')[0]; assert.deepEqual([few.compare.from, few.compare.to], ['2025-04-01', '2025-10-01']); // kein Vorjahr: das volle davor
+  const y = get(l, 'y')[0]; assert.deepEqual([y.parts.map(x => [x.from, x.n, x.pulse]), y.compare.from, y.compare.to, y.compare.trend], [[['2024-01-01', 6, 149], ['2025-01-01', 9, 143], ['2026-01-01', 3, 130]], '2024-01-01', '2025-01-01', 'better']);
+  // Am Jahresanfang fehlt das neue Jahr, bis drei Einheiten da sind. Nur zum Teil geladen: kein Vergleich.
+  assert.deepEqual(get(l, 'y', '2026-02-10')[0].parts.map(x => x.from), ['2024-01-01', '2025-01-01']);
+  const part = get(l, 'y', '2026-03-10', { run: '2024-09-01' })[0]; assert.deepEqual([part.parts.map(x => !!x.part), part.compare], [[true, false, false], null]); eq(get(l, 'y', '2026-03-10', { run: '2024-01-10' })[0].parts[0].part, undefined); eq(get(l, 'y', '2026-03-10', {})[0].compare, null);
+  eq(get(l.slice(0, 2), 'y').length, 0); eq(Y.formPeriods({ acts: { x: l }, rest: null, today: T, by: 'y' }).length, 0);
+  assert.deepEqual([Y.formStart('2027-01-01', 'q'), Y.formStart('2026-12-31', 'q'), Y.formStart('2027-01-01', 'y')], ['2025-01-01', '2024-10-01', '2022-01-01']);
+  const full = Array.from({ length: 30 }, (_, i) => month(new Date(Date.UTC(2024, 9 + i, 1)).toISOString().slice(0, 7), 140)).flat(); eq(get(full, 'q', '2026-12-31')[0].parts.length, 8);
+});
 test('Gewohnheiten erst ab je zehn Nächten', () => {
   const run = (yes, no, old = 0) => {
     const checks = {}; let i = 0; const add = c => { checks[M.addDays(T, -i++)] = c; };

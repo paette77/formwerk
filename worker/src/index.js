@@ -13,7 +13,7 @@ import { cleanBody, cleanFit, cleanSizes, MAX_FITS } from './bikefit.js';
 import { cleanUnit, fromPlan, MAX_UNITS, sameUnit } from './library.js';
 import { cleanExercises, cleanSteps, CONCEPTS, conceptFor, dayRules, draftHints, intensity, stepTotals, STYLES, styleHints, withTargets } from './session.js';
 import { applyOption, restore } from './adapt.js';
-import { addChecks, ownZones } from './analysis.js';
+import { addChecks, formPeriods, formStart, ownZones } from './analysis.js';
 import { cleanImport, overlay } from './imported.js';
 import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
@@ -22,7 +22,7 @@ import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } f
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.49.0';
+const VERSION = '1.50.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -321,6 +321,7 @@ export class Store {
     },
     'POST /v1/sessions': (q, b) => this.saveSessions(b),
     'GET /v1/progress': q => this.progress(q),
+    'GET /v1/form': q => this.formLong(q),
     'GET /v1/weeks': q => this.weeks(q),
     'GET /v1/older': async () => { await this.filesSoon(); return json(await this.olderState()); },
     'POST /v1/older': (q, b) => this.setOlder(b),
@@ -727,6 +728,14 @@ export class Store {
     const [days, acts, pulse, sess, hr, profile, weights, impDays, impActs, imp, d1, a1] = await Promise.all([this.listAll('d:', since), this.listAll('a:', since), this.listAll('h:', since), this.listAll('s:'), this.db.get('hr'), this.db.get('profile'), this.listAll('w:', since), this.listAll('m:', since), this.listAll('n:', since), this.importSpan(), this.edge('d:'), this.edge('a:')]);
     const sessions = Object.values(sess), all = overlay({ days, acts: ownZones(acts, pulse, zones(profile?.perf, profile?.areas)), sessions, weights, impDays, impActs });
     return json({ older: await this.olderState(), ...progress({ ...all, sessions, hr, first: [d1, a1].filter(Boolean).sort()[0] || null, imp, today, tz: this.tz, range, span }) });
+  }
+  // Formverlauf über Quartale oder Jahre, nur beim Öffnen gerechnet und nirgends gespeichert.
+  async formLong(q) {
+    const today = this.today(), by = q.get('by') === 'y' ? 'y' : 'q', from = formStart(today, by);
+    const [acts, impActs, sess, hr, days, older, a1, n1] = await Promise.all([this.listAll('a:', from), this.listAll('n:', from), this.listAll('s:'), this.db.get('hr'), this.listAll('d:', addDays(today, -30)), this.olderState(), this.edge('a:'), this.edge('n:')]);
+    const pulse = Object.values(days).map(d => d.rhr).filter(v => v > 0), rest = hr?.rest || (pulse.length ? pulse.reduce((n, v) => n + v, 0) / pulse.length : null);
+    const all = overlay({ days: {}, acts, sessions: Object.values(sess), weights: {}, impDays: {}, impActs }).acts, ride = older.at || a1;
+    return json({ by, older: { state: older.state, options: older.options }, sports: formPeriods({ acts: all, rest, today, by, since: { ride, run: [ride, n1].filter(Boolean).sort()[0] } }) }); // Übernommene Einheiten haben keine Watt
   }
   // Erster oder letzter Tag unter einem Schlüssel.
   async edge(prefix, reverse = false) { return [...(await this.db.list({ prefix, limit: 1, reverse })).keys()][0]?.slice(prefix.length); }
