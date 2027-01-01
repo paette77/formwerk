@@ -20,17 +20,16 @@ const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
 const GERMAN = ['Kompensationsbereich (KB)', 'Grundlagenausdauer 1 (GA1)', 'Grundlagenausdauer 2 (GA2)', 'Entwicklungsbereich (EB)', 'Spitzenbereich (SB)'], THREE = ['LIT', 'MIT', 'HIT'];
 // Bereiche des Nutzers aus TrainingPeaks („TRIAHOLIC Zones“, Fotos vom 01.01.2027): Beginn von Bereich 2 bis 5 in Prozent der Schwelle, bei Pace als Tempo. Sie ersetzen dort alle anderen Methoden mit 5 Zonen.
 const OWN = ['Regeneration (RE)', ...GERMAN.slice(1)], TRIAHOLIC = { ftp: [56, 76, 91, 106], runPace: [69, 80, 94, 106], css: [91, 94, 98, 103] };
-// Beginn von Zone 2 bis 5 in Prozent, passend zu den Richtwerten des Servers (Pace als Tempo, CSS bei 1:40). Alles Richtwerte, keine Messung.
-const FIVE = { ftp: [56, 76, 91, 106], lthrRide: [81, 90, 94, 100], runPace: [77.5, 87.7, 94.3, 101], lthrRun: [85, 90, 95, 100], css: [89.3, 94.3, 98, 103.1] };
+// Puls: Beginn von Bereich 2 bis 5 in Prozent vom Schwellenpuls, wie die Richtwerte des Servers. Keine Messung.
+const PULSE = { lthrRide: [81, 90, 94, 100], lthrRun: [85, 90, 95, 100] };
 const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'Maximalpuls'], ['hrr', 'Maximal- und Ruhepuls']] : [])];
 // Methoden je Typ. Der Nutzer möchte nur Modelle mit 3 und 5 Zonen (31.12.2026).
 function methods(key, type) {
   const m = (id, label, names, starts) => ({ id, label, names, starts });
   if (type === 'thr') {
-    // Nichts nach Coggan und beim Laufen nichts nach Friel (seit 1.51.1, Wunsch des Nutzers).
-    const s = FIVE[key], three = m('three', '3 Zonen (LIT, MIT, HIT)', THREE, key === 'css' ? [80, 100] : [s[1], 100]);
-    if (TRIAHOLIC[key]) return [m('triaholic', '5 Zonen TRIAHOLIC', OWN, TRIAHOLIC[key]), three];
-    return [...(key === 'lthrRide' ? [m('five', '5 Zonen nach Friel', NAMES, s)] : []), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), three];
+    // Keine Methode nach Coggan oder Friel (seit 1.51.1, Wunsch des Nutzers). Bei 3 Zonen beginnt MIT mit GA2, HIT an der Schwelle.
+    const own = TRIAHOLIC[key], s = own || PULSE[key];
+    return [own ? m('triaholic', '5 Zonen TRIAHOLIC', OWN, s) : m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen (LIT, MIT, HIT)', THREE, [s[1], 100])];
   }
   const s = [60, 70, 80, 90];
   return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen (LIT, MIT, HIT)', THREE, type === 'max' ? [82, 87] : [75, 82])];
