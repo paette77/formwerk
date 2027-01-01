@@ -115,7 +115,7 @@ export function zoneGap(hr, zones) {
   });
 }
 
-// Tempo (Laufen) oder Watt (Rad) umgerechnet auf denselben Puls. Nur lockere, längere Einheiten mit ähnlichem Puls.
+// Tempo (Laufen) oder Watt (Rad) umgerechnet auf denselben Puls, seit 1.46 auch andersherum: der Puls bei gleichem Tempo oder gleichen Watt (level). Nur lockere, längere Einheiten mit ähnlichem Puls.
 // Verglichen werden die letzten vier Wochen mit den vier davor. Einzelne Werte schwanken durch Hitze, Wind und Müdigkeit.
 const PROGRESS = [
   { sport: 'run', fits: (a, type) => a.dur >= 1800 && a.dist > 0 && /run/.test(type) && !/trail|treadmill|indoor|virtual/.test(type) && !(a.up > a.dist * 0.015), value: a => a.dist / a.dur },
@@ -129,16 +129,18 @@ export function progress({ acts, rest, races = [], today, weeks = 12 }) {
       .filter(a => { const s = split(a); return s && s.hard <= s.sec * 0.2; });
     if (all.length < 3) return [];
     const ref = Math.round(median(all.map(a => a.avgHr)));
-    const points = all.filter(a => Math.abs(a.avgHr - ref) <= 10).map(a => ({ date: a.date, v: value(a) * (ref - rest) / (a.avgHr - rest) }));
+    const points = all.filter(a => Math.abs(a.avgHr - ref) <= 10).map(a => ({ date: a.date, v: value(a) * (ref - rest) / (a.avgHr - rest), out: value(a), hr: a.avgHr }));
     if (points.length < 3) return [];
     const show = v => (sport === 'run' ? Math.round(1000 / v) : Math.round(v)); // Laufen in Sekunden je Kilometer
+    const level = median(points.map(p => p.v)), pulse = v => Math.round(rest + (ref - rest) * level / v); // level liegt genau bei Puls ref
     const part = (a, b) => points.filter(p => { const d = diffDays(today, p.date); return d >= a && d < b; }).map(p => p.v);
     const now = part(0, 28), before = part(28, 56), enough = now.length >= 3 && before.length >= 3;
     const change = enough ? Math.round((median(now) / median(before) - 1) * 1000) / 10 : null;
     return [{
       sport, ref, n: points.length, now: now.length >= 3 ? show(median(now)) : null, before: before.length >= 3 ? show(median(before)) : null, change,
+      level: show(level), pulseNow: now.length >= 3 ? pulse(median(now)) : null, pulseBefore: before.length >= 3 ? pulse(median(before)) : null,
       trend: change === null ? null : change >= 2 ? 'better' : change <= -2 ? 'worse' : 'same',
-      weeks: Array.from({ length: weeks }, (_, i) => { const m = addDays(first, 7 * i), l = points.filter(p => mondayOf(p.date) === m).map(p => p.v); return { monday: m, value: l.length ? show(median(l)) : null }; }),
+      weeks: Array.from({ length: weeks }, (_, i) => { const m = addDays(first, 7 * i), l = points.filter(p => mondayOf(p.date) === m), mid = k => median(l.map(p => p[k])); return l.length ? { monday: m, value: show(mid('v')), pulse: pulse(mid('v')), out: show(mid('out')), hr: Math.round(mid('hr')), n: l.length } : { monday: m, value: null }; }),
     }];
   });
 }

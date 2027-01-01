@@ -480,6 +480,8 @@ test('Formverlauf bei gleichem Puls', () => {
   for (const o of [{ type: 'treadmill_running' }, { type: 'trail_running' }, { dur: 1500 }, { up: 300 }, { zones: Zs(40, 20) }, { zones: [] }, { avgHr: null }]) eq(run(l.map(a => ({ ...a, ...o }))).length, 0, JSON.stringify(o));
   eq(Y.progress({ acts: { x: l }, rest: 50, today: T, races: l.map(a => ({ date: a.date })) }).length, 0);
   const ride = run(l.map((a, i) => ({ ...a, type: 'road_biking', watts: i < 3 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.now, ride.before, ride.trend], ['ride', 170, 180, 'worse']);
+  // Andersherum: Puls bei gleicher Leistung. Weniger Watt bei gleichem Puls heißt mehr Puls bei gleichen Watt.
+  assert.deepEqual([p.pulseNow < p.pulseBefore, ride.level, ride.pulseNow, ride.pulseBefore], [true, 175, 143, 138]); const w = ride.weeks.at(-1); assert.deepEqual([w.pulse, w.out, w.hr], [143, 170, 140]); eq(run(l.slice(0, 4))[0].pulseNow, null);
 });
 test('Gewohnheiten erst ab je zehn Nächten', () => {
   const run = (yes, no, old = 0) => {
