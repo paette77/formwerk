@@ -36,13 +36,13 @@ export function advise(m, { legs = null, before = [], loose = null } = {}) {
 }
 
 // Vergleich zweier Messungen: ältere a, neuere b. clear: größer als der Messfehler.
-export function compare(a, b) {
+export function compare(a, b, sides = false) {
   const rows = [];
   for (const [k, part, label] of [['knee', 'bottom', 'Kniebeugung unten'], ['knee', 'min', 'Knie am stärksten gebeugt'], ['hip', 'min', 'Hüftöffnung'], ['trunk', 'mean', 'Oberkörper'], ['shoulder', 'mean', 'Schulter'], ['elbow', 'mean', 'Ellenbogen']]) {
     const x = a.stats[k]?.[part], y = b.stats[k]?.[part]; if (x === null || y === null || x === undefined || y === undefined) continue;
     const turn = k === 'knee' ? v => 180 - v : v => v, from = Math.round(turn(x)), to = Math.round(turn(y)); rows.push({ label, from, to, diff: to - from, clear: Math.abs(to - from) >= SURE[k] });
   }
-  return { rows, fair: a.grip === b.grip && a.type === b.type && a.side === b.side && a.effort === b.effort };
+  return { rows, fair: a.grip === b.grip && a.type === b.type && (sides || a.side === b.side) && a.effort === b.effort };
 }
 
 // Maße aus dem Bild. p: Punkte { front, rear, bb, saddle, nose, bar } in Bildpunkten, base: Radstand in mm.

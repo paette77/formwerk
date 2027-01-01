@@ -3,7 +3,7 @@
 
 // Gelenke mit der Nummer bei MediaPipe Pose (links, rechts = +1).
 export const POINTS = { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27, heel: 29, toe: 31 };
-const NAMES = Object.keys(POINTS), LEG = ['knee', 'ankle', 'heel', 'toe'];
+const EAR = 7, NAMES = Object.keys(POINTS), LEG = ['knee', 'ankle', 'heel', 'toe'];
 
 // Annahmen, soweit keine Quelle dabeisteht.
 export const LIMITS = {
@@ -15,12 +15,12 @@ export const LIMITS = {
 };
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
-const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-const deg = r => r * 180 / Math.PI;
-const mean = l => l.reduce((s, x) => s + x, 0) / l.length;
-const sd = l => { const m = mean(l); return Math.sqrt(mean(l.map(x => (x - m) ** 2))); };
+export const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+export const deg = r => r * 180 / Math.PI;
+export const mean = l => l.reduce((s, x) => s + x, 0) / l.length;
+export const sd = l => { const m = mean(l); return Math.sqrt(mean(l.map(x => (x - m) ** 2))); };
 export const quantile = (l, q) => { const s = [...l].sort((a, b) => a - b), i = (s.length - 1) * q, k = Math.floor(i); return s[k] + ((s[k + 1] ?? s[k]) - s[k]) * (i - k); };
-const median = l => quantile(l, 0.5);
+export const median = l => quantile(l, 0.5);
 
 // Innenwinkel im Punkt b, 0 bis 180°. 180° heißt gestreckt.
 export function inner(a, b, c) {
@@ -45,7 +45,7 @@ export const ANGLES = {
 export function toFrame(marks, t, w, h) {
   if (!marks?.length) return { t, left: null, right: null };
   const side = k => Object.fromEntries(NAMES.map(n => { const m = marks[POINTS[n] + k]; return [n, [m.x * w, m.y * h, m.visibility ?? 1]]; }));
-  return { t, left: side(0), right: side(1) };
+  return { t, left: side(0), right: side(1), ears: marks.slice(EAR, EAR + 2).map(m => [m.x * w, m.y * h, m.visibility ?? 1]) };
 }
 
 // Blickrichtung: 1 = fährt nach rechts, dann sieht die Kamera die rechte Seite. Sonst -1 und links.
@@ -78,9 +78,9 @@ const pick = (body, leg) => Object.fromEntries(NAMES.map(n => [n, (LEG.includes(
 
 // Glättung ohne Verzögerung: um jedes Bild eine Parabel durch die Nachbarn, unsichere Punkte zählen weniger, Ausreißer gar nicht.
 // Kleine Lücken werden überbrückt, größere bleiben leer (null). fixed: von Hand gesetzte Punkte, sie gelten immer.
-export function smooth(track, half = LIMITS.half) {
+export function smooth(track, half = LIMITS.half, names = NAMES) {
   const out = track.map(p => ({ t: p.t, ...(p.swapped ? { swapped: true } : {}) }));
-  for (const n of NAMES) {
+  for (const n of names) {
     const pts = track.map(p => { const [x, y, v, fixed] = p[n]; return { t: p.t, x, y, w: fixed ? 4 : v >= LIMITS.see ? v : 0, fixed }; });
     const fit = (i, skip) => {
       const t0 = pts[i].t, use = []; let before = false, after = false;
@@ -181,7 +181,7 @@ export function turns(points, phase) {
   return out;
 }
 // Wert eines Winkels an einer Kurbelstellung, zwischen zwei Bildern gerade verbunden.
-const valueAt = (vals, phase, idx, want) => {
+export const valueAt = (vals, phase, idx, want) => {
   for (let j = 1; j < idx.length; j++) { const a = idx[j - 1], b = idx[j]; if (phase[a] <= want && phase[b] >= want && vals[a] !== null && vals[b] !== null) return vals[a] + (vals[b] - vals[a]) * (want - phase[a]) / ((phase[b] - phase[a]) || 1); }
   return null;
 };
@@ -198,6 +198,12 @@ export function analyse(frames, { near, all, one } = {}) {
     stats[k] = { n: each.length, min: mean(lo), max: mean(hi), minSd: sd(lo), maxSd: sd(hi), mean: mean(av), range: mean(hi.map((h, i) => h - lo[i])), bottom: low.length >= LIMITS.turns ? mean(low) : null, bottomSd: low.length ? sd(low) : null, curve };
   }
   return { near, dir, points, angles, phase: wheel?.phase || points.map(() => null), ratio: wheel?.ratio ?? null, turns: rounds, cadence: rounds.length ? 60 / mean(rounds.map(r => r.time)) : null, stats, enough };
+}
+
+// Kopfhöhe für die Aero-Ansicht: wie weit das Ohr über der Schulter liegt, in Prozent der Strecke Hüfte–Schulter. Ein Helm über den Ohren macht das ungenau.
+export function headOf(a, frames) {
+  const k = a.near === 'left' ? 0 : 1, l = []; frames.filter(f => f[a.near]).forEach((f, i) => { const p = a.points[i], e = f.ears?.[k]; if (e && e[2] >= LIMITS.see && p?.shoulder && p.hip) l.push((p.shoulder[1] - e[1]) / dist(p.shoulder, p.hip) * 100); });
+  return l.length >= 20 ? mean(l) : null;
 }
 
 // Bild am unteren Totpunkt zum Prüfen der Punkte: das deutlichste unter den passenden.
@@ -223,4 +229,16 @@ export function quality(a, frames, info = {}) {
   if (info.fps && info.fps < 20) add('warn', 'Das Video hat wenige Bilder je Sekunde. Die größte Streckung kann dazwischen liegen.');
   if (a.stats.knee?.maxSd > 4) add('warn', 'Das Knie streckt sich von Umdrehung zu Umdrehung verschieden weit. Tritt gleichmäßig oder prüfe die Gelenkpunkte.');
   return { list: out, level: out.some(x => x.level === 'bad') ? 'bad' : out.some(x => x.level === 'warn') ? 'warn' : 'good' };
+}
+
+// Live-Kamera: Ist der Fahrer ganz im Bild? Gibt einen kurzen Hinweis zurück, '' heißt gut.
+export function framed(f, w, h, view) {
+  if (!f?.left) return 'Niemand zu erkennen. Stell dich oder setz dich ins Bild.';
+  const sides = view === 'side' ? [direction([f]) === 1 ? f.right : f.left] : [f.left, f.right], p = sides.flatMap(s => ['shoulder', 'hip', 'knee', 'ankle'].map(n => s[n])), m = 0.02;
+  if (p.some(([x, y]) => x < w * m || x > w * (1 - m) || y < h * m || y > h * (1 - m))) return 'Du bist nicht ganz im Bild. Stell das Handy weiter weg.';
+  if (p.some(q => q[2] < LIMITS.see)) return 'Nicht alle Gelenke sind zu sehen. Gibt es genug Licht und ist das Bein frei?';
+  const wide = Math.abs(f.left.shoulder[0] - f.right.shoulder[0]), long = Math.hypot((f.left.shoulder[0] + f.right.shoulder[0] - f.left.hip[0] - f.right.hip[0]) / 2, (f.left.shoulder[1] + f.right.shoulder[1] - f.left.hip[1] - f.right.hip[1]) / 2);
+  if (view === 'side' && wide > long * 0.6) return 'Das sieht nicht nach einer Aufnahme von der Seite aus.';
+  if (Math.hypot(p[0][0] - p[3][0], p[0][1] - p[3][1]) < 220) return 'Du bist recht klein im Bild. Geh mit dem Handy etwas näher heran.';
+  return '';
 }

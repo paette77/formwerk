@@ -25,3 +25,21 @@ export async function load(onStep = () => {}) {
 // Zeitstempel absichtlich eine Sekunde auseinander: Sonst glättet die KI selbst und hinkt der Bewegung hinterher. Geglättet wird in motion.js.
 export const find = canvas => finder.detectForVideo(canvas, clock += 1000).landmarks[0];
 export function close() { finder?.close(); finder = null; }
+
+// ---------- Umriss des Körpers, nur für die Fläche von vorn ----------
+// Eigene Instanz auf der Grafikeinheit: Auf dem Prozessor bricht MediaPipe 0.10.35 beim Umriss ab. Die Gelenke bleiben beim Prozessor, damit alle Messungen vergleichbar sind.
+let cutter = null, ticks = 0;
+export async function loadShape(onStep = () => {}) {
+  if (cutter) return;
+  let lib, model; const total = Object.values(SIZE).reduce((a, b) => a + b, 0); let have = 0; const step = n => { have += n; onStep(Math.min(1, have / total)); };
+  try { [lib, model] = await Promise.all([import('./vendor/vision.js'), read('pose_full.task', step), read('vision_wasm_internal.wasm', step)]); } catch { throw new Error('Die Erkennung lässt sich gerade nicht laden.'); }
+  try { cutter = await lib.PoseLandmarker.createFromOptions({ wasmLoaderPath: `${DIR}vision_wasm_internal.js`, wasmBinaryPath: `${DIR}vision_wasm_internal.wasm` }, { baseOptions: { modelAssetBuffer: model, delegate: 'GPU' }, runningMode: 'VIDEO', numPoses: 1, outputSegmentationMasks: true }); } catch { cutter = null; throw new Error('Auf diesem Gerät lässt sich der Umriss nicht berechnen. Die anderen Werte gelten weiter.'); }
+}
+// Anteil des Körpers am Bild und wie viele der Punkte (0 bis 1) im Umriss liegen. paint: Umriss zum Zeigen einfärben.
+export function shape(canvas, points, paint) {
+  const r = cutter.detectForVideo(canvas, ticks += 1000), m = r.segmentationMasks?.[0]; if (!m) return null;
+  const a = m.getAsFloat32Array(), w = m.width, h = m.height; let n = 0, inside = 0; for (let i = 0; i < a.length; i++) if (a[i] > 0.5) n++;
+  for (const [x, y] of points) if (a[Math.min(h - 1, Math.max(0, Math.round(y * h))) * w + Math.min(w - 1, Math.max(0, Math.round(x * w)))] > 0.5) inside++;
+  paint?.(a, w, h); m.close(); return { share: n / a.length, inside };
+}
+export function closeShape() { cutter?.close(); cutter = null; }

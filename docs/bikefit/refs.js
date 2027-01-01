@@ -9,6 +9,12 @@ export const SOURCES = {
   heil: { name: 'Heil 1997', doi: '10.1007/s004210050141', what: 'Kein bester Winkel für alle: Am günstigsten waren Winkel nahe an denen des eigenen Rads.' },
   comfort: { name: 'Priego Quesada 2017', doi: '10.1080/02640414.2016.1215496', what: '20 Radfahrer, je 45 Minuten: Aufrechter war bequemer (45 und 55° besser als 35°), stark gebeugte Knie waren unbequemer.' },
   flex: { name: 'Holliday und Swart 2021', doi: '10.1016/j.smhs.2021.02.007', what: '50 gut trainierte Radfahrer (nur Männer): Wer hinten am Oberschenkel beweglicher war, fuhr mit höherem Sattel und tieferem Lenker. Sattelhöhe samt Kurbel im Schnitt 97 % der Beinlänge (Schwankung ±2 %). Das zeigt einen Zusammenhang, keinen Beweis.' },
+  carpes: { name: 'Carpes 2010', doi: '10.1016/j.ptsp.2010.06.005', what: 'Übersicht: Unterschiede zwischen links und rechts sind beim Radfahren häufig und ändern sich mit Anstrengung und Trittfrequenz. Der Zusammenhang mit Verletzungen ist nicht geklärt.' },
+  sauer: { name: 'Sauer 2007', doi: '10.1249/mss.0b013e3181568b66', what: '26 erfahrene Radfahrer: Das Becken dreht sich beim Treten um etwa 3° und kippt um etwa 2° zur tretenden Seite. Das gehört zum normalen Sitzen.' },
+  millour: { name: 'Millour 2021', doi: '10.1080/02640414.2020.1845440', what: '22 Radfahrer: Ein größerer Abstand der Füße änderte die Bewegung der Beine nicht messbar.' },
+  debraux: { name: 'Debraux 2011', doi: '10.1080/14763141.2011.592209', what: 'Übersicht: Der Luftwiderstand hängt von der Fläche von vorn und vom Widerstandsbeiwert ab. Die Fläche allein reicht nicht.' },
+  area: { name: 'Debraux 2009', doi: '10.1055/s-0028-1105940', what: '9 Radfahrer: Die Fläche von vorn lässt sich aus Fotos zuverlässig bestimmen, dort von Hand am Computer umrandet.' },
+  chabroux: { name: 'Chabroux 2012', doi: '10.1123/jab.28.3.317', what: '9 Profis im Windkanal, Zeitfahren: Ellenbogen zusammen und Hände an den Schalthebeln senkten den Widerstand, ein höherer Sattel erhöhte ihn um etwa 3 %.' },
   neural: { name: 'Studie zu KI-Gelenkpunkten auf dem Rad 2023', doi: '10.1007/s11332-023-01075-7', what: '26 Radfahrer: typische Fehler von 3 bis 9° mit der hier genutzten KI, am Fuß schlecht. Davon lag nur die Zusammenfassung vor.' },
   openpose: { name: 'Bini 2023', doi: '10.1080/02640414.2023.2194725', what: 'Ähnliche KI: Fehler an Hüfte und Knie 4 bis 8°, am Knöchel 15 bis 22°.' },
 };

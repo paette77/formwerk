@@ -1002,6 +1002,10 @@ await test('BikeFit: nur nach Zustimmung, nur Zahlen, im Export, löschbar', asy
   r = (await post({ action: 'body', test: 'floor', value: null, date: '2026-03-01' })).data; eq(Object.keys(r.body.tests).length, 1); eq((await post({ action: 'quatsch' })).status, 400);
   const e = (await s.get('/v1/export')).data; eq(e.bikefits.length, 1); eq(e.bikefit.body.leg, 92.5); assert.ok(!/bikefit|"f:|Beinl/.test((await s.get('/v1/summary')).text));
   await s.post('/v1/bikes', { delete: id }); r = (await s.get('/v1/bikefit')).data; assert.deepEqual(r.bikes, {}); eq(r.fits[0].name, 'Testrad');
+  // Von vorn und hinten (seit 1.43): nur bekannte Zahlen, ohne beide Knie abgelehnt.
+  const front = { left: { out: 4.26, path: 9, curve, fremd: 1 }, right: { out: -3, path: 8 }, hipSway: 7, elbows: 110, area: 0.41234, points: [1], hipsMove: 999 }, von = { ...fit, view: 'front', front }; r = (await post({ action: 'save', fit: von })).data; const vf = r.fits.find(x => x.id === r.saved);
+  eq(vf.view, 'front'); assert.deepEqual(vf.stats, {}); assert.deepEqual(vf.front, { left: { out: 4.3, path: 9, curve }, right: { out: -3, path: 8 }, hipSway: 7, elbows: 110, area: 0.412 }); assert.ok(!('view' in r.fits.find(x => x.id !== r.saved)));
+  for (const x of [{ ...von, front: { ...front, right: null } }, { ...von, front: null }, { ...fit, view: 'oben', stats: {} }]) eq((await post({ action: 'save', fit: x })).status, 400); eq((await s.get('/v1/export')).data.bikefits.length, 2);
   r = (await post({ action: 'stop' })).data; eq(r.consent, null); eq(r.fits.length, 0); assert.ok(![...s.storage.map.keys()].some(k => /^f:|^bikefit$/.test(k)));
   await post({ consent: true, action: 'save', fit }); await s.post('/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); assert.deepEqual([...s.storage.map.keys()], ['meta']);
 });
