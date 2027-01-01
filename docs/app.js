@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.48.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.49.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -960,7 +960,7 @@ function formOne(p) {
   const text = d === null ? 'Für einen Vergleich braucht es mindestens zwei Monate mit je drei Einheiten.'
     : d < 0 ? `Dein Puls ist ${since} bei ${same} <b>gesunken</b>. Das spricht für eine bessere Form.` : d > 0 ? `Dein Puls ist ${since} bei ${same} <b>gestiegen</b>. Hitze, Müdigkeit oder viel Training können dahinterstecken.` : `Dein Puls ist ${since} bei ${same} fast unverändert.`;
   const row = (title, f) => `<tr><th>${title}</th>${p.months.map(m => `<td>${m.n ? f(m) : '–'}</td>`).join('')}</tr>`;
-  return `<div class="stack"><div><h3>${name}</h3><p class="soft small">Dein Puls bei ${formOut(p, p.same)}</p></div>${head ? `<p class="big">${head}</p>` : ''}<p>${text}</p>
+  return `<div class="stack"><p class="soft">Dein Puls bei ${formOut(p, p.same)}</p>${head ? `<p class="big">${head}</p>` : ''}<p>${text}</p>
     <svg class="longs s-${p.sport}" viewBox="0 0 ${CH.w} ${CH.h}" data-formline="${p.sport}" role="img" aria-label="${name}: Puls bei ${formOut(p, p.same)}: ${at.map(m => `${formMonth(m.month, 'long')} ${num(m.pulse)}`).join(', ')}">
     <rect class="warm" x="${CH.l}" width="${w}" y="${CH.t}" height="${y(p.ref) - CH.t}"/><rect class="calm" x="${CH.l}" width="${w}" y="${y(p.ref)}" height="${CH.b - y(p.ref)}"/><path class="ref" d="M${CH.l} ${y(p.ref)}H${CH.w - CH.r}"/><text x="${CH.l - 6}" y="${y(p.ref) + 4}" text-anchor="end">${num(p.ref)}</text>
     ${at.length > 1 ? `<path class="line" d="${at.map((m, i) => `${i ? 'L' : 'M'}${x(m.i).toFixed(1)} ${y(m.pulse).toFixed(1)}`).join('')}"/>` : ''}${at.map(m => `<circle class="pt" cx="${x(m.i).toFixed(1)}" cy="${y(m.pulse).toFixed(1)}" r="5"/><text class="on" x="${x(m.i).toFixed(1)}" y="${(y(m.pulse) - 11).toFixed(1)}" text-anchor="middle">${num(m.pulse)}</text>`).join('')}
@@ -971,8 +971,10 @@ function formOne(p) {
 function progressCard() {
   const all = S.data.analysis?.progress; if (!all) return '';
   const list = all.filter(p => p.months), old = all.length && !list.length; // ältere Daten auf dem Gerät kennen die Monate noch nicht
-  const none = [['run', 'Laufen: Hier fehlen noch Werte. Es braucht mindestens drei Läufe mit Puls.'], ['ride', 'Rad: Hier fehlen noch Werte. Es braucht mindestens drei Fahrten mit Puls und Wattmessung.']].filter(([k]) => !list.some(p => p.sport === k));
-  return card(`<div class="stack"><div><h2>Formverlauf</h2><p class="small">Wie viel Puls brauchst du für dieselbe Leistung oder Pace? Geht die Linie nach unten, schlägt dein Herz dafür langsamer.</p></div>${old ? '<p class="soft">Die neuen Werte kommen, sobald die App wieder Verbindung zu deinem Server hat.</p>' : `${list.length ? `<div class="twin">${list.map(formOne).join('')}</div>` : ''}${none.map(([, t]) => `<p class="soft small">${t}</p>`).join('')}`}${list.length ? `
+  // Ein Schalter statt zwei Kurven (Wunsch des Nutzers). Ohne Auswahl zuerst Rad, außer es gibt nur Läufe.
+  const has = k => list.find(p => p.sport === k), sport = S.form || (!has('ride') && has('run') ? 'run' : 'ride'), one = has(sport);
+  const none = sport === 'run' ? 'Hier fehlen noch Werte. Es braucht mindestens drei Läufe mit Puls.' : 'Hier fehlen noch Werte. Es braucht mindestens drei Fahrten mit Puls und Wattmessung.';
+  return card(`<div class="stack"><div><h2>Formverlauf</h2><p class="small">Wie viel Puls brauchst du für dieselbe Leistung oder Pace? Geht die Linie nach unten, schlägt dein Herz dafür langsamer.</p></div>${old ? '<p class="soft">Die neuen Werte kommen, sobald die App wieder Verbindung zu deinem Server hat.</p>' : `<div class="seg" role="group" aria-label="Sportart">${[['ride', 'Rad'], ['run', 'Laufen']].map(([k, l]) => `<button data-form="${k}" aria-pressed="${k === sport}">${l}</button>`).join('')}</div>${one ? `<div class="twin">${formOne(one)}</div>` : `<p class="soft">${none}</p>`}`}${one ? `
     <details><summary class="small">So liest du die Grafik</summary><div class="stack small"><p>Die App nimmt alle deine Läufe und alle Radfahrten mit Wattmessung und bildet für jeden Monat einen Mittelwert. Das siehst du in der Tabelle.</p><p>Mal bist du schneller unterwegs, mal langsamer. Damit sich die Monate vergleichen lassen, rechnet die App sie auf dieselbe Pace oder Leistung um. Übrig bleibt nur dein Puls, das ist die Linie.</p><ul class="plain"><li><b>Gestrichelt</b> ist dein mittlerer Puls aus allen drei Monaten.</li><li><b>Punkt darunter:</b> weniger Puls für dieselbe Leistung oder Pace.</li><li><b>Punkt darüber:</b> mehr Puls dafür, zum Beispiel durch Hitze oder Müdigkeit.</li></ul><p><b>Zielbild:</b> Die Linie sinkt von Monat zu Monat.</p><p>Weil alle Einheiten zählen, können auch viele Intervalle, Berge oder Wettkämpfe in einem Monat den Wert verschieben. Der laufende Monat kommt dazu, sobald er drei Einheiten hat.</p></div></details>` : ''}<p class="soft small">Das ist ein Trend, kein Leistungstest.</p></div>`, 'wide chart');
 }
 function habitCard() {
@@ -1810,6 +1812,7 @@ document.addEventListener('click', e => {
   else if (d.stats) { S.stats = d.stats; render(); }
   else if (d.kraft) loadKraft().then(k => k.open(d.kraft), e => toast(e.message));
   else if (d.range) { S.range = +d.range; render(); }
+  else if (d.form) { S.form = d.form; render(); }
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
   else if (d.more !== undefined) openMore(d.more);
   else if (d.profile) profileSheets[d.profile]?.(d.nr);
