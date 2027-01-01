@@ -115,32 +115,34 @@ export function zoneGap(hr, zones) {
   });
 }
 
-// Tempo (Laufen) oder Watt (Rad) umgerechnet auf denselben Puls, seit 1.46 auch andersherum: der Puls bei gleichem Tempo oder gleichen Watt (level). Nur lockere, längere Einheiten mit ähnlichem Puls.
-// Verglichen werden die letzten vier Wochen mit den vier davor. Einzelne Werte schwanken durch Hitze, Wind und Müdigkeit.
+// Formverlauf, vom Nutzer so gewünscht: alle Läufe und Radfahrten, ein Mittelwert je Monat, drei Monate im Vergleich.
+// Je Monat Tempo oder Watt und Puls im Mittel (nach Dauer gewichtet), daraus der Puls bei gleichem Tempo oder gleichen Watt (same). same liegt genau beim mittleren Puls (ref).
+// Der laufende Monat zählt erst ab drei Einheiten, sonst sind es die drei Monate davor. Einheiten unter zehn Minuten bleiben weg.
 const PROGRESS = [
-  { sport: 'run', fits: (a, type) => a.dur >= 1800 && a.dist > 0 && /run/.test(type) && !/trail|treadmill|indoor|virtual/.test(type) && !(a.up > a.dist * 0.015), value: a => a.dist / a.dur },
-  { sport: 'ride', fits: (a, type) => a.dur >= 2700 && a.watts > 0 && /cycl|bik|rid/.test(type), value: a => a.watts },
+  { sport: 'run', fits: (a, type) => a.dist > 0 && /run/.test(type), value: a => a.dist / a.dur },
+  { sport: 'ride', fits: (a, type) => a.watts > 0 && /cycl|bik|rid/.test(type), value: a => a.watts },
 ];
-export function progress({ acts, rest, races = [], today, weeks = 12 }) {
+const ENOUGH = 3, monthBefore = (m, n) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7) - 1 - n, 1)).toISOString().slice(0, 7);
+export function progress({ acts, rest, today }) {
   if (!(rest > 0)) return [];
-  const first = addDays(mondayOf(today), -7 * (weeks - 1)), raceDays = new Set(races.map(r => r.date));
+  const list = Object.values(acts).flat().filter(a => a.date <= today && a.dur >= 600 && a.avgHr > rest + 20), thisMonth = today.slice(0, 7);
   return PROGRESS.flatMap(({ sport, fits, value }) => {
-    const all = Object.values(acts).flat().filter(a => a.date >= first && a.date <= today && !raceDays.has(a.date) && a.avgHr > rest + 20 && fits(a, String(a.type || '').toLowerCase()))
-      .filter(a => { const s = split(a); return s && s.hard <= s.sec * 0.2; });
-    if (all.length < 3) return [];
-    const ref = Math.round(median(all.map(a => a.avgHr)));
-    const points = all.filter(a => Math.abs(a.avgHr - ref) <= 10).map(a => ({ date: a.date, v: value(a) * (ref - rest) / (a.avgHr - rest), out: value(a), hr: a.avgHr }));
-    if (points.length < 3) return [];
+    const mine = list.filter(a => fits(a, String(a.type || '').toLowerCase())), of = m => mine.filter(a => a.date.startsWith(m));
+    const skip = of(thisMonth).length >= ENOUGH ? 0 : 1, names = [2, 1, 0].map(n => monthBefore(thisMonth, n + skip)), all = names.flatMap(of);
+    if (all.length < ENOUGH) return [];
+    const avg = (l, f) => l.reduce((s, a) => s + f(a) * a.dur, 0) / l.reduce((s, a) => s + a.dur, 0);
     const show = v => (sport === 'run' ? Math.round(1000 / v) : Math.round(v)); // Laufen in Sekunden je Kilometer
-    const level = median(points.map(p => p.v)), pulse = v => Math.round(rest + (ref - rest) * level / v); // level liegt genau bei Puls ref
-    const part = (a, b) => points.filter(p => { const d = diffDays(today, p.date); return d >= a && d < b; }).map(p => p.v);
-    const now = part(0, 28), before = part(28, 56), enough = now.length >= 3 && before.length >= 3;
-    const change = enough ? Math.round((median(now) / median(before) - 1) * 1000) / 10 : null;
+    const same = avg(all, value), ref = avg(all, a => a.avgHr);
+    const months = names.map(month => {
+      const l = of(month); if (!l.length) return { month, n: 0 };
+      const out = avg(l, value), hr = avg(l, a => a.avgHr);
+      return { month, n: l.length, out: show(out), hr: Math.round(hr), pulse: Math.round(rest + (hr - rest) * same / out), eff: out / (hr - rest) };
+    });
+    // Verglichen wird der letzte Monat mit dem ersten, beide mit mindestens drei Einheiten.
+    const good = months.filter(m => m.n >= ENOUGH), a = good[0], b = good.at(-1), change = good.length > 1 && b === months[2] ? Math.round((b.eff / a.eff - 1) * 1000) / 10 : null;
     return [{
-      sport, ref, n: points.length, now: now.length >= 3 ? show(median(now)) : null, before: before.length >= 3 ? show(median(before)) : null, change,
-      level: show(level), pulseNow: now.length >= 3 ? pulse(median(now)) : null, pulseBefore: before.length >= 3 ? pulse(median(before)) : null,
+      sport, ref: Math.round(ref), same: show(same), months: months.map(({ eff, ...m }) => m), since: change === null ? null : a.month, change,
       trend: change === null ? null : change >= 2 ? 'better' : change <= -2 ? 'worse' : 'same',
-      weeks: Array.from({ length: weeks }, (_, i) => { const m = addDays(first, 7 * i), l = points.filter(p => mondayOf(p.date) === m), mid = k => median(l.map(p => p[k])); return l.length ? { monday: m, value: show(mid('v')), pulse: pulse(mid('v')), out: show(mid('out')), hr: Math.round(mid('hr')), n: l.length } : { monday: m, value: null }; }),
     }];
   });
 }

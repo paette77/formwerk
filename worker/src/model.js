@@ -832,7 +832,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     review: review({ cal, weeks, season: plan, races, gaps, style, goals, today, days, strengthDates, nights: night }),
     analysis: {
       weeks, hints: analysisHints({ cal, weeks, season: plan, races, gaps, style, today }), zoneGap: gaps,
-      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, races, today }), habits: habits({ checks, keys: YESTERDAY.filter(k => k !== 'woken'), night }), lateHard: lateHard({ days, acts, night, tz }), long: longOnes({ acts, pulse, today }),
+      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, today }), habits: habits({ checks, keys: YESTERDAY.filter(k => k !== 'woken'), night }), lateHard: lateHard({ days, acts, night, tz }), long: longOnes({ acts, pulse, today }),
     },
   };
 }

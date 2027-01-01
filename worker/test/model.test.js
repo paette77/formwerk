@@ -469,19 +469,24 @@ test('Wochenbilanz und Hinweise', () => {
   const hot = (n, ok, gaps = []) => { const u = [...Array(n).fill('harder'), ...Array(ok).fill('ok')].map(effort => done({ check: { easyPlan: true, effort } })); return hints([week(W(1), u)], { style: '', gaps }); };
   assert.match(hot(3, 3)[0], /3 von 6/); eq(hot(3, 4).length, 0); eq(hot(2, 0).length, 0); eq(hot(5, 0, [{ sport: 'run' }]).length, 0); eq(hot(5, 0, [{ sport: 'all' }]).length, 0); eq(hot(5, 0, [{ sport: 'ride' }]).length, 1);
 });
-test('Formverlauf bei gleichem Puls', () => {
-  const act = (ago, avgHr, speed, o = {}) => ({ date: M.addDays(T, -ago), type: 'running', dur: 3600, dist: Math.round(speed * 3600), avgHr, zones: Zs(60, 0), up: null, ...o });
-  const run = l => Y.progress({ acts: { x: l }, rest: 50, today: T });
-  const l = [35, 40, 45].map(d => act(d, 140, 2.7)).concat([1, 5, 10].map(d => act(d, 140, 2.835)));
-  const p = run(l)[0]; assert.deepEqual([p.ref, p.now, p.before, p.change, p.trend, p.weeks.length], [140, 353, 370, 5, 'better', 12]);
-  // Höherer Puls bei gleichem Tempo ist kein Fortschritt, sondern das Gegenteil
-  eq(run([35, 40, 45].map(d => act(d, 135, 2.7)).concat([1, 5, 10].map(d => act(d, 145, 2.7))))[0].trend, 'worse');
-  eq(run(l.slice(0, 4))[0].trend, null); eq(run(l.slice(0, 2)).length, 0); eq(Y.progress({ acts: { x: l }, rest: null, today: T }).length, 0);
-  for (const o of [{ type: 'treadmill_running' }, { type: 'trail_running' }, { dur: 1500 }, { up: 300 }, { zones: Zs(40, 20) }, { zones: [] }, { avgHr: null }]) eq(run(l.map(a => ({ ...a, ...o }))).length, 0, JSON.stringify(o));
-  eq(Y.progress({ acts: { x: l }, rest: 50, today: T, races: l.map(a => ({ date: a.date })) }).length, 0);
-  const ride = run(l.map((a, i) => ({ ...a, type: 'road_biking', watts: i < 3 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.now, ride.before, ride.trend], ['ride', 170, 180, 'worse']);
-  // Andersherum: Puls bei gleicher Leistung. Weniger Watt bei gleichem Puls heißt mehr Puls bei gleichen Watt.
-  assert.deepEqual([p.pulseNow < p.pulseBefore, ride.level, ride.pulseNow, ride.pulseBefore], [true, 175, 143, 138]); const w = ride.weeks.at(-1); assert.deepEqual([w.pulse, w.out, w.hr], [143, 170, 140]); eq(run(l.slice(0, 4))[0].pulseNow, null);
+test('Formverlauf: alle Einheiten, ein Mittelwert je Monat, drei Monate', () => {
+  const act = (date, avgHr, speed, o = {}) => ({ date, type: 'running', dur: 3600, dist: Math.round(speed * 3600), avgHr, zones: Zs(0, 60), up: 500, ...o });
+  const run = (l, today = '2026-03-20') => Y.progress({ acts: { x: l }, rest: 50, today }), three = (m, hr, v, o) => ['02', '05', '12'].map(d => act(`2026-${m}-${d}`, hr, v, o));
+  const l = [...three('01', 150, 2.5), ...three('02', 145, 2.5), ...three('03', 140, 2.5)], p = run(l)[0];
+  // Auch harte, hügelige Läufe zählen. Gleiches Tempo, also bleibt der gemessene Puls stehen.
+  assert.deepEqual([p.sport, p.ref, p.same, p.since, p.trend, p.months.map(m => [m.month, m.n, m.out, m.hr, m.pulse])], ['run', 145, 400, '2026-01', 'better', [['2026-01', 3, 400, 150, 150], ['2026-02', 3, 400, 145, 145], ['2026-03', 3, 400, 140, 140]]]);
+  // Schneller bei gleichem Puls heißt: weniger Puls bei gleichem Tempo. Umgekehrt genauso.
+  const fast = run([...three('01', 140, 2.5), ...three('02', 140, 2.5), ...three('03', 140, 2.75)])[0]; assert.deepEqual([fast.trend, fast.change, fast.months.map(m => m.pulse)], ['better', 10, [143, 143, 135]]);
+  eq(run([...three('01', 135, 2.5), ...three('03', 145, 2.5)])[0].trend, 'worse'); eq(run([...three('01', 140, 2.5), ...three('03', 140, 2.52)])[0].trend, 'same');
+  for (const o of [{ type: 'treadmill_running' }, { type: 'trail_running' }, { dur: 1200, dist: 3000 }, { zones: [] }]) eq(run(l.map(a => ({ ...a, ...o })))[0].months[2].n, 3, JSON.stringify(o));
+  for (const o of [{ avgHr: null }, { dist: 0 }, { dur: 500 }, { type: 'walking' }]) eq(run(l.map(a => ({ ...a, ...o }))).length, 0, JSON.stringify(o));
+  // Lange Einheiten zählen mehr
+  eq(run([...three('03', 140, 2.5), act('2026-03-15', 150, 2.5, { dur: 10800, dist: 27000 })])[0].months[2].hr, 145);
+  // Der laufende Monat kommt erst ab drei Einheiten dazu, auch über den Jahreswechsel
+  const turn = run(['10', '11', '12'].flatMap(m => ['03', '09', '20'].map(d => act(`2025-${m}-${d}`, 140, 2.5))).concat(act('2026-01-01', 140, 2.5)), '2026-01-01')[0]; assert.deepEqual(turn.months.map(m => m.month), ['2025-10', '2025-11', '2025-12']);
+  // Zu wenig für einen Vergleich
+  eq(run(three('03', 140, 2.5))[0].trend, null); eq(run([...three('01', 140, 2.5), act('2026-03-02', 140, 2.5), ...three('02', 140, 2.5).slice(1)])[0].trend, null); eq(run(l.slice(0, 2)).length, 0); eq(Y.progress({ acts: { x: l }, rest: null, today: T }).length, 0);
+  const ride = run(l.map((a, i) => ({ ...a, type: 'virtual_ride', avgHr: 140, watts: i < 6 ? 180 : 170 })))[0]; assert.deepEqual([ride.sport, ride.same, ride.trend, ride.months.map(m => m.out)], ['ride', 177, 'worse', [180, 180, 170]]); eq(run(l.map(a => ({ ...a, type: 'gravel_cycling' }))).length, 0);
 });
 test('Gewohnheiten erst ab je zehn Nächten', () => {
   const run = (yes, no, old = 0) => {
