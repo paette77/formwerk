@@ -795,6 +795,11 @@ await test('Formverlauf über Quartale und Jahre: gerechnet, nicht gespeichert',
   await s.storage.put('n:2024-03-03', [{ id: 'tp1', date: '2024-03-03', time: '', type: 'running', name: 'Übernommen', dur: 3600, dist: 9000, avgHr: 140, zones: [0, 3600, 0, 0, 0] }]);
   const keys = [...s.storage.map.keys()].length, r = await s.get('/v1/form?by=y'); eq(r.status, 200); const ride = r.data.sports.find(x => x.sport === 'ride'); assert.deepEqual([r.data.by, ride.compare.from, ride.compare.to, ride.compare.trend, ride.parts.map(x => x.n)], ['y', '2024-01-01', '2025-01-01', 'better', [3, 3]]); eq(r.data.older.state, 'done');
   const q = (await s.get('/v1/form?by=zz')).data; eq(q.by, 'q'); assert.ok(q.sports[0].parts.every(x => x.from >= '2024-01-01')); eq([...s.storage.map.keys()].length, keys);
+  // Nur aus TrainingPeaks: ohne Watt fehlen die Fahrten, nach einer neuen Übernahme mit Watt zählen die Jahre voll.
+  for (const k of [...s.storage.map.keys()]) if (/^[an]:/.test(k) || k === 'aelter') s.storage.map.delete(k);
+  const send = watts => s.post('/v1/import', { acts: ['2024-01-05', '2024-05-05', '2024-11-05', '2025-01-05', '2025-05-05', '2025-11-05'].map(date => ({ date, list: [{ type: 'cycling', dur: 3600, avgHr: date < '2025' ? 140 : 130, watts }] })) });
+  await send(); let f = (await s.get('/v1/form?by=y')).data; eq(f.sports.length, 0); assert.deepEqual(f.noWatts, { n: 6, imported: 6 });
+  await send(180); f = (await s.get('/v1/form?by=y')).data; assert.deepEqual([f.noWatts.n, f.sports[0].compare.from, f.sports[0].compare.trend, f.sports[0].parts.map(x => x.n)], [0, '2024-01-01', 'better', [3, 3]]);
   eq((await s.call('GET', '/v1/form', undefined, { Authorization: 'Bearer falsch' })).status, 401);
 });
 await test('Ältere Wochen für den Endloskalender', async () => {
@@ -802,6 +807,9 @@ await test('Ältere Wochen für den Endloskalender', async () => {
   for (const [d, id] of [[day, 501], [addDays(day, -100), 502]]) await s.storage.put('a:' + d, [activity(id, d, '07:00', 'running', 40)].map(a => ({ id: String(id), date: d, time: '07:00', type: 'running', name: 'Alter Lauf', dur: 2400, dist: 8000, avgHr: 130, zones: [0, 2400, 0, 0, 0] })));
   await s.storage.put('n:' + addDays(day, 1), [{ id: 'tp1', date: addDays(day, 1), time: '', type: 'road_biking', name: 'Übernommen', dur: 3600, dist: 0, avgHr: null, zones: [0, 0, 0, 0, 0] }]); await s.storage.put('p:alt', { id: 'alt', date: day, sport: 'run', name: 'Alter Plan', dur: 2400, dist: 0, created: 1 });
   for (const bad of ['', 'x', addDays('2026-03-09', 1), '2027-03-01']) eq((await get(bad)).status, 400);
+  // Sprung zu einem Datum: mehr Wochen in einem Zug, aber höchstens 52
+  eq((await get('2026-03-09&from=x')).status, 400); eq((await get('2026-03-09&from=2025-12-02')).status, 400); eq((await get('2026-03-09&from=2025-09-29')).data.weeks.length, 23); eq((await get('2026-03-09&from=2026-02-23')).data.weeks.length, 8);
+  const far = (await get('2026-03-09&from=2020-01-06')).data; eq(far.more, false); eq(far.weeks.length <= 52, true); eq(far.weeks[0].days.some(d => d.date === addDays(day, -100)), true);
   let before = (await s.get('/v1/summary')).data.calendar[0].monday, all = [], n = 0, r;
   do { r = await get(before); eq(r.status, 200); all = [...r.data.weeks, ...all]; before = addDays(before, -56); } while (r.data.more && ++n < 20);
   eq(n < 20, true); const days = all.flatMap(w => w.days); days.forEach((d, i) => { if (i) eq(d.date, addDays(days[i - 1].date, 1)); }); // lückenlos

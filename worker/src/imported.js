@@ -1,5 +1,5 @@
 // Aus TrainingPeaks übernommene Daten. Sie liegen getrennt von Garmin: „m:“ Körperwerte je Tag, „n:“ Einheiten je Tag.
-// Garmin und eigene Eingaben gewinnen immer. Nur der Fortschritt liest sie, Erholung, Belastung und KI nie.
+// Garmin und eigene Eingaben gewinnen immer. Nur Fortschritt, Formverlauf über Quartale und Jahre und frühere Kalenderwochen lesen sie, Erholung, Belastung und KI nie.
 import { BadRequest, isObj, list, numIn, text } from './input.js';
 import { addDays, sportOf } from './model.js';
 
@@ -14,7 +14,8 @@ function cleanAct(a, date, i) {
   const dur = round(numIn(a.dur, 0, 172800)) || 0, dist = round(numIn(a.dist, 0, 1000000)) || 0;
   if (!dur && !dist) return null;
   const zones = Array.isArray(a.zones) && a.zones.length === 5 ? a.zones.map(z => round(numIn(z, 0, 172800)) || 0) : [0, 0, 0, 0, 0];
-  return { id: `tp${date.replaceAll('-', '')}${String(i).padStart(2, '0')}`, date, time: '', type: a.type, name: text(a.name, 80), dur, dist, avgHr: round(numIn(a.avgHr, 30, 230)), zones };
+  const watts = /cycling|biking/.test(a.type) ? round(numIn(a.watts, 20, 1000)) : null;
+  return { id: `tp${date.replaceAll('-', '')}${String(i).padStart(2, '0')}`, date, time: '', type: a.type, name: text(a.name, 80), dur, dist, avgHr: round(numIn(a.avgHr, 30, 230)), ...(watts ? { watts } : {}), zones };
 }
 const cleanDay = d => filled({ hrv: round(numIn(d.hrv, 5, 250)), rhr: round(numIn(d.rhr, 25, 130)), sleep: round(numIn(d.sleep, 3600, 57600)), kg: round(numIn(d.kg, 25, 300), 10) });
 

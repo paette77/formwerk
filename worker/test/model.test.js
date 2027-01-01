@@ -844,6 +844,11 @@ test('TrainingPeaks: Dateien lesen', () => {
   assert.deepEqual(['1.5', '1,5', '1,234.5', '1.234,5', '', 'x'].map(TP.number), [1.5, 1.5, 1234.5, 1234.5, null, null]);
   const a = { acts: { d: [1, 2] }, days: { d: { kg: 1 } }, planned: 1, bad: 0, other: {} }; assert.deepEqual(TP.merge([a, { ...a, acts: { d: [1] }, days: { d: { rhr: 2 } } }]), { acts: { d: [1, 2] }, days: { d: { kg: 1, rhr: 2 } }, planned: 2, bad: 0, other: {} });
 });
+test('TrainingPeaks: Watt beim Rad', () => {
+  const r = TP.readCsv('WorkoutType,WorkoutDay,DistanceInMeters,TimeTotalInHours,HeartRateAverage,PowerAverage\nBike,2024-05-01,30000,1,130,181.6\nRun,2024-05-02,10000,1,140,250\nBike,2024-05-03,30000,1,130,\n', '2026-03-10'), w = Object.values(r.acts).map(l => l[0].watts); assert.deepEqual(w, [182, undefined, undefined]);
+  const clean = (type, watts) => I.cleanImport({ acts: [{ date: '2024-05-01', list: [{ type, dur: 3600, watts }] }] }, () => true).acts['2024-05-01'][0].watts; assert.deepEqual([clean('cycling', 182), clean('cycling', 'x'), clean('cycling', 9999), clean('running', 250)], [182, undefined, undefined, undefined]);
+  const a = (id, o) => ({ id, date: '2024-05-01', type: 'cycling', dur: 3600, avgHr: 130, ...o }); assert.deepEqual(Y.withoutWatts({ x: [a('tp1'), a('2'), a('tp3', { watts: 180 }), a('tp4', { avgHr: null }), a('tp5', { type: 'running' })] }, 50, '2026-03-10'), { n: 2, imported: 1 });
+});
 test('TrainingPeaks: Garmin gewinnt', () => {
   const o = I.overlay({ days: { a: { date: 'a', hrv: 60, gKg: 70 } }, acts: { a: [{ id: 1, type: 'running' }], c: [{ id: 2, type: 'triathlon' }] }, sessions: [{ date: 'b' }], weights: { b: { kg: 71 } }, impDays: { a: { hrv: 50, rhr: 48, kg: 80 }, b: { kg: 81 }, c: { kg: 82 } }, impActs: { a: [{ id: 'x', type: 'running' }, { id: 'y', type: 'cycling' }], b: [{ id: 'z', type: 'strength_training' }] } });
   eq(o.days.a.hrv, 60); eq(o.days.a.rhr, 48); assert.deepEqual(o.acts.a.map(x => x.id), [1, 'y']); eq(o.acts.b, undefined); assert.deepEqual(o.kg, { a: 70, b: 71, c: 82 });

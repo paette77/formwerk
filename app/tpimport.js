@@ -57,8 +57,8 @@ export function readCsv(text, today) {
       if (!hours && !dist) { out.planned++; continue; } // nur geplant
       if (!date || date > today || date < '2000-01-01' || (!dur && !dist)) { out.bad++; continue; }
       const zones = [0, 0, 0, 0, 0]; for (let i = 1; i <= 10; i++) zones[Math.min(i, 5) - 1] += Math.round((inside(number(r[`hrzone${i}minutes`]), 0, 2880) || 0) * 60);
-      const sum = zones.reduce((a, b) => a + b, 0);
-      (out.acts[date] ||= []).push({ type: TYPES[kind] || 'other', name: (r.title || '').slice(0, 80), dur, dist, avgHr: Math.round(inside(number(r.heartrateaverage), 30, 230) || 0) || null, ...(sum >= dur / 2 && sum <= dur * 1.2 ? { zones } : {}) });
+      const sum = zones.reduce((a, b) => a + b, 0), watts = Math.round(inside(number(r.poweraverage), 20, 1000) || 0); // Watt nur beim Rad, für den Formverlauf
+      (out.acts[date] ||= []).push({ type: TYPES[kind] || 'other', name: (r.title || '').slice(0, 80), dur, dist, avgHr: Math.round(inside(number(r.heartrateaverage), 30, 230) || 0) || null, ...(/cycling|biking/.test(TYPES[kind]) && watts ? { watts } : {}), ...(sum >= dur / 2 && sum <= dur * 1.2 ? { zones } : {}) });
     }
     return out;
   }
@@ -117,8 +117,8 @@ function preview() {
   for (const a of flat) count[NAMES[a.type]] = (count[NAMES[a.type]] || 0) + 1;
   const others = Object.keys(found.other), left = [found.planned ? `${F.num(found.planned)} nur geplante Einheiten` : '', found.bad ? `${F.num(found.bad)} Zeilen mit unlesbaren oder unmöglichen Werten` : '', others.length ? `Werte, die die App nicht zeigt: ${F.esc(others.slice(0, 12).join(', '))}${others.length > 12 ? ' …' : ''}` : ''].filter(Boolean);
   if (!dates.length) return '<p class="error">In den Dateien sind keine Werte, die die App übernehmen kann.</p>';
-  return `<section class="box stack"><h3>Das ist in den Dateien</h3><p class="soft small">${day(dates[0])} bis ${day(dates.at(-1))}</p>${Object.entries(count).map(([k, n]) => line(k, `${F.num(n)} ${n === 1 ? 'Einheit' : 'Einheiten'}`)).join('')}${VALUES.map(([k, t]) => { const n = days.filter(([, v]) => v[k]).length; return n ? line(t, `${F.num(n)} ${n === 1 ? 'Tag' : 'Tage'}`) : ''; }).join('')}</section>
-    ${flat.length ? `<section class="box stack"><h3>Zur Kontrolle: die letzten Einheiten</h3>${flat.slice(-3).reverse().map(a => `<p><b>${F.esc(a.name || NAMES[a.type])}</b><br><span class="soft small">${[day(a.date), NAMES[a.type], a.dur ? `${F.dur(a.dur)} h` : '', a.dist ? `${F.num(a.dist / 1000, 1)} km` : ''].filter(Boolean).join(' · ')}</span></p>`).join('')}</section>` : ''}
+  return `<section class="box stack"><h3>Das ist in den Dateien</h3><p class="soft small">${day(dates[0])} bis ${day(dates.at(-1))}</p>${Object.entries(count).map(([k, n]) => line(k, `${F.num(n)} ${n === 1 ? 'Einheit' : 'Einheiten'}`)).join('')}${count.Rad ? line('Davon Rad mit Watt und Puls', F.num(flat.filter(a => a.watts && a.avgHr).length)) : ''}${VALUES.map(([k, t]) => { const n = days.filter(([, v]) => v[k]).length; return n ? line(t, `${F.num(n)} ${n === 1 ? 'Tag' : 'Tage'}`) : ''; }).join('')}</section>
+    ${flat.length ? `<section class="box stack"><h3>Zur Kontrolle: die letzten Einheiten</h3>${flat.slice(-3).reverse().map(a => `<p><b>${F.esc(a.name || NAMES[a.type])}</b><br><span class="soft small">${[day(a.date), NAMES[a.type], a.dur ? `${F.dur(a.dur)} h` : '', a.dist ? `${F.num(a.dist / 1000, 1)} km` : '', a.watts ? `${F.num(a.watts)} W` : ''].filter(Boolean).join(' · ')}</span></p>`).join('')}</section>` : ''}
     ${left.length ? `<p class="soft small">Nicht übernommen: ${left.join('; ')}.</p>` : ''}<p class="soft small">Beschreibungen und Kommentare bleiben auf diesem Gerät.</p>
     <button class="btn main" data-tp="save">Übernehmen</button>`;
 }
@@ -127,7 +127,7 @@ function draw() {
   const have = state && (state.acts || state.days) ? `<section class="box stack"><h3>Schon übernommen</h3><p>${[state.acts ? `${F.num(state.acts)} ${state.acts === 1 ? 'Einheit' : 'Einheiten'}` : '', state.days ? `Körperwerte an ${F.num(state.days)} ${state.days === 1 ? 'Tag' : 'Tagen'}` : ''].filter(Boolean).join(' und ')}, ${day(state.from)} bis ${day(state.to)}.</p><button class="btn t-red" data-tp="ask">TrainingPeaks-Daten löschen</button></section>` : '';
   el.innerHTML = `${found ? '' : `<div class="text"><p>So bekommst du die Dateien, am besten am Computer oder im Browser:</p><ol><li>Öffne bei TrainingPeaks die Einstellungen und dort <b>Export Data</b>.</li><li>Exportiere <b>Workout Summary</b> (Trainings) und <b>Metrics</b> (Körperwerte). Es gehen höchstens zwölf Monate auf einmal, also je Jahr ein Export.</li><li>Wähle hier alle Dateien zusammen aus, als ZIP oder CSV.</li></ol></div>`}
     <label class="field">${found ? 'Andere Dateien wählen' : 'Dateien auswählen'}<input class="plainfield" type="file" multiple accept=".csv,.zip,text/csv,application/zip"></label>${found ? preview() : ''}${F.ERR}<p class="soft small" role="status" data-tpsay></p>${have}
-    <p class="soft small">Das sind Gesundheitsdaten. Sie werden dauerhaft auf deinem Server gespeichert, gehen nicht an die KI und erscheinen nur unter „Analyse“, „Fortschritt“. Gibt es für einen Tag schon Werte von Garmin, gelten die von Garmin.</p>`;
+    <p class="soft small">Das sind Gesundheitsdaten. Sie werden dauerhaft auf deinem Server gespeichert, gehen nicht an die KI und erscheinen nur in der Analyse („Fortschritt“ und „Formverlauf“) und in früheren Kalenderwochen. Gibt es für einen Tag schon Werte von Garmin, gelten die von Garmin.</p>`;
 }
 async function choose(files) {
   const err = t => { F.$('#tpimport .error').textContent = t; };

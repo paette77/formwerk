@@ -167,6 +167,12 @@ export function formPeriods({ acts, rest, today, by, since = {} }) {
   });
 }
 
+// Fahrten mit Puls, aber ohne Watt: Sie fehlen im Formverlauf. imported: davon aus TrainingPeaks.
+export function withoutWatts(acts, rest, today) {
+  const l = usable(acts, rest || 0, today).filter(a => /cycl|bik|rid/.test(String(a.type || '').toLowerCase()) && !(a.watts > 0));
+  return { n: l.length, imported: l.filter(a => String(a.id).startsWith('tp')).length };
+}
+
 // Erst ab zehn Nächten je Seite, weil die HRV stark schwankt (Annahme).
 const LEAST = 10;
 function sides(key, yes, no) {
