@@ -816,6 +816,44 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'dark'], [12
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
+// ---------- Konto und Anmeldung unter der eigenen Adresse ----------
+// Hier läuft alles wie auf dem echten Server: gleiche Herkunft, Anmeldung mit Cookie.
+async function openOwn(s, width) {
+  const home = `http://eigen.localhost:${web.address().port}/`, page = await open(s, { width, home, connected: false }), jar = { cookie: '' };
+  await page.route(home + 'v1/**', async route => {
+    const q = route.request(), post = q.method() !== 'GET'; if (page.net.down) return route.abort();
+    const r = await s.send(new Request(API + q.url().slice(home.length - 1), { method: q.method(), headers: { ...(jar.cookie && { Cookie: jar.cookie }), ...(post && { Origin: API }) }, body: post ? q.postData() : undefined }));
+    const set = r.headers.get('Set-Cookie'); if (set) jar.cookie = /Max-Age=0/.test(set) ? '' : set.split(';')[0];
+    return route.fulfill({ status: r.status, contentType: 'application/json', body: await r.text() });
+  });
+  page.jar = jar; await page.goto(home); await page.waitForSelector('#connect'); await page.waitForTimeout(300); return page;
+}
+for (const width of [375, 320, 1280]) if (mine()) {
+  const s = await normal(), tag = `konto-${width}`, page = await openOwn(s, width), sheet = () => page.innerText('#sheet'), gone = () => page.waitForSelector('#sheet', { state: 'hidden' }), PASS = 'ein-langes-Testpasswort';
+  const codeOf = () => /Dein Code: (\d{6})/.exec(s.mails.at(-1).text)[1], enter = () => page.waitForSelector('#tabs:not([hidden])').then(() => settle(page));
+  await step(`${tag}: ohne E-Mail-Versand nur Passwort`, async () => assert.equal(await page.locator('[data-way]').count(), 0)); await inspect(page, `${tag}-start`);
+  await page.fill('[name=pass]', 'falsch'); await page.click('#connect .btn'); await step(`${tag}: falsch`, () => page.waitForFunction(() => /stimmt nicht/.test(document.querySelector('#connect .error').textContent)));
+  await page.fill('[name=pass]', PASSWORD); await page.click('#connect .btn'); await enter();
+  await more(page, 'account'); await page.waitForSelector('[data-account=mail]'); await inspect(page, `${tag}-leer`); await step(`${tag}: erst die Adresse`, async () => assert.equal(await page.locator('[data-account=password]').count(), 0));
+  await page.click('[data-account=mail]'); await page.waitForTimeout(320); await inspect(page, `${tag}-adresse`); await page.fill('#accmail [name=mail]', 'ich@example.test'); await page.fill('#accmail [name=proof]', 'falsch'); await page.click('#accmail .btn.main');
+  await step(`${tag}: Passwort nötig`, async () => { await page.waitForFunction(() => /stimmt nicht/.test(document.querySelector('#sheet .error')?.textContent)); assert.equal(await page.inputValue('#accmail [name=mail]'), 'ich@example.test'); });
+  await page.fill('#accmail [name=proof]', PASSWORD); await page.click('#accmail .btn.main'); await gone(); await step(`${tag}: Adresse da`, () => has(page, /ich@example\.test/));
+  await page.click('[data-account=password]'); await page.waitForTimeout(320); await inspect(page, `${tag}-passwort`); await page.fill('#accpassword [name=proof]', PASSWORD); await page.fill('#accpassword [name=password]', PASS); await page.fill('#accpassword [name=again]', PASS + 'x'); await page.click('#accpassword .btn.main');
+  await step(`${tag}: verschieden`, async () => assert.match(await sheet(), /sind verschieden/)); await page.fill('#accpassword [name=again]', PASS); await page.click('#accpassword .btn.main'); await gone(); await inspect(page, `${tag}-fertig`);
+  // Jetzt mit E-Mail-Versand: Adresse bestätigen, Passwort durch Code ersetzen und entfernen
+  s.mailOn(); await page.click('#main .head button'); await page.click('#main [data-more=account]'); await page.waitForSelector('[data-account=mail]:has-text("bestätigen")'); await page.click('[data-account=mail]'); await page.fill('#accmail [name=proof]', PASS); await page.click('#accmail .btn.main'); await page.waitForSelector('#accconfirm'); await page.waitForTimeout(320); await inspect(page, `${tag}-code`);
+  await page.fill('#accconfirm [name=code]', codeOf()); await page.click('#accconfirm .btn.main'); await gone(); await step(`${tag}: bestätigt`, () => has(page, /Bestätigt\./));
+  s.later(2); await page.click('[data-account=drop]'); await page.click('#accdrop [data-account=code]'); await page.waitForSelector('#accdrop [name=proofCode]'); await page.waitForTimeout(320); await inspect(page, `${tag}-entfernen`); await page.fill('#accdrop [name=proofCode]', codeOf()); await page.click('#accdrop .btn.danger'); await gone(); await step(`${tag}: ohne Passwort`, () => has(page, /noch kein eigenes Passwort/));
+  // Jemand anderes meldet sich mit Code an: kein Wert und kein offenes Krafttraining vom Vorgänger
+  await s.addAccount('anna@example.test'); await page.evaluate(() => localStorage.setItem('formwerk_kraft_offen', '[{"id":"geheim"}]')); s.later(60 * 24 * 61); await page.clock.setFixedTime(s.clock.now); await page.reload(); await page.waitForSelector('#connect'); await page.waitForSelector('[data-way=code]');
+  await step(`${tag}: offenes Training bleibt beim Ablaufen`, async () => assert.ok(await page.evaluate(() => localStorage.getItem('formwerk_kraft_offen'))));
+  await inspect(page, `${tag}-wahl`); await page.click('[data-way=code]'); await inspect(page, `${tag}-per-code`); await page.fill('#connect [name=mail]', 'anna@example.test'); await page.click('#connect .btn.main'); await page.waitForSelector('#connect [name=code]'); await inspect(page, `${tag}-code-eingeben`);
+  await page.reload(); await page.waitForSelector('#connect [name=code]'); // das iPhone hat die App beim Wechsel zur Mail geschlossen
+  await page.fill('#connect [name=code]', codeOf()); await page.click('#connect .btn.main'); await page.waitForFunction(() => !document.querySelector('#connect')); await settle(page);
+  await step(`${tag}: nichts vom Vorgänger`, async () => { const keys = await page.evaluate(() => JSON.stringify(localStorage)); assert.ok(!keys.includes('geheim')); assert.ok(!keys.includes('Dauerlauf')); assert.match(page.jar.cookie, /\./); const store = [...s.stores.values()].at(-1); assert.ok(![...store.db.map.keys()].some(k => /^[sda]:/.test(k))); });
+  await inspect(page, `${tag}-neues-konto`); await page.context().close();
+}
+
 // ---------- Abläufe ----------
 if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });
@@ -1095,7 +1133,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 107); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 108); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -1131,7 +1169,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 107); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 108); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');
@@ -1142,11 +1180,11 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page);
   // Von einem anderen Gerät abgemeldet: Hier verschwinden auch die gespeicherten Werte
   await more(page, 'theme'); await page.click('[data-theme-set=light]'); await s.post('/v1/logout-all', {}); await page.reload(); await page.waitForSelector('#connect'); await page.waitForTimeout(1000);
-  await step('Fremd abgemeldet', async () => { await has(page, /Du bist abgemeldet/); assert.deepEqual((await page.evaluate(() => Object.keys(localStorage))).sort(), ['formwerk_theme', 'fremd']); assert.equal(await page.locator('.busy').count(), 0); }); await inspect(page, 'eigene-abgemeldet');
+  await step('Fremd abgemeldet', async () => { await has(page, /Du bist abgemeldet/); assert.deepEqual((await page.evaluate(() => Object.keys(localStorage))).sort(), ['formwerk_device', 'formwerk_theme', 'fremd']); assert.equal(await page.locator('.busy').count(), 0); }); await inspect(page, 'eigene-abgemeldet');
   // Anmeldung läuft mitten im Krafttraining ab: Der Stand bleibt auf dem Gerät, nach dem Anmelden geht es weiter.
   await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page); await page.click('[data-kraft=session]'); await page.click('[data-k=start]'); await page.click('[data-k=set], [data-k=byhand]');
   await s.post('/v1/logout-all', {}); await page.evaluate(() => dispatchEvent(new Event('online'))); await page.waitForSelector('#connect'); await page.waitForTimeout(500);
-  await step('Abgemeldet beim Training', async () => { assert.ok(await page.isHidden('#workout')); assert.deepEqual((await page.evaluate(() => [...Object.keys(localStorage), document.querySelector('#root').inert])).map(String).sort(), ['false', 'formwerk_kraft_lauf', 'formwerk_theme', 'fremd']); assert.deepEqual(page.errors, []); });
+  await step('Abgemeldet beim Training', async () => { assert.ok(await page.isHidden('#workout')); assert.deepEqual((await page.evaluate(() => [...Object.keys(localStorage), document.querySelector('#root').inert])).map(String).sort(), ['false', 'formwerk_device', 'formwerk_kraft_lauf', 'formwerk_theme', 'fremd']); assert.deepEqual(page.errors, []); });
   await login(page); await page.waitForSelector('#tabs:not([hidden])'); await settle(page); await go(page, 'home'); await page.click('[data-k=resume]'); await step('Training geht weiter', async () => assert.match(await page.innerText('#workout'), /Übung 2 von/)); await page.click('[data-k=quit]'); await page.click('[data-k=discard]'); await page.click('[data-k=discard]');
   await more(page, 'bikefit'); await page.waitForSelector('.bf [data-file]', { state: 'attached' });
   await step('BikeFit Lab: echte Gelenkerkennung lädt mit den Sicherheitsregeln und bleibt auf dem Gerät', async () => {

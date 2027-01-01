@@ -23,8 +23,10 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/push.js` Mitteilungen aufs Handy: Verschlüsselung, Absender, Texte, Fälligkeit
   - `src/bikefit.js` BikeFit Lab: Messungen, Radmaße und Beweglichkeit prüfen
   - `src/strength.js` Krafttraining: Einstellungen prüfen, zusätzliche Angaben je Einheit, letzte Werte je Übung
+  - `src/accounts.js` (seit 1.52) Kontenliste: eigenes Durable Object `Accounts` (Bindung `KONTEN`, Name `konten`) mit E-Mail-Adressen, Passwort-Prüfsummen und Codes, nie Gesundheitswerte
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
+- `app/account.js` (seit 1.52): Seite „Konto und Anmeldung“ unter „Mehr“, lädt erst beim ersten Öffnen.
 - `app/builder.js`: Baukasten für eigene Einheiten und Bibliothek (Kalender, Ansicht „Bibliothek“), lädt wie `app/kraft/` im Hintergrund.
 - `app/areas.js` (seit 1.27): Seite „Trainingsbereiche“ unter „Mehr“, Vorlagen und Fenster zum Anlegen, lädt im Hintergrund.
 - `app/tpimport.js` (seit 1.31): Übernahme aus TrainingPeaks, lädt erst beim ersten Öffnen.
@@ -45,7 +47,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
 - DSGVO: Neue Daten müssen in „Daten exportieren“, „Alles löschen“ und im Datenschutzhinweis (`PRIVACY` in `app/app.js`) vorkommen. Keine Schriften, Programme oder Zählungen von fremden Servern. Einzige Ausnahme für Mitteilungen: die Dienste der Gerätehersteller (`HOSTS` in `push.js`), vom Nutzer am 31.12.2026 so freigegeben.
 - Bei jedem Update, egal ob App oder Server, `VERSION` in `app/app.js` und in `worker/src/index.js` gemeinsam auf dieselbe Nummer erhöhen (vom Nutzer so gewünscht, der Modelltest prüft es), dazu `CACHE` in `app/sw.js`. Neue App-Dateien in `FILES` in `sw.js` eintragen.
 - Ändert sich das Auslesen der Garmin-Daten: `NORM_VERSION` in `worker/src/index.js` erhöhen, dann lädt der Server alles einmal neu.
-- `worker/src/index.js` darf nur `Store` und `default` exportieren, sonst startet Cloudflare nicht.
+- `worker/src/index.js` darf nur `Store`, `Accounts` und `default` exportieren, sonst startet Cloudflare nicht.
 - Der kostenlose Plan erlaubt 50 Anfragen nach außen je Aufruf. Der erste Abruf braucht rund 45.
 - `localStorage`: nur Schlüssel mit `formwerk_`, nie `localStorage.clear()`. Texte von außen immer mit `esc()` ausgeben.
 - Anmeldeschlüssel nie im Klartext speichern, protokollieren, exportieren oder für JavaScript lesbar machen. Schreibende Anfragen mit Cookie nur mit gleicher `Origin`. `sw.js` speichert nur Dateien aus `FILES`, nie `/v1/`.
@@ -87,6 +89,13 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - `extra`: Bereich, der sich mit anderen überschneidet (Kraftausdauer, FatMax). Wählbar in Einheiten, zählt aber nie Zeit; Stufe aus seiner Mitte. Wo gezählt wird, immer `countRows` nehmen. Dort entscheidet allein der Beginn.
   - `perf.hrRest` (Ruhepuls fürs Profil) dient nur diesen Bereichen, nie der Erholung oder TRIMP, und geht nie an die KI.
 - „Mehr“ (seit 1.27, vom Nutzer nach dem Vorbild der Pushing-Limits-App gewünscht): oben FTP, Laufschwelle und CSS, Suche, dann Gruppen mit einer Zeile je Einstellung, „Abmelden“ ganz unten. Neues kommt als Zeile in `moreList`, längere Inhalte als Unterseite in `MORE`. Die Suche blendet nur aus (`data-find`).
+- Konten (seit 1.52, Stufe 1 von 6). Plan: 1 Konten und Trennung, 2 Einladung, Einwilligung und Löschen, 3 Trainingsdateien hochladen, 4 Trainer: Freigaben und Ansehen, 5 Trainer: Planen und Kommentare, 6 Garmin-Starter. Jede Stufe geht erst nach einem Ja des Nutzers live.
+  - Je Konto ein eigener `Store` mit zufälliger Kennung (`newUniqueId`). Der Speicher `formwerk` gehört dem Besitzer und zieht nie um. Wer Besitzer ist, steht nur in der Kennung (`owner` in `index.js`), nie in einer Anfrage.
+  - Garmin- und KI-Schlüssel nur über `this.garminKey` und `this.aiKey` lesen, nie direkt aus `env`: Sonst bekäme ein fremdes Konto Daten oder Guthaben des Besitzers. `APP_PASSWORD` öffnet nur den Speicher des Besitzers.
+  - Anmelden mit E-Mail-Adresse und Passwort oder mit Code, der Nutzer entscheidet (von ihm so gewünscht). Antworten verraten nie, ob es ein Konto gibt. Adressen nie protokollieren. Änderungen am Konto brauchen Passwort oder Code.
+  - Der Code per E-Mail erscheint erst, wenn `EMAIL` (Cloudflare Email Sending) und `MAIL_FROM` eingerichtet sind. Dafür muss die Domain bei Cloudflare liegen.
+  - Fremde Konten kann noch niemand anlegen: `/create` ist von außen nicht erreichbar. Vor Stufe 2 stimmt der Datenschutzhinweis nur für eine Person („Verantwortlich: Du selbst“).
+  - Trainer ist vorerst nur der Besitzer (vom Nutzer so entschieden).
 - Anmeldung: endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr, höchstens 20 Geräte. Ändern von `APP_PASSWORD` beendet alle.
 - KI-Entwurf: entsteht im Hintergrund (`async: true`), gespeichert unter `entwurf`, bis er übernommen, verworfen oder die Woche vorbei ist. Kosten sind geschätzt (Preise in `src/ai.js`), die Grenze `settings.aiBudget` ist freiwillig.
 - „KI-Plan entfernen“ (seit 1.17, `POST /v1/ai-clear`): löscht alle offenen Einheiten der KI ab heute in allen Wochen (`openAi` in `model.js`), auch geänderte und verschobene (`fromAi`). Trainiertes, Vergangenes und selbst Geplantes bleibt. Eine Saisonplanung in zwei Stufen (Grundplan, Details je Woche) hatte der Nutzer abgelehnt, seit 1.35 gibt es auf seinen Wunsch den ganzen Plan bis zum Rennen.

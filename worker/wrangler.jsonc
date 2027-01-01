@@ -14,8 +14,10 @@
     "TZ": "Europe/Berlin"
   },
   // GARMIN_API_KEY und APP_PASSWORD gehören NICHT hierher, sondern als Secret ins Cloudflare-Dashboard.
-  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "durable_objects": { "bindings": [{ "name": "STORE", "class_name": "Store" }, { "name": "KONTEN", "class_name": "Accounts" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }, { "tag": "v2", "new_sqlite_classes": ["Accounts"] }],
+  // E-Mail mit Anmeldecode: erst einschalten, wenn die Domain bei Cloudflare liegt und für „Email Sending“ freigegeben ist. Dann hier
+  // "send_email": [{ "name": "EMAIL" }], und oben bei vars "MAIL_FROM": "coach@…". Ohne beides zeigt die App nur die Anmeldung mit Passwort.
   // Morgens Garmin abrufen. Alle fünf Minuten nachsehen, ob eine Mitteilung fällig ist (PUSH_CRON in src/index.js).
   "triggers": { "crons": ["40 4,5 * * *", "*/5 * * * *"] }
 }

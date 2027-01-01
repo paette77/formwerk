@@ -5,7 +5,8 @@ import { createClient, fetchOlder, fetchRange, fetchRaw, PATHS } from './garmin.
 import { readFile } from './fit.js';
 import { curves, DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, peaks, planned, pulseSeconds, showLaps, showPrivacy, stats, STEP, toLaps, toRoute, toSplits, toStream, unitLoad, zoneTimes } from './detail.js';
 import { paceSeconds, swimView, toPool } from './swim.js';
-import { newToken, readToken, setCookie, sign } from './auth.js';
+import { Accounts } from './accounts.js';
+import { newToken, readLogin, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
 import { cleanTimes, mergeProfile, zones } from './profile.js';
@@ -22,7 +23,7 @@ import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } f
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.51.2';
+const VERSION = '1.52.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -48,11 +49,39 @@ const fail = (status, error, message) => json({ error, message }, status);
 
 // ---------- Worker ----------
 // Der Speicher liegt fest in der EU. „eu“ nie ändern: sonst entsteht ein neuer, leerer Speicher.
-const storeOf = env => { const ns = env.STORE.jurisdiction('eu'); return ns.get(ns.idFromName('formwerk')); };
+// Dieser Name gehört dem Besitzer. Jedes weitere Konto hat einen eigenen Speicher mit zufälliger, unerratbarer Kennung.
+const spaces = env => env.STORE.jurisdiction('eu');
+const storeOf = env => { const ns = spaces(env); return ns.get(ns.idFromName('formwerk')); };
+const storeById = (env, id) => { const ns = spaces(env); return ns.get(ns.idFromString(id)); }; // wirft bei erfundenen Kennungen
+// Liste der Konten, ebenfalls fest in der EU und ohne Gesundheitswerte.
+async function accounts(env, path, body = {}) {
+  const ns = env.KONTEN.jurisdiction('eu');
+  const res = await ns.get(ns.idFromName('konten')).fetch(new Request('https://intern' + path, { method: 'POST', body: JSON.stringify(body) }));
+  return { ok: res.ok, status: res.status, data: await res.json() };
+}
 
-async function api(request, env) {
+async function api(request, env, url) {
   if (!env.APP_PASSWORD) return fail(503, 'setup', 'Auf dem Server fehlt das Passwort (APP_PASSWORD).');
-  return storeOf(env).fetch(request);
+  const at = `${request.method} ${url.pathname}`;
+  if (at === 'GET /v1/login-options') return json(env.KONTEN ? (await accounts(env, '/options')).data : { mail: false });
+  if (at === 'POST /v1/login' || at === 'POST /v1/login-code') return signIn(request, env, url, at === 'POST /v1/login-code');
+  // Das App-Passwort öffnet nur den Speicher des Besitzers.
+  const login = request.headers.get('Authorization') ? null : readLogin(request);
+  if (!login?.id) return storeOf(env).fetch(request);
+  let store; try { store = storeById(env, login.id); } catch { await new Promise(r => setTimeout(r, 800)); return fail(401, 'auth', 'Bitte melde dich an.'); }
+  return store.fetch(request);
+}
+async function signIn(request, env, url, code) {
+  if (request.headers.get('Origin') !== url.origin) return fail(403, 'origin', 'Anmelden geht nur in der App selbst.');
+  let b = {}; const raw = (await request.text()).slice(0, 2000);
+  try { b = JSON.parse(raw); } catch { /* bleibt leer */ }
+  if (!isObj(b)) b = {};
+  const ip = request.headers.get('CF-Connecting-IP') || '';
+  if (code) { if (!env.KONTEN) return fail(409, 'nomail', 'Der Versand von Codes ist noch nicht eingerichtet.'); const r = await accounts(env, '/code', { mail: b.mail, ip }); return json(r.data, r.status); }
+  // Ohne E-Mail-Adresse: das App-Passwort des Besitzers.
+  if (!b.mail || !env.KONTEN) return storeOf(env).fetch(new Request(request.url, { method: 'POST', headers: request.headers, body: raw }));
+  const r = await accounts(env, '/login', { mail: b.mail, password: b.password, code: b.code, ip });
+  return r.ok ? storeById(env, r.data.id).fetch(new Request('https://intern/session', { method: 'POST' })) : json(r.data, r.status);
 }
 
 export default {
@@ -70,7 +99,7 @@ export default {
     let res;
     if (request.method === 'OPTIONS') res = new Response(null, { status: 204 });
     else {
-      try { res = await api(request, env); } catch (e) { console.error(e?.stack); res = fail(500, 'server', 'Auf dem Server ist etwas schiefgegangen.'); }
+      try { res = await api(request, env, url); } catch (e) { console.error(e?.stack); res = fail(500, 'server', 'Auf dem Server ist etwas schiefgegangen.'); }
     }
     const out = new Response(res.body, res);
     out.headers.set('Cache-Control', 'no-store');
@@ -78,8 +107,12 @@ export default {
     for (const [k, v] of Object.entries(cors)) out.headers.set(k, v);
     return out;
   },
+  // Garmin gibt es vorerst nur für den Besitzer, Mitteilungen für alle. Ein Fehler bei einem Konto hält die anderen nicht auf.
   async scheduled(event, env) {
-    await (await storeOf(env).fetch(new Request(`https://intern/${event?.cron === PUSH_CRON ? 'cron-push' : 'cron'}`, { method: 'POST' }))).text();
+    const isPush = event?.cron === PUSH_CRON, wake = async store => { await (await store.fetch(new Request(`https://intern/${isPush ? 'cron-push' : 'cron'}`, { method: 'POST' }))).text(); };
+    const others = async () => { if (isPush && env.KONTEN) await Promise.allSettled((await accounts(env, '/ids')).data.ids.map(async id => wake(storeById(env, id)))); };
+    const [own] = await Promise.allSettled([wake(storeOf(env)), others()]);
+    if (own.status === 'rejected') throw own.reason;
   },
 };
 
@@ -179,6 +212,7 @@ function cleanSession(s, now, today, tz) {
 }
 
 // ---------- Durable Object ----------
+export { Accounts };
 export class Store {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -193,6 +227,12 @@ export class Store {
     this.epoch = 0; // zählt beim Löschen hoch, damit ein laufender Abruf danach nichts mehr speichert
   }
   today() { return localDate(this.now(), this.tz); }
+  // Besitzer ist nur, wessen Speicher „formwerk“ heißt. Das steht in der Kennung selbst und lässt sich nicht von außen setzen.
+  get id() { return this.ctx.id.toString(); }
+  get owner() { return this.isOwner ??= this.id === spaces(this.env).idFromName('formwerk').toString(); }
+  // Die Schlüssel gehören dem Besitzer: Andere Konten bekommen nie seine Garmin-Daten und verbrauchen nie sein KI-Guthaben.
+  get garminKey() { return this.owner ? this.env.GARMIN_API_KEY : undefined; }
+  get aiKey() { return this.owner ? this.env.ANTHROPIC_API_KEY : undefined; }
 
   // Höchstens 100 Schlüssel je Aufruf.
   // to: erster Schlüssel, der nicht mehr dazugehört.
@@ -221,7 +261,8 @@ export class Store {
     try {
       if (url.pathname === '/cron') { await this.refresh('cron'); await this.filesSoon(); return json({ ok: true }); }
       if (url.pathname === '/cron-push') { await this.pushDue(); return json({ ok: true }); }
-      if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request, url);
+      if (url.pathname === '/session') return await this.session(); // nur vom Worker, nachdem die Kontenliste zugestimmt hat
+      if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request);
       const access = await this.access(request, url);
       if (access.denied) return access.denied;
       const res = await this.handle(request, url, access.key);
@@ -273,8 +314,8 @@ export class Store {
   // Zugang mit Passwort (Trainings-App, Testseite, bisherige App) oder mit dem Anmeldeschlüssel im Cookie.
   async access(request, url) {
     const header = request.headers.get('Authorization');
-    if (header) return { denied: await this.passwordError(header.replace(/^Bearer /, '')) };
-    const token = readToken(request);
+    if (header) return { denied: this.owner ? await this.passwordError(header.replace(/^Bearer /, '')) : await this.denied('Bitte melde dich an.') };
+    const token = readLogin(request)?.token;
     if (!token) return { denied: await this.denied('Bitte melde dich an.') };
     if (request.method !== 'GET' && request.headers.get('Origin') !== url.origin) return { denied: fail(403, 'origin', 'Diese Anfrage kommt von einer fremden Seite.') };
     const key = 'l:' + await sign(this.env.APP_PASSWORD, token), now = this.now(), login = await this.db.get(key);
@@ -282,32 +323,61 @@ export class Store {
     if (now - login.last < DAY) return { key };
     const until = Math.min(now + LOGIN_DAYS * DAY, login.created + LOGIN_MAX_DAYS * DAY);
     await this.db.put(key, { ...login, last: now, until });
-    return { key, cookie: setCookie(token, Math.floor((until - now) / 1000)) };
+    return { key, cookie: setCookie(this.cookieValue(token), Math.floor((until - now) / 1000)) };
   }
   async logins() { const now = this.now(); return Object.entries(await this.listAll('l:')).filter(([, l]) => l.until > now).sort((a, b) => b[1].last - a[1].last); }
-  async login(request, url) {
-    if (request.headers.get('Origin') !== url.origin) return fail(403, 'origin', 'Anmelden geht nur in der App selbst.');
+  cookieValue(token) { return this.owner ? token : `${this.id}.${token}`; }
+  async login(request) { // die Herkunft hat der Worker schon geprüft
+    if (!this.owner) return this.denied('Bitte melde dich an.');
     let given = '';
     try { given = JSON.parse((await request.text()).slice(0, 2000)).password; } catch { /* bleibt leer */ }
     const error = await this.passwordError(typeof given === 'string' ? given : '');
-    if (error) return error;
+    return error || this.session();
+  }
+  async session() {
     const token = newToken(), key = 'l:' + await sign(this.env.APP_PASSWORD, token), now = this.now();
     // Abgelaufene Anmeldungen und die ältesten über der Höchstzahl aufräumen.
     const keep = new Set((await this.logins()).slice(0, LOGINS - 1).map(([k]) => 'l:' + k));
     await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k).filter(k => !keep.has(k)));
     await this.db.put(key, { created: now, last: now, until: now + LOGIN_DAYS * DAY });
-    const res = json({ ok: true, app: 'formwerk', version: VERSION });
-    res.headers.append('Set-Cookie', setCookie(token, LOGIN_DAYS * 86400));
+    // device: Daran merkt die App, ob sich auf demselben Gerät jemand anderes anmeldet.
+    const res = json({ ok: true, app: 'formwerk', version: VERSION, owner: this.owner, device: (await sign(this.env.APP_PASSWORD, 'geraet:' + this.id)).slice(0, 16) });
+    res.headers.append('Set-Cookie', setCookie(this.cookieValue(token), LOGIN_DAYS * 86400));
     return res;
+  }
+
+  // ---------- Konto ----------
+  async accountInfo() { return this.env.KONTEN ? (await accounts(this.env, '/info', { id: this.id })).data : null; }
+  async account(b, login) {
+    if (!this.env.KONTEN) return fail(409, 'noaccounts', 'Konten sind auf diesem Server nicht eingerichtet.');
+    const action = text(b.action, 20), proof = typeof b.proof === 'string' ? b.proof : ''; let proved = false;
+    // Der Besitzer darf sich auch mit dem App-Passwort ausweisen. Ohne eigenes Passwort zählt dafür dieselbe Sperre wie beim Anmelden.
+    if (this.owner && proof) {
+      if ((await this.accountInfo()).password) { const [x, y] = await Promise.all([proof, this.env.APP_PASSWORD].map(v => sign(this.env.APP_PASSWORD, v))); proved = x === y; }
+      else {
+        const error = await this.passwordError(proof);
+        if (error) return error.status === 401 ? fail(400, 'invalid', 'Dein jetziges Passwort stimmt nicht.') : error; // 401 hieße für die App „abgemeldet“
+        proved = true;
+      }
+    }
+    const r = await accounts(this.env, '/act', { id: this.id, owner: this.owner, proved, action, proof, proofCode: text(b.proofCode, 20), mail: b.mail, password: b.password, code: text(b.code, 20) });
+    // Neue Zugangsdaten beenden alle anderen Anmeldungen.
+    if (r.ok && r.data.changed) {
+      await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k).filter(k => k !== login));
+      await this.dropDevices(d => d.login && d.login !== login);
+    }
+    return json(r.data, r.status);
   }
   loggedOut() { const res = json({ ok: true }); res.headers.append('Set-Cookie', setCookie('', 0)); return res; }
 
   routes = {
     'POST /v1/logout': async (q, b, key) => { if (key) { await this.db.delete(key); await this.dropDevices(d => d.login === key); } return this.loggedOut(); },
     'POST /v1/logout-all': async () => { await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k)); await this.dropDevices(() => true); return this.loggedOut(); },
+    'GET /v1/account': async () => json({ owner: this.owner, ...await this.accountInfo() }),
+    'POST /v1/account': (q, b, key) => this.account(b, key),
     'GET /v1/ping': async () => {
       const m = await this.meta();
-      return json({ ok: true, app: 'formwerk', version: VERSION, garminKey: !!this.env.GARMIN_API_KEY, lastOk: m.lastOk || null, error: m.error || null, paused: !!m.paused, region: this.region });
+      return json({ ok: true, app: 'formwerk', version: VERSION, garminKey: !!this.garminKey, lastOk: m.lastOk || null, error: m.error || null, paused: !!m.paused, region: this.region });
     },
     'GET /v1/summary': async q => {
       await this.refresh(q.get('force') === '1' ? 'force' : 'open');
@@ -402,7 +472,7 @@ export class Store {
       return json({ ok: true, settings, summary: await this.summary() });
     },
     'POST /v1/refetch': async () => {
-      if (!this.env.GARMIN_API_KEY) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
+      if (!this.garminKey) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
       const m = await this.meta();
       if (!m.paused && this.now() - (m.lastTry || 0) < 90000) return fail(429, 'wait', 'Gerade erst geladen. Bitte in zwei Minuten noch einmal.');
       if (this.running) await this.running;
@@ -415,7 +485,7 @@ export class Store {
       return json({ ok: true, summary: await this.summary() }); // weckt auch das Laden älterer Daten wieder
     },
     'GET /v1/raw': async q => {
-      if (!this.env.GARMIN_API_KEY) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
+      if (!this.garminKey) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
       const days = Math.round(numIn(q.get('days') ?? 7, 1, 28) ?? 7);
       const to = this.today();
       return json(await fetchRaw(this.client(), { from: addDays(to, 1 - days), to, tz: this.tz }));
@@ -435,7 +505,7 @@ export class Store {
   client() {
     const epoch = this.epoch;
     return createClient({
-      apiKey: this.env.GARMIN_API_KEY, fetch: this.http, now: this.now,
+      apiKey: this.garminKey, fetch: this.http, now: this.now,
       store: {
         get: () => this.db.get('garmin:token'),
         set: async t => { if (epoch === this.epoch) await this.db.put('garmin:token', t); },
@@ -449,7 +519,7 @@ export class Store {
     return this.running;
   }
   async doRefresh(why) {
-    if (!this.env.GARMIN_API_KEY) return;
+    if (!this.garminKey) return;
     const epoch = this.epoch, now = this.now(), today = this.today();
     const meta = await this.meta();
     if (meta.paused) return;
@@ -519,7 +589,7 @@ export class Store {
     };
   }
   async filesSoon(state) {
-    if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
+    if (!this.garminKey || (await this.meta()).paused) return;
     const from = addDays(this.today(), -SHOW_DAYS);
     const { open, gone } = state || this.fileState(await this.listAll('a:', from), await this.listAll('h:', from), await this.privacy());
     if ((await this.db.getAlarm()) !== null) return;
@@ -563,7 +633,7 @@ export class Store {
   async loadFiles() {
     if (this.running) await this.running;
     const epoch = this.epoch, from = addDays(this.today(), -SHOW_DAYS);
-    if (!this.env.GARMIN_API_KEY || (await this.meta()).paused) return;
+    if (!this.garminKey || (await this.meta()).paused) return;
     const files = await this.listAll('h:', from), acts = await this.listAll('a:', from), { open, gone } = this.fileState(acts, files, await this.privacy());
     if (epoch !== this.epoch) return;
     for (const k of gone) await this.deleteKeys(['h:' + k, 't:' + k, 'g:' + k]);
@@ -606,7 +676,7 @@ export class Store {
     };
   }
   async setOlder(b) {
-    if (!this.env.GARMIN_API_KEY) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
+    if (!this.garminKey) return fail(409, 'nokey', 'Auf dem Server fehlt der Garmin-Schlüssel.');
     const { at, options } = await this.olderState(), old = await this.db.get('aelter');
     if (b.stop === true) { if (old?.state === 'run') await this.db.put('aelter', { ...old, state: 'stop', error: null, next: null }); return json(await this.olderState()); }
     if (!options.includes(b.goal)) throw new BadRequest('So weit zurück lässt sich gerade nicht laden.');
@@ -618,7 +688,7 @@ export class Store {
   async loadOlder() {
     if (this.running) await this.running;
     const epoch = this.epoch, r = await this.db.get('aelter');
-    if (r?.state !== 'run' || !this.env.GARMIN_API_KEY || (await this.meta()).paused) return null;
+    if (r?.state !== 'run' || !this.garminKey || (await this.meta()).paused) return null;
     if (r.next > this.now()) return r.next;
     const to = addDays(r.at, -1), low = addDays(r.at, -OLDER_STEP), from = low < r.goal ? r.goal : low, res = await fetchOlder(this.client(), { from, to, tz: this.tz });
     if (epoch !== this.epoch) return null; // inzwischen wurde alles gelöscht
@@ -695,8 +765,8 @@ export class Store {
       goal: goal || null, bikes: bikes || [],
       strength: { ...strengthView({ setup: kraft, sessions: Object.values(sess), ratings, today }), custom: await this.custom() },
       status: {
-        now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.env.GARMIN_API_KEY, aiKey: !!this.env.ANTHROPIC_API_KEY, paused: !!meta.paused,
-        ownApp: true, logins: (await this.logins()).length, push: (await this.db.list({ prefix: 'q:', limit: MAX_DEVICES })).size, // die App gibt es auch unter der Server-Adresse
+        now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.garminKey, aiKey: !!this.aiKey, paused: !!meta.paused,
+        ownApp: true, owner: this.owner, accounts: !!this.env.KONTEN, logins: (await this.logins()).length, push: (await this.db.list({ prefix: 'q:', limit: MAX_DEVICES })).size, // die App gibt es auch unter der Server-Adresse
         ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), racePlan: await this.racePlanState(), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
         files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
         privacy: showPrivacy(privat), planTo: planEnd(today),
@@ -957,7 +1027,7 @@ export class Store {
   // Mit async: true antwortet der Server sofort und rechnet weiter; die App holt das Ergebnis mit GET /v1/ai-draft ab.
   // So geht nichts verloren, wenn das Handy inzwischen gesperrt wird.
   async aiDraft(b) {
-    if (!this.env.ANTHROPIC_API_KEY) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const dates = await this.planDays(b.monday), today = this.today();
     const hours = numIn(b.hours, 0.5, 40);
     if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
@@ -995,7 +1065,7 @@ export class Store {
   // Eine Woche von der KI, geprüft. plan: Lage im Plan bis zum Rennen (seit 1.35), sonst null.
   async draftWeek({ monday, hours, dates, goal, focus, note, epoch, plan = null }) {
     const { input, own, phase, frame, first, sport, sports } = await this.aiInput({ monday, hours, dates, goal, focus, plan });
-    const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null), ask = { apiKey: this.env.ANTHROPIC_API_KEY, fetch: this.http, onCost };
+    const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null), ask = { apiKey: this.aiKey, fetch: this.http, onCost };
     const draft = await weekDraft({ ...ask, input, dates, ids: frame && frame.all.map(e => e.id), sport, plan: !!plan, sports });
     let units = this.cleanUnits(list(draft.units, 20).map(u => (isObj(u) ? { ...u, exercises: undefined, ex: u.exercises } : u)), dates, null, true).filter(u => sports.includes(u.sport)), check = {};
     units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
@@ -1176,7 +1246,7 @@ export class Store {
     if (!race || !goal || race.date !== r.date || race.type !== r.type) return stop('Das Rennen wurde inzwischen geändert. Verwirf den Plan und erstelle ihn neu.');
     const i = r.weeks.findIndex(w => !w.done), { monday } = r.weeks[i], dates = planDates(monday, { today, race, races });
     if (!dates.length) return this.racePlanSave(r.id, { next: this.now() }, monday);
-    if (!this.env.ANTHROPIC_API_KEY) return stop('Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return stop('Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
     if (aiBudget !== null && usd >= aiBudget) return stop('Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern und dann weiterplanen.');
     const target = (await this.summary(null, race.date)).season.weeks.find(w => w.monday === monday)?.target, hours = Math.max(0.5, Math.min(40, (target || 0) / 3600));
@@ -1195,7 +1265,7 @@ export class Store {
     }
   }
   async racePlanStart(b) {
-    if (!this.env.ANTHROPIC_API_KEY) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const today = this.today(), races = Object.values(await this.listAll('r:')), old = races.find(r => r.id === text(b.race, 64));
     if (!old || old.date <= today) throw new BadRequest('Bitte wähle ein Rennen, das noch kommt.');
     const goal = await this.db.get('goal');
@@ -1383,14 +1453,18 @@ export class Store {
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), bikefits: await values('f:'), bikefit: (await this.db.get('bikefit')) || null, files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
       pushDevices: (await values('q:')).map(({ endpoint, topics, times, created, sent }) => ({ service: new URL(endpoint).hostname, topics, times, created, sent })), // Adresse und Schlüssel sind Zugänge, sie fehlen bewusst
+      account: await this.accountInfo(), // ob es ein Passwort gibt, nie das Passwort oder seine Prüfsumme
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
   }
   async deleteEverything(b) {
     if (b.confirm !== 'ALLES LÖSCHEN') throw new BadRequest('Die Bestätigung fehlt.');
+    // Zuerst E-Mail-Adresse und Passwort. Klappt das nicht, bleibt alles, wie es war, und die App meldet den Fehler.
+    if (this.env.KONTEN && !(await accounts(this.env, '/remove', { id: this.id })).ok) return fail(500, 'server', 'Das Löschen hat nicht geklappt. Bitte noch einmal versuchen.');
     this.epoch++;
     await this.db.deleteAlarm();
     await this.db.deleteAll();
+    if (!this.owner) return this.loggedOut(); // das Konto gibt es nicht mehr
     // Danach ruht der Abruf, sonst wären die Daten beim nächsten Öffnen wieder da.
     await this.db.put('meta', { paused: true });
     return this.loggedOut();

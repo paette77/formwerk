@@ -105,8 +105,94 @@ await test('Sperre nach zehn verschiedenen falschen Passwörtern', async () => {
   assert.ok(!JSON.stringify([...s.storage.map]).includes('altes-geraet'));
   s.later(16); eq((await b.login()).status, 200);
 });
+const person = (s, mail) => { const b = browser(s); b.pass = password => b.call('POST', '/v1/login', { mail, password }); b.ask = () => b.call('POST', '/v1/login-code', { mail }); b.code = code => b.call('POST', '/v1/login', { mail, code }); return b; };
+const codeIn = m => /Dein Code: (\d{6})/.exec(m.text)[1], settled = () => new Promise(r => setTimeout(r, 30)), wrongCode = c => (c === '000000' ? '000001' : '000000');
+const GOOD = 'ein-langes-Testpasswort';
+await test('Konten: Jeder sieht nur seine eigenen Daten', async () => {
+  const s = setup(); s.mailOn(); s.env.ANTHROPIC_API_KEY = 'erfunden-ki'; const own = browser(s); await own.login(); await own.call('POST', '/v1/weight', { kg: 80 }); await own.call('GET', '/v1/summary');
+  const store = await s.addAccount('anna@example.test'), anna = person(s, 'Anna@Example.test '); eq((await anna.ask()).status, 200); await settled();
+  eq((await anna.code(codeIn(s.mails[0]))).status, 200); assert.match(anna.set, /^__Host-formwerk=[0-9a-f]{64}\.[0-9a-f]{64}; Path=\/; .*HttpOnly; SameSite=Strict$/);
+  const calls = s.garmin.calls.length, sum = await anna.call('GET', '/v1/summary?force=1'); eq(sum.status, 200);
+  eq(s.garmin.calls.length, calls, 'nie Garmin-Daten des Besitzers'); eq(sum.data.status.garminKey, false); eq(sum.data.status.aiKey, false); eq(sum.data.status.owner, false);
+  eq((await anna.call('POST', '/v1/refetch', {})).status, 409); eq((await anna.call('POST', '/v1/ai-draft', {})).status, 409);
+  assert.deepEqual((await anna.call('GET', '/v1/weight')).data.weights, []); await anna.call('POST', '/v1/weight', { kg: 60 });
+  eq((await own.call('GET', '/v1/weight')).data.weights[0].kg, 80); eq((await anna.call('GET', '/v1/weight')).data.weights[0].kg, 60);
+  const a = (await anna.call('GET', '/v1/export')).data, o = (await own.call('GET', '/v1/export')).data;
+  eq(a.account.mail, 'anna@example.test'); eq(a.days.length, 0); assert.ok(o.days.length > 50); assert.ok(!JSON.stringify(o).includes('anna')); assert.ok(!JSON.stringify(a).includes('pass":{'));
+  // Kennungen und Schlüssel lassen sich nicht mischen
+  const [id, token] = anna.cookie.split('=')[1].split('.'), mine = own.cookie.split('=')[1], ownId = s.store.ctx.id.toString(), use = async c => { const x = browser(s); x.cookie = '__Host-formwerk=' + c; return (await x.call('GET', '/v1/weight')).status; };
+  eq(await use(`${id}.${token}`), 200); eq(await use(mine), 200); eq(await use(`${ownId}.${mine}`), 200); // derselbe Speicher, derselbe Schlüssel
+  for (const c of [token, `${ownId}.${token}`, `${id}.${mine}`, `${'c'.repeat(64)}.${token}`, `${id}.${'0'.repeat(64)}`, id]) eq(await use(c), 401, c.slice(0, 8));
+  eq((await anna.call('GET', '/v1/weight', null, { Authorization: 'Bearer falsch' })).status, 401);
+  // Das App-Passwort öffnet auch direkt keinen fremden Speicher, interne Wege sind von außen zu
+  eq((await store.fetch(new Request(SITE + '/v1/weight', { headers: { Authorization: 'Bearer ' + PASSWORD } }))).status, 401);
+  eq((await store.fetch(new Request(SITE + '/v1/login', { method: 'POST', body: JSON.stringify({ password: PASSWORD }) }))).status, 401);
+  for (const p of ['/session', '/v1/session', '/create', '/act', '/ids', '/v1/ids']) eq((await anna.call('POST', p, {})).status, 404, p);
+  // Löschen trifft nur das eigene Konto, auch in der Kontenliste
+  eq((await anna.call('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' })).status, 200); eq(store.db.map.size, 0); assert.ok(![...s.book.db.map.keys()].some(k => k.startsWith('k:') || k.startsWith('m:')));
+  eq((await own.call('GET', '/v1/weight')).data.weights[0].kg, 80); s.later(2); await anna.ask(); await settled(); eq(s.mails.length, 1);
+});
+await test('Konten: Codes gelten einmal, kurz und nicht für fremde Zwecke', async () => {
+  const s = setup(), anna = person(s, 'anna@example.test'), none = person(s, 'niemand@example.test'); await s.addAccount('anna@example.test');
+  eq((await anna.call('GET', '/v1/login-options')).data.mail, false); eq((await anna.ask()).status, 409); s.mailOn(); eq((await anna.call('GET', '/v1/login-options')).data.mail, true);
+  const a = await anna.ask(), n = await none.ask(); await settled(); assert.deepEqual([a.status, a.data], [n.status, n.data]); eq(s.mails.length, 1); eq(s.mails[0].to, 'anna@example.test'); assert.ok(!/\d{6}/.test(s.mails[0].subject));
+  const code = codeIn(s.mails[0]); assert.ok(!JSON.stringify([...s.book.db.map]).includes(code));
+  const x = await anna.code(wrongCode(code)), y = await none.code(code); assert.deepEqual([x.status, x.data], [y.status, y.data]); eq(x.status, 401);
+  eq((await anna.code(code)).status, 200); eq((await anna.code(code)).status, 401); // nur einmal
+  await anna.ask(); await settled(); eq(s.mails.length, 1); // höchstens einer je Minute
+  s.later(2); await anna.ask(); await settled(); const two = codeIn(s.mails[1]); s.later(11); eq((await anna.code(two)).status, 401); // abgelaufen
+  await anna.ask(); await settled(); const three = codeIn(s.mails[2]); await Promise.all(Array.from({ length: 5 }, () => anna.code(wrongCode(three)))); eq((await anna.code(three)).status, 401); // fünf Versuche
+  s.later(2); await anna.ask(); s.later(2); await anna.ask(); s.later(2); await anna.ask(); await settled(); eq(s.mails.length, 5); // fünf je Stunde
+  eq((await anna.call('POST', '/v1/login-code', { mail: 'anna@example.test' }, { Origin: 'https://boese.test' })).status, 403);
+  const before = anna.cookie; eq((await anna.call('GET', '/v1/account')).data.mail, 'anna@example.test'); s.later(61); anna.cookie = before;
+  eq((await anna.call('POST', '/v1/account', { action: 'proof-code' })).status, 200); eq((await anna.code(codeIn(s.mails[5]))).status, 401); // Code zum Ausweisen ist keine Anmeldung
+  s.later(1500); await s.pushCron(); assert.ok(![...s.book.db.map.keys()].some(k => /^[cnf]:/.test(k))); // Abgelaufenes ist weg
+});
+await test('Konten: Passwort festlegen, Sperre, andere Geräte abmelden', async () => {
+  const s = setup(); s.mailOn(); const store = await s.addAccount('anna@example.test'), a = person(s, 'anna@example.test'), b = person(s, 'anna@example.test');
+  eq((await a.pass(GOOD)).status, 401); eq((await a.pass('')).status, 401); s.later(2); // ohne Passwort kein Zugang damit
+  await a.ask(); await settled(); await a.code(codeIn(s.mails[0])); s.later(2); await b.ask(); await settled(); await b.code(codeIn(s.mails[1]));
+  const set = body => a.call('POST', '/v1/account', { action: 'password', password: GOOD, ...body });
+  eq((await set({})).status, 400); eq((await set({ proof: PASSWORD })).status, 400); eq((await set({ proofCode: '123' })).status, 400);
+  s.later(2); await a.call('POST', '/v1/account', { action: 'proof-code' }); const c = codeIn(s.mails[2]);
+  for (const password of ['kurz', 'aaaaaaaaaaaaaa', 'x'.repeat(201)]) eq((await set({ proofCode: c, password })).status, 400);
+  const r = await set({ proofCode: c }); eq(r.status, 200); eq(r.data.account.password, true); assert.ok(!JSON.stringify([...s.book.db.map]).includes(GOOD)); await settled(); assert.match(s.mails.at(-1).text, /Passwort deines Kontos wurde geändert/);
+  eq((await a.call('GET', '/v1/ping')).status, 200); eq((await b.call('GET', '/v1/ping')).status, 401); // das andere Gerät ist abgemeldet
+  eq((await b.pass(GOOD)).status, 200); const wrong = await b.pass('falsch-falsch-falsch'), none = await person(s, 'niemand@example.test').pass('falsch-falsch-falsch'); assert.deepEqual([wrong.status, wrong.data], [none.status, none.data]);
+  await Promise.all(Array.from({ length: 15 }, (_, i) => b.pass('geraten-geraten-' + i))); eq((await b.pass(GOOD)).status, 401); eq((await a.call('GET', '/v1/ping')).status, 200); s.later(16); eq((await b.pass(GOOD)).status, 200);
+  await b.ask(); eq((await a.call('POST', '/v1/account', { action: 'no-password', proof: GOOD })).status, 200); eq((await b.pass(GOOD)).status, 401);
+  eq(store.owner, false); eq(s.store.owner, true);
+});
+await test('Konten: Besitzer mit App-Passwort und E-Mail-Adresse', async () => {
+  const s = setup(), b = browser(s); await b.login(); const act = body => b.call('POST', '/v1/account', body);
+  assert.deepEqual((await b.call('GET', '/v1/account')).data, { owner: true, mail: null, verified: false, password: false, created: null, mailReady: false });
+  eq((await act({ action: 'password', password: GOOD, proof: PASSWORD })).status, 400); eq((await act({ action: 'mail', mail: 'quatsch', proof: PASSWORD })).status, 400); eq((await act({ action: 'mail', mail: 'ich@example.test', proof: 'falsch' })).status, 400); eq((await act({ action: 'mail', mail: 'ich@example.test' })).status, 400);
+  let r = await act({ action: 'mail', mail: 'Ich@example.test', proof: PASSWORD }); eq(r.status, 200); eq(r.data.account.verified, false);
+  eq((await act({ action: 'password', password: GOOD, proof: PASSWORD })).status, 200);
+  const me = person(s, 'ich@example.test'); eq((await me.pass(GOOD)).status, 200); assert.match(me.set, /^__Host-formwerk=[0-9a-f]{64};/); eq((await me.call('GET', '/v1/summary')).data.status.owner, true);
+  // Mit E-Mail-Versand: Eine nicht bestätigte Adresse bekommt keinen Code zum Anmelden
+  s.mailOn(); await me.ask(); await settled(); eq(s.mails.length, 0);
+  r = await act({ action: 'mail', mail: 'ich@example.test', proof: GOOD }); eq(r.data.sent, true); eq((await act({ action: 'mail-confirm', code: codeIn(s.mails[0]) })).status, 200); eq((await b.call('GET', '/v1/account')).data.verified, true);
+  // Neue Adresse erst nach dem Code, fremde Adresse nie
+  await s.addAccount('anna@example.test'); s.later(2); eq((await act({ action: 'mail', mail: 'anna@example.test', proof: GOOD })).data.sent, true); eq(s.mails.length, 1);
+  await act({ action: 'mail', mail: 'neu@example.test', proof: PASSWORD }); eq(s.mails.at(-1).to, 'neu@example.test'); eq((await b.call('GET', '/v1/account')).data.mail, 'ich@example.test');
+  await act({ action: 'mail-confirm', code: codeIn(s.mails.at(-1)) }); await settled(); eq((await b.call('GET', '/v1/account')).data.mail, 'neu@example.test'); eq(s.mails.at(-1).to, 'ich@example.test'); eq((await me.pass(GOOD)).status, 401);
+  // Alles löschen nimmt auch die Zugangsdaten mit, das App-Passwort gilt weiter
+  eq((await act({ action: 'x' })).status, 400); eq((await b.call('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' })).status, 200); assert.ok(!JSON.stringify([...s.book.db.map]).includes('neu@')); eq((await b.login()).status, 200);
+});
+await test('Konten: Mitteilungen für alle, ein Fehler hält niemanden auf', async () => {
+  const s = setup(), ran = [], a = await s.addAccount('anna@example.test'), c = await s.addAccount('carl@example.test'); a.pushDue = async () => { throw new Error('kaputt'); }; c.pushDue = async () => { ran.push('carl'); }; s.store.pushDue = async () => { ran.push('besitzer'); };
+  const log = console.error; console.error = () => {}; await s.pushCron(); console.error = log; assert.deepEqual(ran.sort(), ['besitzer', 'carl']);
+  const before = s.garmin.calls.length; a.refresh = c.refresh = () => { throw new Error('nie'); }; await s.cron(); assert.ok(s.garmin.calls.length > before);
+});
+await test('Konten: E-Mail-Fehler protokolliert keine Adresse, zu viele Versuche je Anschluss', async () => {
+  const s = setup(), lines = [], log = console.error; s.mailOn(); s.mailbox.fail = true; await s.addAccount('anna@example.test'); const b = person(s, 'anna@example.test');
+  console.error = (...x) => lines.push(x.join(' ')); eq((await b.ask()).status, 200); await settled(); console.error = log; eq(lines.length, 1); assert.ok(!lines[0].includes('@'));
+  const from = ip => b.call('POST', '/v1/login-code', { mail: 'x@example.test' }, { 'CF-Connecting-IP': ip }); for (let i = 0; i < 30; i++) await from('2001:db8:1:2::' + i);
+  eq((await from('2001:db8:1:2::ffff')).status, 429); eq((await from('203.0.113.5')).status, 200); s.later(11); eq((await from('2001:db8:1:2::1')).status, 200); assert.ok(!JSON.stringify([...s.book.db.map]).includes('2001'));
+});
 await test('Cloudflare erlaubt in index.js nur Klassen und Handler als Export', async () => {
-  assert.deepEqual(Object.keys(await import('../src/index.js')).sort(), ['Store', 'default']);
+  assert.deepEqual(Object.keys(await import('../src/index.js')).sort(), ['Accounts', 'Store', 'default']);
 });
 await test('CORS und Kopfzeilen', async () => {
   const s = setup();

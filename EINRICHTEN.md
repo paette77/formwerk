@@ -121,4 +121,5 @@ Das gilt je Gerät. Nach dem Abmelden schaltest du sie neu ein.
 - **Ganz aufhören:** nach dem Löschen auch den Garmin-Schlüssel bei Garmin entfernen und den Worker bei Cloudflare löschen.
 - Cloudflare kann technische Sicherungen noch bis zu 30 Tage aufbewahren.
 - **Gerät verloren:** „Mehr“, „Garmin und Server“, dann „Alle Geräte abmelden“. Ändere danach `APP_PASSWORD` bei Cloudflare.
+- **Anmelden mit E-Mail-Adresse:** „Mehr“, „Konto und Anmeldung“. Dort hinterlegst du deine Adresse und ein eigenes Passwort. Das `APP_PASSWORD` gilt weiter, auch wenn du dein eigenes Passwort vergisst.
 - Nutzt du noch die alte GitHub-Adresse: Andere Seiten unter demselben GitHub-Konto können dort technisch auf den Gerätespeicher der App zugreifen. Wechsle deshalb zur Server-Adresse.

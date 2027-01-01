@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.51.2'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.52.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -87,7 +87,7 @@ async function api(method, path, body, { url = S.url, pass = S.pass, wait = 9000
     });
   } catch { throw Object.assign(new Error('Keine Verbindung zum Server.'), { offline: true }); }
   try { data = await res.json(); } catch { /* keine lesbare Antwort */ }
-  if (OWN && res.status === 401 && path !== '/v1/login' && S.login) { forget(true); S.note = data?.message || 'Bitte melde dich neu an.'; $('#connect')?.remove(); render(); }
+  if (OWN && res.status === 401 && !path.startsWith('/v1/login') && S.login) { forget(true); S.note = data?.message || 'Bitte melde dich neu an.'; $('#connect')?.remove(); render(); }
   if (!res.ok || !data) throw Object.assign(new Error(data?.message || 'Der Server antwortet nicht richtig.'), { status: res.status });
   return data;
 }
@@ -120,6 +120,16 @@ async function loadKraft() {
     if (!K) { m.init({ S, $, ERR, esc, num, mem, api, take, tz, isoToday, dayText, card, bar, head, stand, banner, render: () => render(), openSheet, closeSheet, toast, submit, doneSheet, unitSheet, findPlan, allDays, forms }); K = m; }
     return K;
   } catch { throw new Error('Krafttraining lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+// Konto und Anmeldung (account.js), lädt erst beim ersten Öffnen.
+let N = null;
+async function loadAccount() {
+  if (N) return N;
+  try {
+    const m = await import('./account.js');
+    if (!N) { m.init({ api, esc, card, ERR, submit, toast, openSheet, closeSheet, render: () => render() }); Object.assign(forms, m.forms); N = m; }
+    return N;
+  } catch { throw new Error('Diese Seite lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 // Baukasten und Bibliothek (builder.js), laden genauso im Hintergrund.
 let E = null;
@@ -1344,6 +1354,7 @@ const MORE = {
   strength: { title: 'Krafttraining', view: () => (K ? K.moreCard() : card('<p class="soft">Krafttraining laden …</p>')) },
   cost: { title: 'KI-Kosten', view: costCard },
   theme: { title: 'Darstellung', view: () => card(`<div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${(mem.get('theme') || 'dark') === k}">${l}</button>`).join('')}</div>`) },
+  account: { title: 'Konto und Anmeldung', view: () => (N ? N.view() : card('<p class="soft">Einen Moment …</p>')) },
   server: { title: 'Garmin und Server', view() {
     const st = S.data.status;
     return card(`<div class="stack"><h2>Garmin</h2><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p>${filesInfo(st.files)}<button class="btn" data-act="refetch">Garmin neu laden</button></div>`)
@@ -1357,6 +1368,7 @@ function openMore(key) {
   const from = S.more; S.more = key || null; render(); scrollTo(0, key ? 0 : moreAt);
   (key ? $('#main .head button') : $(`#main [data-more="${from}"]`))?.focus({ preventScroll: true });
   if (key === 'push') loadPush().then(m => { m.reset(); render(); }, e => toast(e.message));
+  if (key === 'account') loadAccount().then(m => m.load(), e => toast(e.message));
   if (key === 'bikefit' && !B) loadFit().then(render, e => toast(e.message));
   if (key === 'areas' && !Z) loadAreas().then(render, e => toast(e.message));
 }
@@ -1386,6 +1398,7 @@ function moreList() {
       row('user', 'Kraft und Körper', 'data-profile="body"', { sub: b ? join([STRENGTH[b.strength], b.gear, b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`]) : '', words: 'größe alter geburtsjahr geräte' }),
     ], 'Alles ist freiwillig. Aus deinem Profil gehen nur Trainingszeiten und Krafterfahrung an die KI, und nur für einen KI-Plan.') : '')
     + group('App', [
+      OWN && st.accounts && row('user', 'Konto und Anmeldung', 'data-more="account"', { words: 'e-mail passwort code anmelden login sicherheit' }),
       st.push !== undefined && row('bell', 'Mitteilungen', 'data-more="push"', { value: st.push ? (st.push === 1 ? '1 Gerät' : `${num(st.push)} Geräte`) : 'Aus', words: 'push benachrichtigung erinnerung nachricht' }),
       row('half', 'Darstellung', 'data-more="theme"', { value: themeName(), words: 'dunkel hell design' }),
       row('link', 'Garmin und Server', 'data-more="server"', { value: st.lastOk ? stamp(st.lastOk) : '', words: 'verbindung uhr neu laden geräte abmelden aufzeichnungen' }),
@@ -1476,11 +1489,23 @@ const TABS = [['home', 'Übersicht', 'home'], ['cal', 'Kalender', 'cal'], ['stat
 const SIDE = { find: () => { S.tab = 'more'; S.more = null; S.find = ''; render(); scrollTo(0, 0); $('#find')?.focus(); }, ai: () => aiSheet(S.data.calendar.find(w => w.days.some(d => d.date === S.data.today)).monday), session: () => loadKraft().then(k => k.open('session'), e => toast(e.message)), quick: () => loadKraft().then(k => k.open('quick'), e => toast(e.message)) };
 const side = (key, sym, label) => `<button class="side" data-side="${key}">${icon(sym)}<span>${label}</span></button>`;
 
+const codeSent = () => { try { const c = JSON.parse(mem.get('code')); return c && Date.now() - c.at < 600000 && c.at <= Date.now() ? c : null; } catch { return null; } };
+function restart() { S.mail = $('#connect')?.mail?.value ?? S.mail; $('#connect')?.remove(); render(); } // Anmeldeseite neu zeichnen
+async function loadWays() { try { const { mail } = await api('GET', '/v1/login-options'); if (mail && !S.codes && !signedIn()) { S.codes = true; const f = $('#connect'); if (!f?.pass?.value) restart(); } } catch { /* dann nur mit Passwort */ } }
 function startView() {
-  if (OWN) return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
+  if (OWN) {
+    // Code per E-Mail gibt es erst, wenn der Server ihn verschicken kann. Der Schritt bleibt zehn Minuten gemerkt, weil das iPhone die App beim Wechsel zur Mail schließen kann.
+    const sent = codeSent(), code = S.codes && (sent || S.way === 'code'), mail = esc(sent?.mail ?? S.mail ?? '');
+    const field = `<label class="field">E-Mail-Adresse<input name="mail" type="email" autocomplete="username" autocapitalize="off" maxlength="254" value="${mail}"${code ? ' required' : ''}></label>`;
+    const ways = S.codes ? `<div class="seg" role="group" aria-label="Wie möchtest du dich anmelden?"><button type="button" data-way="pass" aria-pressed="${!code}">Passwort</button><button type="button" data-way="code" aria-pressed="${!!code}">Code per E-Mail</button></div>` : '';
+    const body = sent && code ? `<p>Gibt es ein Konto zu <b class="names">${mail}</b>, ist ein Code dorthin unterwegs. Er gilt zehn Minuten.</p><label class="field">Code<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></label><p class="error" role="alert"></p><button class="btn main">Anmelden</button><button type="button" class="link" data-way="again">Andere Adresse oder neuer Code</button>`
+      : code ? `${field}<p class="error" role="alert"></p><button class="btn main">Code senden</button>`
+      : `${field}<label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="soft small">Meldest du dich mit dem App-Passwort vom Server an, lass die E-Mail-Adresse leer.</p><p class="error" role="alert"></p><button class="btn main">Anmelden</button>`;
+    return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     ${S.note ? `<div class="banner info" role="status"><p>${esc(S.note)}</p></div>` : ''}
-    <form class="card stack" id="connect"><label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Anmelden</button></form>
-    <p class="soft small">Das Passwort wird nicht gespeichert. Du bleibst angemeldet, solange du die App mindestens alle 60 Tage öffnest, höchstens ein Jahr. Die App verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
+    <form class="card stack" id="connect">${ways}${body}</form>
+    <p class="soft small">Das Passwort wird nicht auf diesem Gerät gespeichert. Du bleibst angemeldet, solange du die App mindestens alle 60 Tage öffnest, höchstens ein Jahr. Die App verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
+  }
   return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     <form class="card stack" id="connect"><label class="field">Server-Adresse<input name="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="formwerk.name.workers.dev" value="${esc(S.url || '')}" required></label>
     <label class="field">Passwort<input name="pass" type="password" autocomplete="current-password" required></label><p class="error" role="alert"></p><button class="btn main">Verbinden</button></form>
@@ -1571,7 +1596,12 @@ const forms = {
   },
   async connect(f, btn) {
     if (OWN) {
-      if (await submit(btn, f.querySelector('.error'), () => api('POST', '/v1/login', { password: f.pass.value }))) {
+      const box = f.querySelector('.error'), mail = f.mail?.value.trim() || '';
+      if (!f.pass && !f.code) { if (await submit(btn, box, () => api('POST', '/v1/login-code', { mail }))) { mem.set('code', JSON.stringify({ mail, at: Date.now() })); restart(); $('#connect [name=code]')?.focus(); } return; }
+      let r; if (await submit(btn, box, async () => { r = await api('POST', '/v1/login', f.code ? { mail: codeSent()?.mail || S.mail, code: f.code.value } : mail ? { mail, password: f.pass.value } : { password: f.pass.value }); })) {
+        // Meldet sich jemand anderes an, verschwinden auch nicht gesendete Krafttrainings: Sie dürfen nie in ein fremdes Konto.
+        const before = mem.get('device'); if (r.device && (before ? before !== r.device : !r.owner)) { K?.reset(); ['kraft_offen', 'kraft_setup', 'kraft_lauf', 'last'].forEach(k => mem.del(k)); S.data = null; }
+        if (r.device) mem.set('device', r.device); mem.del('code'); S.mail = ''; S.way = null;
         S.login = true; S.note = ''; S.auth = true; S.run++; S.loading = false; mem.set('login', '1');
         f.remove(); S.tab = 'home'; scrollTo(0, 0); load();
       }
@@ -1713,7 +1743,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); }
+function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), device = mem.get('device'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); if (keepTheme && device) mem.set('device', device); N?.reset(); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); if (OWN && !S.codes) loadWays(); }
 
 let goalTimer, goalSent = null;
 function changeGoal(key, d) {
@@ -1736,6 +1766,7 @@ const PRIVACY = `<div class="text">
   <h3>Wofür</h3><p>Nur um dir Erholung, Belastung und eine Trainingsempfehlung anzuzeigen und dir bei schlechter Erholung oder zu hoher Belastung eine leichtere Einheit vorzuschlagen. Dafür rechnet er jeden Tag eine persönliche Belastungsgrenze aus, sie wird nicht gespeichert. Dazu vergleicht er dein Training mit dem Plan, zeigt deinen Formverlauf, deinen Fortschritt über Wochen, Monate und Jahre und wie du nach bestimmten Angaben zum Vortag schläfst. Das rechnet dein eigener Server. Passt du eine Einheit an, speichert er dazu das Original, das Datum und den Grund. Grundlage ist deine Einwilligung. Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.</p>
   <h3>KI-Trainingsplan</h3><p>Rechtsgrundlage ist deine Einwilligung. Nur wenn du auf „Entwurf erstellen“ tippst, schickt dein Server diese Angaben an Anthropic (USA): Ziel, Zielzeit, Trainingskonzept, Schwerpunkte, Wünsche, Sportart, Distanz und Datum des Wettkampfs, Trainingsphase, Wochenstunden sowie Anzahl, Dauer und Distanz deiner Einheiten der letzten vier Wochen und der laufenden Woche. Dazu Tag, Sportart, Dauer und Distanz der Einheiten, die du in dieser Woche selbst geplant hast, ohne Titel und Notiz. Aus deinem Athletenprofil nur: Zeiten je Wochentag, Ruhe- und Schwimmtage, Obergrenze. Fürs Krafttraining: deine angetippten Schwerpunkte, Krafterfahrung, Geräte, Trainingsphase und die Liste der möglichen Übungen, auch von der KI vorgeschlagene, die du aufgenommen hast. Schreibst du im selben Fenster weitere Infos zum Krafttraining, zum Beispiel Wünsche oder Beschwerden, und stimmst dort zu, geht dein Text so, wie du ihn eintippst, zusammen mit den Schwerpunkten und den geplanten Krafteinheiten in einer zweiten Anfrage an Anthropic, ohne Ziel und Tage. Angaben zu Beschwerden sind Gesundheitsdaten, du wirst jedes Mal neu gefragt. Keine Messwerte wie HRV, Puls, Schlaf oder Gewicht, nichts aus dem Morgen-Check, nicht wie anstrengend eine Einheit war oder wie es dir dabei ging, nichts aus der Trainingsanalyse, nichts aus der Trainingsbibliothek, keine Strecken und privaten Orte, keine Räder, keine trainierten Einheiten, Gewichte oder gespeicherten Schwachstellen aus dem Krafttraining, keine Belastungsgrenze, keine Gründe für angepasste Einheiten, keine Leistungswerte, keine eigenen Trainingsbereiche, kein Name und sonst nichts aus dem Profil. Deine Watt, dein Tempo und deinen Puls zu jeder Zone rechnet dein eigener Server aus. Beim Plan bis zum Rennen tippst du einmal auf „Plan erstellen“. Dein Server schickt dann für jede Woche bis zum Rennen eine Anfrage mit denselben Angaben, auch wenn die App geschlossen ist. Dazu kommt, was die KI für die Wochen davor geplant hat (Sportart, Titel, Dauer). Schreibst du dort weitere Infos zum Krafttraining und stimmst zu, geht dein Text für jede Woche in einer zweiten Anfrage mit, wie beim Wochenplan. Dein Server löscht ihn, sobald alle Wochen geplant sind, du den Plan übernimmst oder verwirfst, spätestens am Renntag. Du kannst den Plan jederzeit anhalten. Der letzte Entwurf bleibt auf dem Server, bis du ihn übernimmst, verwirfst oder die Woche vorbei ist, ein Plan bis zum Rennen längstens bis zum Renntag. Dazu je Monat die geschätzten KI-Kosten, höchstens 24 Monate. Anthropic bewahrt Anfragen und Antworten nach eigenen Regeln für eine begrenzte Zeit auf.</p>
   <h3>Wo</h3><ul><li>Datenbank: Cloudflare, Speicherort auf die EU festgelegt.</li><li>Auf deinem Gerät: die zuletzt geladenen Werte, ein laufendes Krafttraining und Krafteinheiten, die noch auf Netz warten (auch wenn deine Anmeldung abläuft, damit nichts verloren geht), ${OWN ? 'und ein Anmeldeschlüssel (technisch notwendiges Cookie, nur für diesen Server). Das Passwort wird nicht gespeichert' : 'die Server-Adresse und das Passwort'}.</li><li>Auf dem Server zur Anmeldung: je Gerät eine Prüfsumme des Schlüssels mit den Zeiten von Anmeldung und letzter Nutzung. Nach falschen Passwörtern für kurze Zeit eine Prüfsumme davon, um Ausprobieren zu bremsen.</li><li>Die App-Dateien liegen bei ${OWN ? 'Cloudflare' : 'GitHub'}. Dort stehen keine Gesundheitsdaten.</li></ul>
+  <h3>Konto</h3><p>Nur wenn du sie unter „Konto und Anmeldung“ hinterlegst: deine E-Mail-Adresse, ob sie bestätigt ist, und dein eigenes Passwort, aber nur als Prüfsumme, aus der es sich nicht zurückrechnen lässt. Zweck ist nur deine Anmeldung. Sie liegen getrennt von deinen Gesundheitsdaten in einem eigenen Speicher in der EU. Meldest du dich mit einem Code an, verschickt ihn Cloudflare per E-Mail an dich. In der E-Mail stehen nie Gesundheitswerte. Vom Code speichert der Server nur eine Prüfsumme, er gilt zehn Minuten. Bis zum nächsten Tag bleibt gespeichert, wann Codes verschickt wurden, nach falschen Passwörtern für etwa eine Stunde deren Zeitpunkt. Gegen Ausprobieren zählt der Server beim Anmelden für etwa zehn Minuten die Versuche je IP-Adresse, nur im Arbeitsspeicher. Auf deinem Gerät merkt sich die App die Adresse, solange sie auf den Code wartet, und eine Kennung deines Kontos, damit keine Werte in ein anderes Konto geraten.</p>
   <h3>Mitteilungen</h3><p>Nur wenn du sie auf einem Gerät einschaltest. Rechtsgrundlage ist deine Einwilligung, du kannst sie dort jederzeit wieder ausschalten. Dein Server speichert dafür je Gerät die Adresse beim Mitteilungsdienst mit zwei Schlüsseln, deine Auswahl, die Uhrzeiten, wann du es eingeschaltet hast und den Tag der letzten Mitteilung. Verschickt wird über den Dienst deines Geräts: Apple, Google, Mozilla oder Microsoft, alle mit Sitz in den USA. Der Text ist verschlüsselt, nur dein Gerät kann ihn lesen. Der Dienst sieht, dass und wann eine Mitteilung kommt, von welchem Server und an welches Gerät. Im Text stehen Name und Dauer deiner heutigen Einheiten, dass der Morgen-Check offen ist oder was der KI-Coach macht, nie Gesundheitswerte. Er erscheint auch auf dem Sperrbildschirm. Beim Abmelden dieses Geräts wird die Adresse gelöscht.</p>
   <h3>Bild teilen</h3><p>Das Bild einer Einheit und ein Foto dafür verarbeitet nur dein Gerät, sie werden nicht hochgeladen und nicht gespeichert. Erst wenn du es teilst, bekommt die gewählte App das Bild, zum Beispiel Instagram (Meta). Dort gelten deren Regeln. Puls und Kalorien sind anfangs nicht auf dem Bild, Start, Ziel und private Orte fehlen so wie in deiner Strecke.</p>
   <h3>BikeFit Lab</h3><p>Videos, Fotos und das Bild der Live-Kamera wertet nur dein Gerät aus. Sie werden nicht hochgeladen, nicht an eine KI im Internet geschickt und nicht gespeichert. Dasselbe gilt für die Gelenkpunkte und den Umriss deines Körpers. Sie sind weg, sobald du eine neue Messung beginnst oder die App schließt.</p><p>Die Live-Kamera startet nur, wenn du sie antippst und dein Gerät es erlaubt. Sie geht aus, sobald du die Seite verlässt. Ton nimmt sie nie auf. Eine Aufnahme damit bleibt im Arbeitsspeicher.</p><p>Nur wenn du im BikeFit Lab zustimmst, speichert dein Server in der EU: Winkel und Trittfrequenz einer Messung, von vorn und hinten auch die Lage der Knie, die Bewegung von Hüfte und Schultern, die Breite der Ellenbogen und die Körperfläche, mit Datum, Blickrichtung, Rad, Griffposition, Anstrengung, Ziel und deiner Notiz, dazu Radmaße, Beinlänge und Werte der Beweglichkeitstests. Zweck ist nur der Vergleich deiner Messungen. Die Werte bleiben, bis du sie löschst, stehen im Export und werden mit „Alles löschen“ entfernt. Deine Zustimmung beendest du unter „BikeFit Lab“, „Frühere Messungen“, dann werden sie sofort gelöscht. An die KI gehen sie nie.</p><p>Das Programm für die Erkennung kommt vom selben Server wie die App und bleibt danach auf deinem Gerät. Nimmst du das Video in der App auf, kann dein Gerät es je nach Einstellung zusätzlich in deiner Fotomediathek ablegen. Sind andere Menschen im Bild, frag sie vorher.</p>
@@ -1843,13 +1874,13 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
   planown: async b => { const p = findPlan(b.dataset.id); if (p && await submit(b, b.closest('.box').querySelector('.error'), () => savePlan({ ...p, steps: null }, 'Übernommen'))) { const q = findPlan(p.id); if (q) unitSheet(q); } },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken, private Orte und Mitteilungen.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken, private Orte, Mitteilungen sowie E-Mail-Adresse und eigenes Passwort.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
   wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => OWN ? openSheet('Abmelden?', `<p>Die Anmeldung und alle Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}${ERR}<button class="btn main" data-act="logout">Abmelden</button><button class="btn" data-act="close">Abbrechen</button>`) : openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}<button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
   disconnect2: () => forget(),
   logout: b => submit(b, sheetErr(), async () => { await sendKraft(); await api('POST', '/v1/logout', {}); forget(); toast('Abgemeldet'); }),
-  logoutall: () => openSheet('Alle Geräte abmelden?', `<p>Alle Geräte brauchen danach wieder das Passwort, auch dieses. Auf anderen Geräten verschwinden die gespeicherten Werte, sobald die App dort mit Internet geöffnet wird. Nur ein noch nicht gesendetes Krafttraining bleibt dort liegen.</p><p>Hast du ein Gerät verloren? Dann ändere danach auch das Passwort bei Cloudflare (<b>APP_PASSWORD</b>). Erst damit endet der Zugang über die bisherige GitHub-Adresse.</p>${ERR}<button class="btn danger" data-act="logoutall2">Alle Geräte abmelden</button><button class="btn" data-act="close">Abbrechen</button>`),
+  logoutall: () => openSheet('Alle Geräte abmelden?', `<p>Auf allen Geräten musst du dich danach neu anmelden, auch auf diesem. Auf anderen Geräten verschwinden die gespeicherten Werte, sobald die App dort mit Internet geöffnet wird. Nur ein noch nicht gesendetes Krafttraining bleibt dort liegen.</p><p>Hast du ein Gerät verloren? Dann ändere danach auch das Passwort bei Cloudflare (<b>APP_PASSWORD</b>). Erst damit endet der Zugang über die bisherige GitHub-Adresse.</p>${ERR}<button class="btn danger" data-act="logoutall2">Alle Geräte abmelden</button><button class="btn" data-act="close">Abbrechen</button>`),
   logoutall2: b => submit(b, sheetErr(), async () => { await sendKraft(); await api('POST', '/v1/logout-all', {}); forget(); toast('Alle Geräte abgemeldet'); }),
   move: () => openSheet('Zur neuen Adresse wechseln', `<div class="text"><p>Dort liegt dein Passwort nicht mehr im Browser. Deine Daten bleiben auf dem Server, du musst nichts übertragen.</p><ol><li>Kopiere die Adresse und öffne sie im Browser, am iPhone in Safari.</li><li>Füge die App dort zum Home-Bildschirm hinzu.</li><li>Öffne das neue Symbol und melde dich mit deinem Passwort an.</li><li>Läuft alles, tippe hier unter „Mehr“ auf „Von diesem Gerät trennen“ und lösche das alte Symbol.</li></ol></div><p class="names"><b>${esc(S.url)}</b></p><button class="btn main" data-act="copyurl">Adresse kopieren</button><button class="btn" data-act="close">Schließen</button>`),
   copyurl: async () => { try { await navigator.clipboard.writeText(S.url); toast('Adresse kopiert'); } catch { toast('Bitte die Adresse von Hand kopieren.'); } },
@@ -1860,6 +1891,8 @@ document.addEventListener('click', e => {
   if (e.target.id === 'sheet') return leaveSheet();
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
+  if (d.account) return N?.click(b);
+  if (d.way) { if (d.way === 'again') { S.mail = codeSent()?.mail; mem.del('code'); S.way = 'code'; } else { if (d.way === 'pass') mem.del('code'); S.way = d.way; } return restart(); }
   if (d.side) SIDE[d.side]();
   else if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); toTop(); }
   else if (d.adapt) adaptPlan(b, d.adapt, d.id).then(ok => { if (ok && !$('#sheet').hidden) closeSheet(); });
@@ -1888,7 +1921,7 @@ document.addEventListener('click', e => {
   else if (d.goal) changeGoal(d.goal, +d.d);
   else if (d.act) actions[d.act]?.(b);
 });
-document.addEventListener('submit', e => { e.preventDefault(); const b = e.target.querySelector('.btn.main'); if (!b.disabled) forms[e.target.id]?.(e.target, b); });
+document.addEventListener('submit', e => { e.preventDefault(); const b = e.target.querySelector('.btn.main') || e.target.querySelector('.btn.danger'); if (!b.disabled) forms[e.target.id]?.(e.target, b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') leaveSheet(); });
 document.addEventListener('pointerdown', probe);
 
@@ -1988,7 +2021,7 @@ loadRacePlan().then(render, () => { /* neuer Versuch beim nächsten Start */ });
 loadAreas().then(render, () => { /* neuer Versuch beim Öffnen der Seite */ });
 loadKraft().then(render, () => { /* neuer Versuch beim nächsten Tippen */ });
 render();
-if (signedIn()) load();
+if (signedIn()) load(); else if (OWN) loadWays();
 const wish = new URLSearchParams(location.search).get('go'); if (wish) { history.replaceState(null, '', location.pathname); goTo(wish); }
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) goTo(e.data.go); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Modus geht es auch */ });

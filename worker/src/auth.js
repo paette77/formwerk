@@ -8,6 +8,10 @@ export async function sign(secret, value) {
   return hex(await crypto.subtle.sign('HMAC', key, enc.encode(value)));
 }
 export const newToken = () => hex(crypto.getRandomValues(new Uint8Array(32)));
-export const readToken = request => new RegExp(`(?:^|;\\s*)${COOKIE}=([0-9a-f]{64})(?:;|$)`).exec(request.headers.get('Cookie') || '')?.[1] || null;
+// Im Cookie steht beim Besitzer nur der Schlüssel, bei anderen Konten davor die Kennung ihres Speichers.
+export function readLogin(request) {
+  const m = new RegExp(`(?:^|;\\s*)${COOKIE}=(?:([0-9a-f]{64})\\.)?([0-9a-f]{64})(?:;|$)`).exec(request.headers.get('Cookie') || '');
+  return m && { id: m[1] || null, token: m[2] };
+}
 // HttpOnly: Programme auf der Seite können den Schlüssel nicht lesen. SameSite=Strict: Fremde Seiten können ihn nicht mitschicken.
 export const setCookie = (token, seconds) => `${COOKIE}=${token}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;

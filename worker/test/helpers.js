@@ -1,6 +1,6 @@
 // Nachgebauter Speicher und nachgebautes Garmin – alle Werte erfunden.
 import { deflateRawSync } from 'node:zlib';
-import worker, { Store } from '../src/index.js';
+import worker, { Accounts, Store } from '../src/index.js';
 import { addDays, diffDays, isWeekend, localToUtc } from '../src/model.js';
 
 export const TZ = 'Europe/Berlin';
@@ -17,7 +17,7 @@ export function fakeStorage() {
       const e = typeof k === 'string' ? [[k, v]] : Object.entries(k);
       cap(e.length); for (const [a, b] of e) map.set(a, structuredClone(b));
     },
-    async delete(k) { const l = [k].flat(); cap(l.length); l.forEach(x => map.delete(x)); },
+    async delete(k) { const l = [k].flat(); cap(l.length); const n = l.filter(x => map.delete(x)).length; return Array.isArray(k) ? n : n > 0; },
     async deleteAll() { map.clear(); },
     async list({ prefix = '', start, end, startAfter, limit = Infinity, reverse = false } = {}) {
       const keys = [...map.keys()].filter(k => k.startsWith(prefix) && (!start || k >= start) && (!startAfter || k > startAfter) && (!end || k < end)).sort()[reverse ? 'reverse' : 'slice']().slice(0, limit);
@@ -129,10 +129,20 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
   const g = fakeGarmin(clock, { today: iso.slice(0, 10), ...garmin });
   const seen = {};
   const e = { APP_PASSWORD: PASSWORD, GARMIN_API_KEY: 'erfunden', ALLOWED_ORIGIN: 'https://app.test', TZ, ...env };
-  const store = new Store({ storage, id: { jurisdiction: 'eu' } }, e);
-  store.now = () => clock.now;
-  store.http = g.fetch;
-  e.STORE = { jurisdiction: j => { seen.jurisdiction = j; return { idFromName: n => n, get: () => store }; } };
+  // Nachgebaute Speicher: je Kennung ein eigenes Objekt. Erfundene Kennungen werfen wie bei Cloudflare einen Fehler.
+  const space = (make, tag) => {
+    const made = new Map(), known = new Set(), idOf = hex => { known.add(hex); return { jurisdiction: 'eu', toString: () => hex }; }, code = n => (tag + [...n].map(c => c.charCodeAt(0).toString(16)).join('')).padEnd(64, '0');
+    const ns = { made, idFromName: n => idOf(code(n)), newUniqueId: () => idOf(tag + Array.from({ length: 62 }, () => Math.floor(Math.random() * 16).toString(16)).join('')), idFromString: h => { if (!known.has(h)) throw new TypeError('unbekannte Kennung'); return idOf(h); },
+      get: id => { const k = id.toString(); if (!made.has(k)) made.set(k, make(id)); return made.get(k); } };
+    return { ns, jurisdiction: j => { seen.jurisdiction = j; return ns; } };
+  };
+  const mails = []; const mailbox = { send: async m => { if (mailbox.fail) throw Object.assign(new Error('geheim@example.test'), { code: 'E_TEST' }); mails.push(m); return { messageId: '1' }; } };
+  const stores = space(id => { const st = new Store({ storage: id.toString() === stores.ns.idFromName('formwerk').toString() ? storage : fakeStorage(), id }, e); st.now = () => clock.now; st.http = g.fetch; return st; }, 'aa');
+  const books = space(id => { const a = new Accounts({ storage: fakeStorage(), id }, e); a.now = () => clock.now; return a; }, 'bb');
+  e.STORE = stores; e.KONTEN = books;
+  const store = stores.ns.get(stores.ns.idFromName('formwerk')), book = books.ns.get(books.ns.idFromName('konten'));
+  const mailOn = () => { e.EMAIL = mailbox; e.MAIL_FROM = 'coach@example.test'; };
+  const addAccount = async mail => { const id = stores.ns.newUniqueId(), r = await book.fetch(new Request('https://intern/create', { method: 'POST', body: JSON.stringify({ id: id.toString(), mail }) })); if (!r.ok) throw new Error((await r.json()).message); return stores.ns.get(id); };
   const call = async (method, path, body, headers = {}) => {
     const res = await worker.fetch(new Request('https://server.test' + path, {
       method, headers: { Authorization: 'Bearer ' + PASSWORD, ...headers }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -142,7 +152,7 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
     return { status: res.status, headers: res.headers, text, data };
   };
   const send = request => worker.fetch(request, e); // ganze Anfrage, z. B. mit Cookie statt Passwort
-  return { send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), pushCron: () => worker.scheduled({ cron: '*/5 * * * *' }, e), later: min => { clock.now += min * 60000; } };
+  return { stores: stores.ns.made, book, mails, mailbox, mailOn, addAccount, send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), pushCron: () => worker.scheduled({ cron: '*/5 * * * *' }, e), later: min => { clock.now += min * 60000; } };
 }
 
 // Nachgebautes Gerät für Mitteilungen: eigene Schlüssel, liest wie ein echtes. box.got sind die gelesenen Nachrichten, box.status die Antwort des Dienstes.
