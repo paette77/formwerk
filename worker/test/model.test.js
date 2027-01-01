@@ -307,10 +307,10 @@ test('Eigene Trainingsbereiche', () => {
   const seven = { name: 'Test', basis: 'thr', rows: [row('R', 5, 1), row('G', 56, 2), row('T', 76, 3), row('S', 91, 4), row('V', 106, 5), row('A', 121, 5), row('N', 151, 5)] };
   const f = g({ ftp: 200 }, { ftp: seven }, 'ftp'); eq(f.own.rows.length, 7); assert.deepEqual(f.own.rows[5], { name: 'A', level: 5, from: 242, to: 301 });
   assert.deepEqual(f.rows.map(r => r.from), [null, 112, 152, 182, 212]); // dieselben Stufen wie die Richtwerte
-  assert.deepEqual(P.levelRange(f, 5), { from: 212, to: null, label: 'Bereich 5 bis 7' }); eq(P.levelRange(f, 4).label, 'Bereich 4, S');
+  assert.deepEqual(P.levelRange(f, 5), { from: 212, to: null, label: 'V bis N' }); eq(P.levelRange(f, 4).label, 'S');
   // Drei Bereiche: Stufe 1 und 4 fehlen und bekommen nie Zeit.
   const three = { basis: 'abs', rows: [row('I', null, 2), row('II', 145, 3), row('III', 165, 5)] }, h = g(null, { lthrRun: three }, 'lthrRun');
-  assert.deepEqual(h.rows.map(r => r.from), [null, null, 145, 165, 165]); eq(P.levelRange(h, 1).label, 'Bereich 1, I'); eq(P.levelRange(h, 4).label, 'Bereich 2, II');
+  assert.deepEqual(h.rows.map(r => r.from), [null, null, 145, 165, 165]); eq(P.levelRange(h, 1).label, 'I'); eq(P.levelRange(h, 4).label, 'II');
   const low = g(null, { lthrRun: { basis: 'abs', rows: [row('I', null, 1), row('II', 145, 3)] } }, 'lthrRun'); eq(low.rows[4].from, 9999);
   // Pace: Prozent vom Tempo, mehr ist schneller. Feste Werte fallen.
   assert.deepEqual(g({ runPace: 300 }, { runPace: { basis: 'thr', rows: [row('L', null, 2), row('M', 90, 3), row('H', 100, 5)] } }, 'runPace').own.rows.map(r => [r.from, r.to]), [[null, 334], [333, 301], [300, null]]);
@@ -325,7 +325,7 @@ test('Bereiche mit Anfang, Ende und Überschneidung', () => {
   const rows = [row('RE', 80, 100, 1), row('GA1', 100, 150, 2), row('FM', 110, 120, 1, true), row('GA2', 151, 180, 3), row('K3', 170, 195, 1, true), row('EB', 181, 210, 4), row('SB', 210, 300, 5)], a = areas({ ftp: { basis: 'abs', rows } }).areas, g = P.zones(null, a)[0];
   assert.deepEqual(a.ftp.rows.map(r => r.level), [1, 2, 2, 3, 4, 4, 5]); // Zusatzbereiche: Stufe aus der Mitte
   assert.deepEqual(g.rows.map(r => r.from), [null, 100, 151, 181, 210]); assert.deepEqual([g.own.rows[4].from, g.own.rows[4].to], [170, 195]);
-  eq(P.areaOf(g, 115), 1); eq(P.areaOf(g, 60), 0); eq(P.areaOf(g, 185), 5); assert.deepEqual(P.levelRange(g, 4), { from: 181, to: 210, label: 'Bereich 6, EB' });
+  eq(P.areaOf(g, 115), 1); eq(P.areaOf(g, 60), 0); eq(P.areaOf(g, 185), 5); assert.deepEqual(P.levelRange(g, 4), { from: 181, to: 210, label: 'EB' });
   assert.deepEqual(P.countRows(g.own.rows).map(r => [r.from, r.to]), [[null, 100], [100, 150], [151, 180], [181, 210], [210, null]]);
   const h = P.zones({ hrMax: 190, hrRest: 50 }, areas({ lthrRun: { basis: 'hrr', method: 'three', rows: [row('L', null, null, 2), row('M', 75, null, 3), row('H', 82, null, 5)] } }).areas).find(z => z.key === 'lthrRun'); assert.deepEqual(h.own.rows.map(r => r.from), [null, 155, 165]);
   eq(P.zones({ hrMax: 190 }, areas({ lthrRun: { basis: 'hrr', rows: [row('L', null, null, 2), row('H', 82, null, 5)] } }).areas).some(z => z.key === 'lthrRun'), false);

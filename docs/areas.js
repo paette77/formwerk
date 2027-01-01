@@ -69,7 +69,7 @@ function sort() {
 }
 
 // ---------- Seite ----------
-const line = (key, unit) => (r, i) => `<div class="row"><span class="names">${i + 1} ${esc(r.name)}</span><span class="soft small nowrap">${F.span(key, r)}${unit}</span></div>`;
+const line = (key, unit) => r => `<div class="row"><span class="names">${esc(r.name)}</span><span class="soft small nowrap">${F.span(key, r)}${unit}</span></div>`;
 const unitOf = key => (SCALES[key].hr ? '' : ` ${SCALES[key].unit}`);
 export function view() {
   const zones = F.S.data.zones || [], own = F.S.data.profile?.areas || {}, max = zones.find(z => z.key === 'hrMax');
@@ -131,7 +131,7 @@ function draw() {
   levels(); note();
 }
 function levels() {
-  F.$('#alist').innerHTML = `${B.rows.map((r, i) => `<label class="row alevel"><span class="names">${i + 1} ${esc(r.name)}</span><select data-zl="${i}">${options([...NAMES.map((n, k) => [k + 1, `${k + 1} ${n}`]), ['x', 'Zusatzbereich']], r.extra ? 'x' : r.level)}</select></label>`).join('')}${B.auto ? '' : '<button type="button" class="btn" data-z="auto">Wieder automatisch einstufen</button>'}`;
+  F.$('#alist').innerHTML = `${B.rows.map((r, i) => `<label class="row alevel"><span class="names">${esc(r.name)}</span><select data-zl="${i}">${options([...NAMES.map((n, k) => [k + 1, `${k + 1} ${n}`]), ['x', 'Zusatzbereich']], r.extra ? 'x' : r.level)}</select></label>`).join('')}${B.auto ? '' : '<button type="button" class="btn" data-z="auto">Wieder automatisch einstufen</button>'}`;
   document.querySelectorAll('#arows .arow').forEach((el, i) => { const r = B.rows[i]; el.className = `arow ${r.extra ? 'extra' : `l${r.level}`}`; });
 }
 const touched = () => { B.dirty = true; B.sure = false; F.$('#areas .error').textContent = ''; };

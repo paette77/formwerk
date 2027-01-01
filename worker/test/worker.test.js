@@ -46,7 +46,7 @@ await test('Eigene Trainingsbereiche im Plan', async () => {
   eq((await s.call('PUT', '/v1/profile', { perf: { ftp: 200 }, areas: { ftp: seven } })).status, 200); eq((await s.call('PUT', '/v1/profile', { areas: { ftp: { ...seven, rows: [] } } })).status, 400);
   const r = await s.post('/v1/plan', { build: true, date: T, sport: 'ride', name: 'Test', steps: [step({ zone: 5, area: 'ftp:6' }), step({ zone: 5 }), step({ pct: [78, 78] }), step({ zone: 2, area: 'css:1' }), step({ zone: 2, area: 'ftp:6' })] }); eq(r.status, 200);
   const steps = async () => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(p => p.name === 'Test').steps; let l = await steps();
-  assert.deepEqual(l.map(x => x.label), ['Bereich 6, A', 'Bereich 5 bis 6', 'Bereich 2, G', 'Bereich 2, G', 'Bereich 2, G']); eq(l[0].targets[0].from, 242); eq(l[1].targets[0].from, 212); eq(l[2].zone, 2); eq(l[3].area, undefined);
+  assert.deepEqual(l.map(x => x.label), ['A', 'V bis A', 'G', 'G', 'G']); eq(l[0].targets[0].from, 242); eq(l[1].targets[0].from, 212); eq(l[2].zone, 2); eq(l[3].area, undefined);
   eq((await s.post('/v1/plan', { build: true, date: T, sport: 'ride', name: 'Serie', steps: [step({ repeat: 4, rest: 300, pct: [88, 94], restPct: [60, 50] }), step({ rest: 300, restPct: [50, 60] })] })).status, 200);
   const serie = (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).flatMap(d => d.planned).find(p => p.name === 'Serie').steps; assert.deepEqual(serie[0].restPct, [50, 60]); eq(serie[0].restTargets[0].from, 100); eq(serie[1].restPct, undefined);
   await s.call('PUT', '/v1/profile', { areas: { ftp: null } }); l = await steps(); eq(l[0].label, undefined); eq(l[0].targets[0].from, 212); // ohne eigene Bereiche gilt die Stufe

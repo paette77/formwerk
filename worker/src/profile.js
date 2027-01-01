@@ -146,9 +146,9 @@ function toLevels(all, pace) {
 export function levelRange(g, level) {
   if (!g.own) return { from: g.rows[level - 1].from, to: g.rows[level - 1].to };
   const rows = g.own.rows, main = rows.filter(r => !r.extra), l = main.findLast(r => r.level <= level)?.level ?? main[0].level, a = rows.indexOf(main.find(r => r.level === l)), b = rows.indexOf(main.findLast(r => r.level === l));
-  return { from: rows[a].from, to: rows[b].to, label: a === b ? areaLabel(g, a) : `Bereich ${a + 1} bis ${b + 1}` };
+  return { from: rows[a].from, to: rows[b].to, label: a === b ? areaLabel(g, a) : `${areaLabel(g, a)} bis ${areaLabel(g, b)}` };
 }
-export const areaLabel = (g, i) => `Bereich ${i + 1}, ${g.own.rows[i].name}`;
+export const areaLabel = (g, i) => g.own.rows[i].name;
 // In welchem eigenen Bereich ein Wert liegt.
 export const areaOf = (g, v) => { const main = g.own.rows.filter(r => !r.extra); return g.own.rows.indexOf(main.findLast(r => r.from === null || (SCALE[g.key].pace ? v <= r.from : v >= r.from)) || main[0]); };
 
