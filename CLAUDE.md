@@ -112,6 +112,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Seit 1.40 vom Nutzer nach dem Vorbild von TrainingPeaks gewünscht: acht fertige Blöcke zum Antippen (`BLOCKS`), Grafik der Einheit (`chart`, Antippen öffnet den Schritt), eine Liste statt drei Abschnitten, Prozentfelder immer sichtbar (Tippen macht aus der Zone einen eigenen Wert), breites Fenster ab 1000 px. Belastung ist eine Vorschau wie `planned`, `MID` in beiden Dateien gleich halten. Nie TSS oder IF nennen.
   - `restPct` an einem Schritt: Vorgabe für die Pausen einer Serie in Prozent, nur Rad und Laufen.
   - Bereiche und Zonen stehen überall nur mit ihrem Namen, ohne „Bereich 2“ oder Nummer davor (seit 1.51.1, vom Nutzer so gewünscht). Nummern haben nur noch die Stufen der App.
+  - In der Auswahl „Zone“ trennen Überschriften (`optgroup`, `BY` in `builder.js`) Pace oder Leistung von der Herzfrequenz (seit 1.51.2, vom Nutzer so gewünscht).
   - Ein Block wiederholt sich für sich, verschachtelte Serien (auch dreiteilige wie bei TrainingPeaks) gibt es nicht.
   - Senden an Uhr oder Tacho ist offen: Garmins persönlicher Schlüssel darf nur lesen. Mögliche Wege: Datei per USB oder über Intervals.icu (fremder Dienst, erst nach ausdrücklicher Zustimmung).
 - Zeiten je Tag sind Vorgaben für die KI. Weicht sie ab, zeigt der Entwurf Hinweise, er wird nicht abgelehnt.

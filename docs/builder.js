@@ -152,16 +152,20 @@ const watts = x => {
 };
 
 // ---------- Baukasten zeichnen ----------
-const select = (f, list, value) => `<select data-f="${f}">${list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+// Eintrag [Wert, Text] oder eine Gruppe { title, list } mit Überschrift.
+const select = (f, list, value) => { const draw = l => l.map(x => (x.title ? `<optgroup label="${esc(x.title)}">${draw(x.list)}</optgroup>` : `<option value="${esc(x[0])}" ${String(x[0]) === String(value) ? 'selected' : ''}>${esc(x[1])}</option>`)).join(''); return `<select data-f="${f}">${draw(list)}</select>`; };
 const input = (f, value, mode = 'text', hint = '') => `<input data-f="${f}" type="text" inputmode="${mode}" autocomplete="off" value="${esc(value)}" ${hint ? `placeholder="${hint}"` : ''}>`;
 const label = (text, html, cls = '') => `<label class="field ${cls}">${text}${html}</label>`;
 const tools = (i, list) => `<div class="btools"><button type="button" class="btn" data-b="up" data-i="${i}" aria-label="Nach oben" ${neighbour(list, i, -1) < 0 ? 'disabled' : ''}>↑</button><button type="button" class="btn" data-b="down" data-i="${i}" aria-label="Nach unten" ${neighbour(list, i, 1) < 0 ? 'disabled' : ''}>↓</button>${list === B.steps ? `<button type="button" class="btn" data-b="copystep" data-i="${i}">Kopieren</button>` : ''}<button type="button" class="btn t-red" data-b="drop" data-i="${i}">Löschen</button></div>`;
 // Nächster Block im selben Abschnitt, -1 wenn es keinen gibt.
 function neighbour(list, i, d) { for (let k = i + d; k >= 0 && k < list.length; k += d) if (list === B.ex || list[k].part === list[i].part) return k; return -1; }
+// Pace oder Leistung und Herzfrequenz stehen unter eigenen Überschriften (seit 1.51.2, Wunsch des Nutzers).
+const BY = { ftp: 'Nach Leistung', lthrRide: 'Nach Herzfrequenz', runPace: 'Nach Pace', lthrRun: 'Nach Herzfrequenz', css: 'Nach Pace' };
 // Mit eigenen Bereichen stehen nur sie zur Wahl. Im Baukasten steht nur ihr Name, ohne „Bereich 2“ davor (seit 1.51.1, Wunsch des Nutzers). Eine schon gewählte Stufe (z. B. aus dem KI-Plan) bleibt stehen.
 function zoneOptions(sport, now) {
   const all = groups(sport), own = all.filter(g => g.own), what = (g, r) => ` | ${F.span(g.key, r)}${F.UNIT[g.key] || ' bpm'}`, levels = F.ZONES.slice(1).map((n, i) => [String(i + 1), `${own.length ? 'Stufe' : 'Zone'} ${i + 1}, ${n}${all[0] && !all[0].own ? what(all[0], all[0].rows[i]) : ''}`]);
-  return [['0', 'Ohne Angabe'], ...levels.filter(([v]) => !all[0]?.own || v === now), ...own.flatMap(g => g.own.rows.map((r, i) => [`${g.key}:${i + 1}`, `${r.name}${what(g, r)}`])), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
+  const plain = levels.filter(([v]) => !all[0]?.own || v === now), areas = own.map(g => ({ title: BY[g.key], list: g.own.rows.map((r, i) => [`${g.key}:${i + 1}`, `${r.name}${what(g, r)}`]) }));
+  return [['0', 'Ohne Angabe'], ...(own.length && all[0] && !all[0].own ? [{ title: BY[all[0].key], list: plain }] : plain), ...areas, ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
 }
 const OF = { ride: '% FTP', run: '% Schwelle', swim: '% CSS' };
 const restHint = x => { const { step } = toStep(x), base = baseOf(x.sport); return step?.restPct && base ? `Pause bei dir ${F.span(KEY[x.sport], { from: Math.round(x.sport === 'ride' ? step.restPct[0] * base / 100 : base * 100 / step.restPct[0]), to: Math.round(x.sport === 'ride' ? step.restPct[1] * base / 100 : base * 100 / step.restPct[1]) })}${F.UNIT[KEY[x.sport]]}` : ''; };
