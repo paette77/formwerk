@@ -81,7 +81,7 @@ function toExercise(x) {
 function stepLine(x) {
   const { step, error } = toStep(x); if (error) return x.value ? 'Bitte prüfen' : 'Neuer Block';
   const size = step.meters ? F.km(step.sport === 'swim' || step.meters < 1000 ? 'swim' : step.sport, step.meters) : step.seconds ? F.amount(step.seconds) : step.text;
-  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step)}` : step.zone ? ` · ${step.area ? `Bereich ${areaAt(step.area).n}` : `Zone ${step.zone}`}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
+  return `${B.sport === 'multi' ? `${F.SPORTS[x.sport]}: ` : ''}${step.repeat > 1 ? `${step.repeat} × ` : ''}${size}${step.pct ? ` · ${F.percent(step)}` : step.zone ? ` · ${step.area ? areaAt(step.area).row.name : `Zone ${step.zone}`}` : ''}${step.rest ? ` · ${F.amount(step.rest)} Pause` : ''}`;
 }
 const exLine = x => { const ex = byId[x.id], { exercise: e } = toExercise(x); return ex ? `${ex.name}${e ? ` · ${e.sets} × ${e.time ? `${e.time} s` : e.count}${ex.perSide ? ' je Seite' : ''}` : ''}` : 'Neue Übung'; };
 // Summen nur zur Anzeige beim Bauen. Verbindlich rechnet der Server.
@@ -158,10 +158,10 @@ const label = (text, html, cls = '') => `<label class="field ${cls}">${text}${ht
 const tools = (i, list) => `<div class="btools"><button type="button" class="btn" data-b="up" data-i="${i}" aria-label="Nach oben" ${neighbour(list, i, -1) < 0 ? 'disabled' : ''}>↑</button><button type="button" class="btn" data-b="down" data-i="${i}" aria-label="Nach unten" ${neighbour(list, i, 1) < 0 ? 'disabled' : ''}>↓</button>${list === B.steps ? `<button type="button" class="btn" data-b="copystep" data-i="${i}">Kopieren</button>` : ''}<button type="button" class="btn t-red" data-b="drop" data-i="${i}">Löschen</button></div>`;
 // Nächster Block im selben Abschnitt, -1 wenn es keinen gibt.
 function neighbour(list, i, d) { for (let k = i + d; k >= 0 && k < list.length; k += d) if (list === B.ex || list[k].part === list[i].part) return k; return -1; }
-// Mit eigenen Bereichen stehen nur sie zur Wahl. Eine schon gewählte Stufe (z. B. aus dem KI-Plan) bleibt stehen.
+// Mit eigenen Bereichen stehen nur sie zur Wahl. Im Baukasten steht nur ihr Name, ohne „Bereich 2“ davor (seit 1.51.1, Wunsch des Nutzers). Eine schon gewählte Stufe (z. B. aus dem KI-Plan) bleibt stehen.
 function zoneOptions(sport, now) {
   const all = groups(sport), own = all.filter(g => g.own), what = (g, r) => ` | ${F.span(g.key, r)}${F.UNIT[g.key] || ' bpm'}`, levels = F.ZONES.slice(1).map((n, i) => [String(i + 1), `${own.length ? 'Stufe' : 'Zone'} ${i + 1}, ${n}${all[0] && !all[0].own ? what(all[0], all[0].rows[i]) : ''}`]);
-  return [['0', 'Ohne Angabe'], ...levels.filter(([v]) => !all[0]?.own || v === now), ...own.flatMap(g => g.own.rows.map((r, i) => [`${g.key}:${i + 1}`, `Bereich ${i + 1}, ${r.name}${what(g, r)}`])), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
+  return [['0', 'Ohne Angabe'], ...levels.filter(([v]) => !all[0]?.own || v === now), ...own.flatMap(g => g.own.rows.map((r, i) => [`${g.key}:${i + 1}`, `${r.name}${what(g, r)}`])), ['pct', { ride: 'Eigener Wert in % der FTP', run: 'Eigener Wert, % Schwelle', swim: 'Eigener Wert in % der CSS' }[sport]]];
 }
 const OF = { ride: '% FTP', run: '% Schwelle', swim: '% CSS' };
 const restHint = x => { const { step } = toStep(x), base = baseOf(x.sport); return step?.restPct && base ? `Pause bei dir ${F.span(KEY[x.sport], { from: Math.round(x.sport === 'ride' ? step.restPct[0] * base / 100 : base * 100 / step.restPct[0]), to: Math.round(x.sport === 'ride' ? step.restPct[1] * base / 100 : base * 100 / step.restPct[1]) })}${F.UNIT[KEY[x.sport]]}` : ''; };

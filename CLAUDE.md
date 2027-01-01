@@ -80,6 +80,8 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - `area` an einem Schritt („ftp:6“) zeigt auf einen eigenen Bereich, `zone` bleibt die Stufe. Passt beides nicht mehr zusammen, gilt die Stufe. `label` entsteht erst beim Lesen, nie speichern.
   - Namen und Grenzen gehen nie an die KI, sie kennt nur die Stufen. Grenzen der Methoden sind Richtwerte, nie als gemessen bezeichnen.
   - Fenster seit 1.40 vom Nutzer nach dem Vorbild von TrainingPeaks gewünscht: Schwellenwerte, Methode mit „Berechnen“, darunter je Zeile Name, Anfang, Ende. Methoden (`methods` in `areas.js`) nur mit 3 oder 5 Zonen, ausdrücklich keine mit mehr. „Laktatschwelle und Maximalpuls“ zusammen gibt es nicht, dafür fehlte ein belegtes Modell.
+  - Seit 1.51.1 (Wünsche des Nutzers): keine Methode nach Coggan mehr, die drei Zonen heißen LIT, MIT, HIT. Die Richtwerte der App beim Rad (`zones()`) bleiben, sie stammen weiter von Coggan; in der App steht der Name nicht.
+  - Methode `triaholic` nur bei Laufen nach Pace: Werte aus den eigenen Zonen des Nutzers in TrainingPeaks (ab 69, 80, 94, 106 % des Schwellentempos). Zur Einordnung: Bei 1.411 trainierten Läufern lag die erste Schwelle bei 73,9 % und die zweite bei 87,6 % des Tempos bei VO2peak (10.3390/sports14010029), also die erste bei rund 84 % der zweiten. Das belegt keine der Grenzen.
   - Berechnete Bereiche stehen in Prozent (`basis` `thr`, `max`, `hrr` = zwischen Ruhe- und Maximalpuls, `method`) und folgen dem Schwellenwert. Sobald eine Grenze geändert wird, sind es feste Werte (`abs`) mit `from` und `to`.
   - `extra`: Bereich, der sich mit anderen überschneidet (Kraftausdauer, FatMax). Wählbar in Einheiten, zählt aber nie Zeit; Stufe aus seiner Mitte. Wo gezählt wird, immer `countRows` nehmen. Dort entscheidet allein der Beginn.
   - `perf.hrRest` (Ruhepuls fürs Profil) dient nur diesen Bereichen, nie der Erholung oder TRIMP, und geht nie an die KI.
@@ -108,6 +110,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - „Einheit planen“ im Kalender öffnet seit 1.18.2 direkt den Baukasten (`mode: 'plan'`). Das einfache Fenster `planSheet` bleibt fürs Ändern, Verschieben und Löschen und als Ersatz, wenn der Baukasten nicht lädt.
   - Seit 1.40 vom Nutzer nach dem Vorbild von TrainingPeaks gewünscht: acht fertige Blöcke zum Antippen (`BLOCKS`), Grafik der Einheit (`chart`, Antippen öffnet den Schritt), eine Liste statt drei Abschnitten, Prozentfelder immer sichtbar (Tippen macht aus der Zone einen eigenen Wert), breites Fenster ab 1000 px. Belastung ist eine Vorschau wie `planned`, `MID` in beiden Dateien gleich halten. Nie TSS oder IF nennen.
   - `restPct` an einem Schritt: Vorgabe für die Pausen einer Serie in Prozent, nur Rad und Laufen.
+  - Eigene Bereiche stehen im Baukasten nur mit ihrem Namen, ohne „Bereich 2“ davor (seit 1.51.1, vom Nutzer so gewünscht).
   - Ein Block wiederholt sich für sich, verschachtelte Serien (auch dreiteilige wie bei TrainingPeaks) gibt es nicht.
   - Senden an Uhr oder Tacho ist offen: Garmins persönlicher Schlüssel darf nur lesen. Mögliche Wege: Datei per USB oder über Intervals.icu (fremder Dienst, erst nach ausdrücklicher Zustimmung).
 - Zeiten je Tag sind Vorgaben für die KI. Weicht sie ab, zeigt der Entwurf Hinweise, er wird nicht abgelehnt.

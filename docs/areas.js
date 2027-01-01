@@ -17,7 +17,9 @@ const SCALES = {
   css: { label: 'Schwimmen nach Pace', thr: 'CSS', unit: 'min/100 m', pace: true, range: [30, 600] },
 };
 const NAMES = ['Locker', 'Grundlage', 'Tempo', 'Schwelle', 'Sehr hart'];
-const GERMAN = ['Kompensationsbereich (KB)', 'Grundlagenausdauer 1 (GA1)', 'Grundlagenausdauer 2 (GA2)', 'Entwicklungsbereich (EB)', 'Spitzenbereich (SB)'], THREE = ['Locker', 'Mittel', 'Hart'];
+const GERMAN = ['Kompensationsbereich (KB)', 'Grundlagenausdauer 1 (GA1)', 'Grundlagenausdauer 2 (GA2)', 'Entwicklungsbereich (EB)', 'Spitzenbereich (SB)'], THREE = ['LIT', 'MIT', 'HIT'];
+// Laufbereiche des Nutzers aus TrainingPeaks („TRIAHOLIC Zones RUN“), Prozent vom Schwellentempo.
+const RUN = ['Regeneration (RE)', ...GERMAN.slice(1)], RUN_STARTS = [69, 80, 94, 106];
 // Beginn von Zone 2 bis 5 in Prozent, passend zu den Richtwerten des Servers (Pace als Tempo, CSS bei 1:40). Alles Richtwerte, keine Messung.
 const FIVE = { ftp: [56, 76, 91, 106], lthrRide: [81, 90, 94, 100], runPace: [77.5, 87.7, 94.3, 101], lthrRun: [85, 90, 95, 100], css: [89.3, 94.3, 98, 103.1] };
 const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'Maximalpuls'], ['hrr', 'Maximal- und Ruhepuls']] : [])];
@@ -25,8 +27,9 @@ const TYPES = key => [['thr', SCALES[key].thr], ...(SCALES[key].hr ? [['max', 'M
 function methods(key, type) {
   const m = (id, label, names, starts) => ({ id, label, names, starts });
   if (type === 'thr') {
-    const s = FIVE[key], by = key === 'ftp' ? ' nach Coggan' : key === 'css' ? '' : ' nach Friel';
-    return [m('five', `5 Zonen${by}`, NAMES, s), ...(key === 'lthrRide' ? [m('coggan', '5 Zonen nach Coggan', NAMES, [69, 84, 95, 106])] : []), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, [s[1], 100])];
+    // Keine Methode nach Coggan (seit 1.51.1, Wunsch des Nutzers).
+    const s = FIVE[key];
+    return [...(key === 'runPace' ? [m('triaholic', '5 Zonen TRIAHOLIC (RE, GA1, GA2, EB, SB)', RUN, RUN_STARTS)] : []), ...(key === 'ftp' ? [] : [m('five', `5 Zonen${key === 'css' ? '' : ' nach Friel'}`, NAMES, s)]), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, [s[1], 100])];
   }
   const s = [60, 70, 80, 90];
   return [m('five', '5 Zonen (60, 70, 80, 90 %)', NAMES, s), m('german', '5 Zonen (KB, GA1, GA2, EB, SB)', GERMAN, s), m('three', '3 Zonen', THREE, type === 'max' ? [82, 87] : [75, 82])];
