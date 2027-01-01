@@ -182,11 +182,3 @@ export function lateHard({ days, acts, night, tz }) {
   }
   return yes.length ? sides('lateHard', yes, no) : null;
 }
-
-// Lange, gleichmäßige Einheiten der letzten Wochen mit dem Pulsanstieg in der zweiten Hälfte, neueste zuerst, höchstens n je Sportart. Hügelige Läufe bleiben weg.
-export function longOnes({ acts, pulse, today, n = 12 }) {
-  const seen = {};
-  return Object.values(acts).flat().filter(a => a.date <= today && !(sportOf(a.type) === 'run' && a.up > a.dist * 0.015))
-    .flatMap(a => { const d = pulse[`${a.date}:${a.id}`]?.drift; return d ? [{ id: 'g' + a.id, date: a.date, sport: sportOf(a.type), dur: a.dur, pct: d.pct }] : []; })
-    .sort((a, b) => b.date.localeCompare(a.date)).filter(x => (seen[x.sport] = (seen[x.sport] || 0) + 1) <= n);
-}

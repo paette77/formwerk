@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.47.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.48.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -699,10 +699,11 @@ function overview() {
 const fileError = e => ({ key: `Garmin gibt die Originaldateien nicht heraus (Antwort ${num(e.status)}). Der Server versucht es morgen wieder.`, rate: 'Garmin bremst gerade. Weiter geht es in etwa einer Stunde.', file: 'Eine Datei ließ sich nicht lesen.' }[e.kind] || `Eine Datei ließ sich nicht laden (Antwort ${num(e.status)}).`);
 const filesInfo = p => (p?.all ? `<p class="soft small">Aufzeichnungen ausgewertet: ${num(p.done)} von ${num(p.all)} Einheiten${p.open ? `, ${num(p.open)} noch offen` : ''}.${p.error ? ` ${fileError(p.error)}` : ''}</p>` : '');
 
-// ---------- Einheit im Detail: Intervalle, Ausdauer, Strecke ----------
+// ---------- Einheit im Detail: Intervalle, Strecke ----------
 let track = null; // offene Einheit { u, date, sport, d: Aufzeichnung }, nur im Arbeitsspeicher
 // Entkopplung in Worten. Die Grenzen 3 und 8 % sind Annahmen der App.
 const RISE = pct => (pct < -3 ? 'Niedrig: Dein Puls lag hinten sogar tiefer.' : pct < 3 ? 'Niedrig: Dein Puls blieb stabil.' : pct <= 8 ? 'Mäßig: Dein Puls ist etwas gestiegen.' : 'Hoch: Dein Puls ist deutlich gestiegen.');
+const risePct = x => `${x.pct > 0 ? '+' : x.pct < 0 ? '−' : ''}${num(Math.abs(x.pct), 1)} %`;
 const speedText = (sport, v) => (!(v > 0.2) ? '–' : sport === 'run' ? `${mss(Math.round(1000 / v))} min/km` : sport === 'swim' ? `${mss(Math.round(100 / v))} min/100 m` : `${num(v * 3.6, 1)} km/h`);
 const shortSpeed = (sport, v) => (sport === 'ride' ? `${num(v * 3.6, 1)} km/h` : mss(Math.round((sport === 'swim' ? 100 : 1000) / v)));
 const longTime = sec => (sec >= 3600 ? `${Math.floor(sec / 3600)}:${two(Math.floor(sec / 60) % 60)}:${two(sec % 60)}` : mss(sec));
@@ -791,11 +792,16 @@ function probeLength(e, svg) {
   const l = w.lengths[i]; svg.querySelectorAll('.on').forEach(r => r.classList.remove('on')); svg.querySelector(`[data-n="${i}"]`).classList.add('on');
   $('#lengths [data-length]').textContent = [`Bahn ${num(i + 1)}`, `${num(l[1], 1)} s`, `${per100(w.pool / l[1])} min/100 m`, l[2] ? `${num(l[2])} Züge` : '', styleName(l[3])].filter(Boolean).join(' · ');
 }
+const driftHelp = () => `<details><summary class="small">So liest du den Wert</summary><div class="stack small"><p>Anfangs gehören Puls und Tempo oder Leistung fest zusammen. Wirst du müde, steigt der Puls, obwohl du nicht schneller wirst: Beide entkoppeln sich.</p><p><b>Beispiel:</b> In beiden Hälften fährst du 180 Watt. Dein Puls liegt erst bei 140, dann bei 147. Das sind 5 % Entkopplung.</p>
+    <ul class="plain"><li><b>Unter 3 %, niedrig:</b> Der Puls blieb stabil. Du hast das Tempo gut durchgehalten.</li><li><b>3 bis 8 %, mäßig:</b> Der Puls ist etwas gestiegen. Das kommt bei langen Einheiten oft vor.</li><li><b>Über 8 %, hoch:</b> Vielleicht war die Einheit für diesen Tag zu lang oder zu schnell, oder es war heiß.</li><li><b>Unter 0 %:</b> Der Puls war hinten tiefer als vorn. Weit unter 0 ist nicht besser als 0. Oft liegt es am Wetter, am Wind oder an der Pulsmessung.</li></ul>
+    <p><b>Zielbild:</b> Der Wert bleibt meist unter 3 %, auch wenn deine Einheiten länger werden. Das spricht für eine gute Ausdauer. Eine einzelne Einheit sagt wenig.</p>
+    <p><b>Was den Wert erhöht:</b> Ermüdung, Hitze (<a href="https://doi.org/10.1097/JES.0b013e31824c43af" target="_blank" rel="noopener noreferrer">Wingo 2012</a>) und zu wenig Trinken (<a href="https://doi.org/10.1097/00003677-200104000-00009" target="_blank" rel="noopener noreferrer">Coyle 2001</a>). Vergleiche deshalb Einheiten mit ähnlicher Länge und ähnlichem Wetter.</p>
+    <p class="soft">Gezählt werden gleichmäßige Läufe ab 60 und Radfahrten ab 90 Minuten mit Watt, ohne die ersten zehn Minuten. Die Grenzen 3 und 8 % sind eine Festlegung dieser App. Im Marathon waren Läufer mit niedriger Entkopplung im Schnitt schneller (<a href="https://doi.org/10.1007/s40279-022-01680-5" target="_blank" rel="noopener noreferrer">Smyth 2022</a>, 82.303 Freizeitläufer). Das ist ein Zusammenhang, kein Beweis.</p></div></details>`;
 function driftBlock(d) {
   const x = d.drift; if (!x) return '';
   const ride = track.sport === 'ride', show = v => (ride ? `${num(v)} W` : `${mss(v)} min/km`);
   return `<div class="box stack"><div class="row"><h3>Entkopplung</h3><b>${risePct(x)}</b></div><p>${RISE(x.pct)}</p><table class="versus"><tr><td></td><th>1. Hälfte</th><th>2. Hälfte</th></tr><tr><th>Puls</th><td>${num(x.hr[0])}</td><td>${num(x.hr[1])}</td></tr><tr><th>${ride ? 'Watt' : 'Pace'}</th><td>${show(x.out[0])}</td><td>${show(x.out[1])}</td></tr></table>
-    <p class="soft small">${x.pct < 0 ? `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} war dein Puls hinten sogar ${num(-x.pct, 1)} % niedriger.` : `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} lag dein Puls hinten ${num(x.pct, 1)} % höher.`} Auch Hitze, wenig Trinken oder Wind können das ändern. Mehr dazu unter Analyse, Ausdauer.</p></div>`;
+    <p class="soft small">${x.pct < 0 ? `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} war dein Puls hinten sogar ${num(-x.pct, 1)} % niedriger.` : `Im Verhältnis zu${ride ? 'r Leistung' : 'm Tempo'} lag dein Puls hinten ${num(x.pct, 1)} % höher.`} Auch Hitze, wenig Trinken oder Wind können das ändern.</p>${driftHelp()}</div>`;
 }
 // Fünf Stufen einer Farbe von wenig nach viel. Puls nach den Zonen im Profil, sonst fünf gleich große Gruppen.
 function buckets(mode, points) {
@@ -893,42 +899,6 @@ function probeRoute(e) {
   }
   const out = $('#route [data-readout]'); if (out && q) out.textContent = [q.d === null ? '' : `${num(q.d / 1000, 1)} km`, `nach ${longTime(q.t)}`, q.hr ? `Puls ${num(q.hr)}` : '', q.v === null ? '' : speedText(track.sport, q.v), q.w === null ? '' : `${num(q.w)} W`, q.alt === null ? '' : `Höhe ${num(q.alt)} m`].filter(Boolean).join(' · ');
 }
-// Entkopplung langer Einheiten (so heißt es seit 1.46, vom Nutzer gewünscht): je Sportart eine Kurve, ein Punkt je Einheit. Ein Tipp wählt den nächsten Punkt, die Zeile darunter öffnet die Einheit.
-const STABLE = 3; // bis hierher heißt es „stabil“, passend zu RISE
-const longList = sport => (S.data.analysis?.long || []).filter(x => x.sport === sport).sort((a, b) => a.date.localeCompare(b.date));
-const risePct = x => `${x.pct > 0 ? '+' : x.pct < 0 ? '−' : ''}${num(Math.abs(x.pct), 1)} %`;
-const longRow = x => `<button class="unit s-${x.sport}" data-unit="${esc(x.id)}"><span class="row"><b>${SPORTS[x.sport]}, ${dayText(x.date)}</b><b>${risePct(x)}</b></span><span class="soft small">${dur(x.dur)} h · ${RISE(x.pct)}</span></button>`;
-function longScale(list) {
-  const day = x => Date.parse(x.date + 'T12:00:00Z'), a = day(list[0]), b = day(list.at(-1)), v = list.map(x => x.pct), lo = Math.floor(Math.min(0, ...v)), hi = Math.ceil(Math.max(8, ...v) + .5);
-  // Zwei Einheiten an einem Tag stehen etwas versetzt nebeneinander.
-  return { lo, hi, x: i => { const same = list.slice(0, i).filter(o => o.date === list[i].date).length; return (b > a ? CH.l + 10 + (day(list[i]) - a) / (b - a) * (CH.w - CH.l - CH.r - 20) : (CH.l + CH.w - CH.r) / 2) - same * 9; }, y: n => CH.b - (n - lo) / (hi - lo) * (CH.b - CH.t) };
-}
-function longChart(sport) {
-  const list = longList(sport), title = `<h3>${SPORTS[sport]}</h3>`;
-  if (!list.length) return `<div class="stack">${title}<p class="soft small">${sport === 'ride' ? 'Noch keine gleichmäßige Fahrt ab 90 Minuten mit Watt und Puls.' : 'Noch kein gleichmäßiger Lauf ab 60 Minuten mit Puls.'}</p></div>`;
-  const { lo, hi, x, y } = longScale(list), ticks = [...new Set([lo, 0, STABLE, hi])].filter(g => g === STABLE || g === 0 || (Math.abs(g) > 1.5 && Math.abs(g - STABLE) > 1.5)), last = list.length - 1;
-  return `<div class="stack">${title}<svg class="longs s-${sport}" viewBox="0 0 ${CH.w} ${CH.h}" data-long="${sport}" role="img" aria-label="${SPORTS[sport]}: Entkopplung bei ${list.length === 1 ? 'einer langen Einheit' : `${list.length} langen Einheiten`}, zuletzt ${risePct(list[last])}">
-    <rect class="calm" x="${CH.l}" width="${CH.w - CH.l - CH.r}" y="${y(STABLE)}" height="${y(lo) - y(STABLE)}"/>${ticks.map(g => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(g)}" y2="${y(g)}"/><text x="${CH.l - 6}" y="${y(g) + 4}" text-anchor="end">${num(g)} %</text>`).join('')}
-    ${list.length > 1 ? `<path class="line" d="${list.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p.pct).toFixed(1)}`).join('')}"/>` : ''}${list.map((p, i) => `<circle class="pt${i === last ? ' on' : ''}" cx="${x(i).toFixed(1)}" cy="${y(p.pct).toFixed(1)}" r="${i === last ? 6 : 4}"/>`).join('')}
-    ${list[0].date === list[last].date ? `<text x="${(CH.l + CH.w - CH.r) / 2}" y="${CH.h - 4}" text-anchor="middle">${dayText(list[0].date)}</text>` : `<text x="${CH.l}" y="${CH.h - 4}">${dayText(list[0].date)}</text><text x="${CH.w - CH.r}" y="${CH.h - 4}" text-anchor="end">${dayText(list[last].date)}</text>`}</svg>
-    <div data-longrow="${sport}">${longRow(list[last])}</div></div>`;
-}
-function probeLong(e) {
-  const svg = e.target.closest?.('[data-long]'); if (!svg) return;
-  const list = longList(svg.dataset.long), box = svg.getBoundingClientRect(), { x } = longScale(list), want = (e.clientX - box.left) / box.width * CH.w;
-  const best = list.reduce((b, _, i) => (Math.abs(x(i) - want) < Math.abs(x(b) - want) ? i : b), 0);
-  svg.querySelectorAll('.pt').forEach((c, i) => { c.classList.toggle('on', i === best); c.setAttribute('r', i === best ? 6 : 4); });
-  $(`[data-longrow=${svg.dataset.long}]`).innerHTML = longRow(list[best]);
-}
-const longHelp = () => `<details><summary class="small">So liest du den Wert</summary><div class="stack small"><p><b>Beispiel:</b> In beiden Hälften fährst du 180 Watt. Dein Puls liegt erst bei 140, dann bei 147. Das sind 5 % Entkopplung.</p>
-    <ul class="plain"><li><b>Unter 3 %, niedrig:</b> Der Puls blieb stabil (grüner Bereich). Du hast das Tempo gut durchgehalten.</li><li><b>3 bis 8 %, mäßig:</b> Der Puls ist etwas gestiegen. Das kommt bei langen Einheiten oft vor.</li><li><b>Über 8 %, hoch:</b> Vielleicht war die Einheit für diesen Tag zu lang oder zu schnell, oder es war heiß.</li><li><b>Unter 0 %:</b> Der Puls war hinten tiefer als vorn. Weit unter 0 ist nicht besser als 0. Oft liegt es am Wetter, am Wind oder an der Pulsmessung.</li></ul>
-    <p><b>Zielbild:</b> Die Punkte liegen meist im grünen Bereich, auch wenn deine Einheiten länger werden. Das spricht für eine gute Ausdauer. Ein einzelner Punkt sagt wenig.</p>
-    <p><b>Was den Wert erhöht:</b> Ermüdung, Hitze (<a href="https://doi.org/10.1097/JES.0b013e31824c43af" target="_blank" rel="noopener noreferrer">Wingo 2012</a>) und zu wenig Trinken (<a href="https://doi.org/10.1097/00003677-200104000-00009" target="_blank" rel="noopener noreferrer">Coyle 2001</a>). Vergleiche deshalb Einheiten mit ähnlicher Länge und ähnlichem Wetter.</p>
-    <p class="soft">Gezählt werden gleichmäßige Läufe ab 60 und Radfahrten ab 90 Minuten mit Watt, ohne die ersten zehn Minuten. Die Grenzen 3 und 8 % sind eine Festlegung dieser App. Im Marathon waren Läufer mit niedriger Entkopplung im Schnitt schneller (<a href="https://doi.org/10.1007/s40279-022-01680-5" target="_blank" rel="noopener noreferrer">Smyth 2022</a>, 82.303 Freizeitläufer). Das ist ein Zusammenhang, kein Beweis.</p></div></details>`;
-function longCard() {
-  const l = S.data.analysis?.long; if (!l?.length) return '';
-  return card(`<div class="stack"><div><h2>Entkopplung</h2><p class="small">Anfangs gehören Puls und Tempo oder Leistung fest zusammen. Wirst du müde, steigt der Puls, obwohl du nicht schneller wirst: Beide entkoppeln sich. Der Wert zeigt, um wie viel Prozent das in der zweiten Hälfte so war.</p></div>${longHelp()}<div class="twin">${['ride', 'run'].map(longChart).join('')}</div><details><summary class="small">Alle als Liste</summary><ul class="units">${l.filter(x => ['ride', 'run'].includes(x.sport)).map(x => `<li>${longRow(x)}</li>`).join('')}</ul></details><p class="soft small">Jeder Punkt ist eine lange, gleichmäßige Einheit. Tippe darauf für die Einzelheiten.</p></div>`, 'wide chart');
-}
 
 // ---------- Strecken und private Orte ----------
 const RADII = [[200, '200 m'], [400, '400 m'], [800, '800 m'], [1200, '1,2 km'], [1600, '1,6 km']];
@@ -991,7 +961,7 @@ function formOne(p) {
     : d < 0 ? `Dein Puls ist ${since} bei ${same} <b>gesunken</b>. Das spricht für eine bessere Form.` : d > 0 ? `Dein Puls ist ${since} bei ${same} <b>gestiegen</b>. Hitze, Müdigkeit oder viel Training können dahinterstecken.` : `Dein Puls ist ${since} bei ${same} fast unverändert.`;
   const row = (title, f) => `<tr><th>${title}</th>${p.months.map(m => `<td>${m.n ? f(m) : '–'}</td>`).join('')}</tr>`;
   return `<div class="stack"><div><h3>${name}</h3><p class="soft small">Dein Puls bei ${formOut(p, p.same)}</p></div>${head ? `<p class="big">${head}</p>` : ''}<p>${text}</p>
-    <svg class="longs still s-${p.sport}" viewBox="0 0 ${CH.w} ${CH.h}" data-formline="${p.sport}" role="img" aria-label="${name}: Puls bei ${formOut(p, p.same)}: ${at.map(m => `${formMonth(m.month, 'long')} ${num(m.pulse)}`).join(', ')}">
+    <svg class="longs s-${p.sport}" viewBox="0 0 ${CH.w} ${CH.h}" data-formline="${p.sport}" role="img" aria-label="${name}: Puls bei ${formOut(p, p.same)}: ${at.map(m => `${formMonth(m.month, 'long')} ${num(m.pulse)}`).join(', ')}">
     <rect class="warm" x="${CH.l}" width="${w}" y="${CH.t}" height="${y(p.ref) - CH.t}"/><rect class="calm" x="${CH.l}" width="${w}" y="${y(p.ref)}" height="${CH.b - y(p.ref)}"/><path class="ref" d="M${CH.l} ${y(p.ref)}H${CH.w - CH.r}"/><text x="${CH.l - 6}" y="${y(p.ref) + 4}" text-anchor="end">${num(p.ref)}</text>
     ${at.length > 1 ? `<path class="line" d="${at.map((m, i) => `${i ? 'L' : 'M'}${x(m.i).toFixed(1)} ${y(m.pulse).toFixed(1)}`).join('')}"/>` : ''}${at.map(m => `<circle class="pt" cx="${x(m.i).toFixed(1)}" cy="${y(m.pulse).toFixed(1)}" r="5"/><text class="on" x="${x(m.i).toFixed(1)}" y="${(y(m.pulse) - 11).toFixed(1)}" text-anchor="middle">${num(m.pulse)}</text>`).join('')}
     ${p.months.map((m, i) => `<text x="${x(i).toFixed(1)}" y="${CH.h - 4}" text-anchor="middle">${formMonth(m.month)}</text>`).join('')}</svg>
@@ -1422,7 +1392,7 @@ const views = {
     const table = () => card(`<details><summary>Werte als Tabelle</summary><div class="scroll" tabindex="0"><table><tr><th>Tag</th>${CHARTS.map(c => `<th>${c.label}</th>`).join('')}</tr>${rows.map(r => `<tr><td>${dayText(r.date)}</td>${CHARTS.map(c => `<td>${num(r[c.key], c.d)}</td>`).join('')}</tr>`).join('')}</table></div></details>`, 'wide');
     const show = {
       week: () => `<div id="longterm" class="wide"><div id="ltop" class="stack"><p class="soft">Wird geladen …</p></div><div id="lbody" class="lcols"></div></div>`,
-      endurance: () => progressCard() + longCard() + range + formCard() + only('load'),
+      endurance: () => progressCard() + range + formCard() + only('load'),
       strength: () => muscles() + (K ? K.statsView() : card('<p class="soft">Krafttraining lässt sich gerade nicht laden. Öffne die App einmal mit Internet.</p>')),
       recovery: () => range + only('recovery', 'hrv', 'rhr', 'sleep') + habitCard() + only('check', 'weight') + table(),
     };
@@ -1849,7 +1819,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => { e.preventDefault(); const b = e.target.querySelector('.btn.main'); if (!b.disabled) forms[e.target.id]?.(e.target, b); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') leaveSheet(); });
 document.addEventListener('pointerdown', probe);
-document.addEventListener('pointerdown', probeLong);
+
 document.addEventListener('pointerdown', probeRoute);
 document.addEventListener('pointermove', probeRoute);
 document.addEventListener('pointermove', e => { if (e.target.closest?.('[data-chart]')) probe(e); });

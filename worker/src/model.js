@@ -3,7 +3,7 @@ import { paces, zones } from './profile.js';
 import { withTargets } from './session.js';
 import { adaptPlan, levelOf } from './adapt.js';
 import { draftLoad, estimator, guide } from './load.js';
-import { addChecks, analysisHints, balance, habits, lateHard, longOnes, ownZones, progress, split, zoneGap } from './analysis.js';
+import { addChecks, analysisHints, balance, habits, lateHard, ownZones, progress, split, zoneGap } from './analysis.js';
 import { review } from './review.js';
 
 // ---------- Datum und Zeit ----------
@@ -832,7 +832,7 @@ export function buildSummary({ days = {}, acts: watchActs = {}, sessions = [], p
     review: review({ cal, weeks, season: plan, races, gaps, style, goals, today, days, strengthDates, nights: night }),
     analysis: {
       weeks, hints: analysisHints({ cal, weeks, season: plan, races, gaps, style, today }), zoneGap: gaps,
-      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, today }), habits: habits({ checks, keys: YESTERDAY.filter(k => k !== 'woken'), night }), lateHard: lateHard({ days, acts, night, tz }), long: longOnes({ acts, pulse, today }),
+      progress: progress({ acts, rest: hr?.rest || base.rhr?.mean, today }), habits: habits({ checks, keys: YESTERDAY.filter(k => k !== 'woken'), night }), lateHard: lateHard({ days, acts, night, tz }),
     },
   };
 }

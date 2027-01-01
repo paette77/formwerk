@@ -44,7 +44,7 @@ export function fromStream(s) {
   return s ? { hr: read(s.hr), v: read(s.v), w: read(s.w), c: read(s.c) } : null;
 }
 
-// ---------- Ausdauer bei langen Einheiten ----------
+// ---------- Entkopplung ----------
 // Vergleicht Watt oder Tempo je Pulsschlag in der ersten und zweiten Hälfte. Positiv: Der Puls ist gestiegen.
 // Nur gleichmäßige Einheiten ab 60 (Laufen) oder 90 Minuten (Rad) ohne die ersten zehn Minuten.
 export function drift(stream, sport) {

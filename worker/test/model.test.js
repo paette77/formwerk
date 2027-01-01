@@ -541,17 +541,13 @@ await testAsync('Originaldatei: alle Messwerte', async () => {
   eq(D.toStream([]), null);
 });
 const streamOf = o => D.fromStream(D.toStream(loop(o)));
-test('Ausdauer bei langen Einheiten', () => {
+test('Entkopplung', () => {
   const run = (o = {}) => D.drift(streamOf({ sec: 5400, speed: () => 3, hr: t => (t < 3000 ? 140 : 147), ...o }), 'run');
   assert.deepEqual(run(), { pct: 5, hr: [140, 147], out: [333, 333] });
   eq(run({ hr: () => 140 }).pct, 0); eq(run({ sec: 3500 }), null); // zu kurz
   eq(run({ speed: t => (t % 1200 < 600 ? 2.4 : 3.6) }), null); // nicht gleichmäßig
   eq(D.drift(streamOf({ sec: 7200, speed: () => 8 }), 'ride'), null); // ohne Watt
   const ride = sec => D.drift(streamOf({ sec, speed: () => 8, watts: t => (t % 30 ? 180 : 0), hr: t => (t < (sec + 600) / 2 ? 130 : 136) }), 'ride'); eq(ride(7200).pct, 4.6); eq(ride(5000), null); eq(D.drift(null, 'run'), null);
-  const acts = { '2026-03-01': [{ id: '1', date: '2026-03-01', type: 'running', dist: 15000, up: 50, dur: 5400 }, { id: '2', date: '2026-03-01', type: 'running', dist: 15000, up: 400, dur: 5400 }] }, d = { drift: { pct: 5 } };
-  assert.deepEqual(Y.longOnes({ acts, pulse: { '2026-03-01:1': d, '2026-03-01:2': d }, today: '2026-03-10' }), [{ id: 'g1', date: '2026-03-01', sport: 'run', dur: 5400, pct: 5 }]);
-  const many = {}, rise = {}; for (let i = 0; i < 20; i++) { const date = M.addDays('2026-03-01', -i); many[date] = [{ id: 'r' + i, date, type: 'running', dist: 15000, dur: 5400 }, { id: 'b' + i, date, type: 'road_biking', dist: 60000, dur: 7200 }]; rise[`${date}:r${i}`] = d; rise[`${date}:b${i}`] = d; }
-  const l = Y.longOnes({ acts: many, pulse: rise, today: '2026-03-10' }); assert.deepEqual(['run', 'ride'].map(k => l.filter(x => x.sport === k).length), [12, 12]);
 });
 // Erfundene Wochen ab einem Montag, f(Woche, Tag) als Faktor. T ist ein Dienstag, Woche 0 ist die laufende.
 const WEEK = [70, 130, 110, 150, 60, 280, 190], LOADSUM = 990, MON = M.mondayOf(T);
