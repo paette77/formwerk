@@ -23,7 +23,7 @@ import { blockDates, blockEnd, cleanChange, cleanMix, laterChange, mixOf, planDa
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, AiWait, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.53.1';
+const VERSION = '1.54.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -213,6 +213,8 @@ function cleanSession(s, now, today, tz) {
 
 // ---------- Durable Object ----------
 export { Accounts };
+const weekNote = (w, units) => { const t = w.summary || '', power = units.some(u => u.sport === 'strength') ? [w.power, w.check].filter(Boolean).join(' ') : ''; return t || power ? { text: t, power } : null; };
+
 export class Store {
   constructor(ctx, env) {
     this.ctx = ctx;
@@ -449,6 +451,7 @@ export class Store {
     'POST /v1/ai-discard': async () => { if (!this.job) await this.db.delete('entwurf'); return json({ ok: true, summary: await this.summary() }); },
     'POST /v1/ai-apply': (q, b) => this.aiApply(b),
     'POST /v1/ai-clear': () => this.aiClear(),
+    'POST /v1/week-note': async (q, b) => { await this.weekNotes({ [text(b.monday, 10)]: null }); return json({ ok: true, summary: await this.summary() }); }, // nur entfernen
     'GET /v1/ai-race': async () => json({ plan: await this.racePlanView() }),
     'POST /v1/ai-race': (q, b) => this.racePlanDo(b),
     'POST /v1/push': (q, b, key) => this.pushDo(b, key),
@@ -762,7 +765,7 @@ export class Store {
     return {
       ...built,
       settings,
-      goal: goal || null, bikes: bikes || [],
+      goal: goal || null, bikes: bikes || [], weekNotes: (await this.db.get('wochentexte')) || {},
       strength: { ...strengthView({ setup: kraft, sessions: Object.values(sess), ratings, today }), custom: await this.custom() },
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.garminKey, aiKey: !!this.aiKey, paused: !!meta.paused,
@@ -1072,7 +1075,7 @@ export class Store {
     units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
     if (frame) ({ units, check } = await this.coach({ units, frame, first, focus, note, ask, plan: !!plan }));
     else units = units.map(({ ex, ...u }) => u); // Kraftübungen wählt die App
-    return { summary: text(draft.summary, 800), units, own, phase, swims: sports.includes('swim'), ...check };
+    return { summary: text(draft.summary, 800), power: units.some(u => u.sport === 'strength') ? text(draft.strength_summary, 800) : '', units, own, phase, swims: sports.includes('swim'), ...check };
   }
 
   // Prüft die Übungen der Krafteinheiten. Mit Freitext (Beschwerden, Ergänzungen zum Krafttraining) sieht sie ein zweiter KI-Aufruf durch. Klappt er nicht, fallen die Krafteinheiten weg statt ungeprüft zu bleiben.
@@ -1218,6 +1221,13 @@ export class Store {
   // Die KI plant Woche für Woche, je Wecker eine, seit 1.53 in Blöcken von vier Wochen. Stand unter „rennplan“, fertige Wochen unter „j:“ und dem Montag.
   // weeks: alle Wochen bis zum Rennen, done = geplant, in = im Kalender. to: Ende des Blocks. redo: Montage, die nach einer Angabe des Nutzers neu entstehen.
   // state: run, stop, ready (Entwurf) und on (übernommen, der nächste Block folgt). Beim Besitzer kommt jeder Block als Vorschlag, bei anderen Konten direkt in den Kalender.
+  // Beschreibung der KI zu übernommenen Wochen, im Kalender über den Tagen: { text, power }. null entfernt sie. Liefert die alten Notizen.
+  // power ist das Warum hinter dem Krafttraining. Es kann Beschwerden nennen und geht deshalb nie an die KI.
+  async weekNotes(put) {
+    const all = (await this.db.get('wochentexte')) || {}, old = Object.fromEntries(Object.keys(put).map(m => [m, Object.hasOwn(all, m) ? all[m] : null]));
+    await this.db.put('wochentexte', Object.fromEntries(Object.entries({ ...all, ...put }).filter(([, t]) => t).sort().slice(-104)));
+    return old;
+  }
   async dropRacePlan() { await this.db.delete('rennplan'); await this.dropWeeks(); }
   async dropWeeks() { await this.deleteKeys(Object.keys(await this.listAll('j:')).map(k => 'j:' + k)); }
   async racePlan() {
@@ -1348,6 +1358,7 @@ export class Store {
     const all = await this.listAll('p:');
     await this.deleteKeys(u.ids.filter(id => all[id]?.ai && all[id].date >= today).map(id => 'p:' + id));
     await this.putAll(Object.fromEntries(u.old.filter(p => p.date >= today).map(p => ['p:' + p.id, p])));
+    if (u.texts) await this.weekNotes(u.texts);
     await this.racePlanBack({ ...r, weeks: u.redo ? r.weeks : r.weeks.map(w => (u.weeks.includes(w.monday) ? { ...w, in: false } : w)), ...(u.redo ? { redo: u.weeks } : {}) });
   }
   async racePlanStart(b) {
@@ -1411,6 +1422,7 @@ export class Store {
     const now = this.now(), made = units.map((u, i) => ({ ...u, id: crypto.randomUUID(), ai: true, created: now + i }));
     await this.deleteKeys(gone.map(p => 'p:' + p.id));
     await this.putAll(Object.fromEntries(made.map(p => ['p:' + p.id, p])));
+    const texts = await this.weekNotes(Object.fromEntries(weeks.filter(w => w.dates.some(d => d >= today)).map(w => [w.monday, weekNote(w, w.units)])));
     await this.dropWeeks();
     // Danach wartet der Plan auf den nächsten Block. Für die KI bleiben Titel und Dauer der letzten Wochen.
     const { redo, undo, note, jobs, straight, message, later, change, asked, ...rest } = r, mine = this.block(r).filter(w => w.done).map(w => w.monday);
@@ -1418,7 +1430,7 @@ export class Store {
     const before = [...(r.before || []).filter(w => !mine.includes(w.monday)), ...weeks.map(w => ({ monday: w.monday, phase: w.phase, units: w.units.map(u => ({ sport: u.sport, name: u.name, dur: u.dur })) }))].sort((a, b) => a.monday.localeCompare(b.monday)).slice(-6);
     const left = redo ? change : laterChange(change, end), first = dates[0] || today, soon = addDays(today, 2);
     if (to === list.length && !direct) return this.dropRacePlan(); // alles bis zum Rennen steht im Kalender
-    await this.db.put('rennplan', { ...rest, id: crypto.randomUUID(), state: 'on', next: null, weeks: list, to, before, ...(left ? { change: left } : {}), ...(redo && asked ? { asked } : {}), ...(direct ? { undo: { ids: made.map(p => p.id), old: gone, weeks: mine, redo: !!redo, until: first > soon ? first : soon } } : {}) });
+    await this.db.put('rennplan', { ...rest, id: crypto.randomUUID(), state: 'on', next: null, weeks: list, to, before, ...(left ? { change: left } : {}), ...(redo && asked ? { asked } : {}), ...(direct ? { undo: { ids: made.map(p => p.id), old: gone, texts, weeks: mine, redo: !!redo, until: first > soon ? first : soon } } : {}) });
   }
   async racePlanView() {
     const state = await this.racePlanState();
@@ -1427,7 +1439,7 @@ export class Store {
     return { ...state, change: r.change ? { off: r.change.off || null, max: r.change.max ?? null } : null, weeks: r.weeks.map(({ monday, done: ready, in: placed }, nr) => {
       const w = done[monday], s = season.find(x => x.monday === monday), share = w && intensity(w.units);
       if (!w) return { monday, done: ready, placed: !!placed && ready, open: !placed && nr >= (r.to ?? r.weeks.length), hours: (s?.target || 0) / 3600, phase: s ? (s.easy && s.phase !== 'recover' ? 'Entlastung' : s.phase) : null, units: [], hints: [] };
-      return { monday, done: true, hours: w.hours, phase: w.phase, summary: w.summary, check: w.check || '', intensity: share, units: w.units.map(u => withTargets(u, z)), hints: [...w.notes, ...draftHints({ units: w.units, own: w.own, time: w.swims ? profile?.time : noSwim(profile?.time), dates: w.dates }), ...styleHints(w.style, share, w.phase)] };
+      return { monday, done: true, hours: w.hours, phase: w.phase, summary: w.summary, power: w.power || '', check: w.check || '', intensity: share, units: w.units.map(u => withTargets(u, z)), hints: [...w.notes, ...draftHints({ units: w.units, own: w.own, time: w.swims ? profile?.time : noSwim(profile?.time), dates: w.dates }), ...styleHints(w.style, share, w.phase)] };
     }) };
   }
 
@@ -1479,6 +1491,8 @@ export class Store {
     units.forEach((u, i) => { const id = crypto.randomUUID(); put['p:' + id] = { ...u, id, ai: true, created: now + i }; });
     if (added.length) put.uebungen = custom;
     await this.putAll(put);
+    const d = await this.db.get('entwurf');
+    await this.weekNotes({ [b.monday]: d?.monday === b.monday ? weekNote(d, units) : null }); // der Text kommt nur vom Server
     if (!this.job) await this.db.delete('entwurf');
     return json({ ok: true, summary: await this.summary() });
   }
@@ -1487,6 +1501,8 @@ export class Store {
   async aiClear() {
     const units = openAi((await this.summary()).calendar, this.today());
     await this.deleteKeys(units.map(p => 'p:' + p.id));
+    const now = mondayOf(this.today());
+    await this.weekNotes(Object.fromEntries(Object.keys((await this.db.get('wochentexte')) || {}).filter(m => m >= now).map(m => [m, null])));
     if ((await this.db.get('rennplan'))?.weeks.some(w => w.in)) await this.dropRacePlan(); // sonst käme der nächste Block trotzdem
     return json({ ok: true, removed: units.length, summary: await this.summary() });
   }
@@ -1557,7 +1573,7 @@ export class Store {
     return json({
       app: 'Formwerk', version: VERSION, exportedAt: new Date(this.now()).toISOString(), timezone: this.tz,
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), bikefits: await values('f:'), bikefit: (await this.db.get('bikefit')) || null, files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
-      strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
+      strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), weekNotes: (await this.db.get('wochentexte')) || {}, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
       pushDevices: (await values('q:')).map(({ endpoint, topics, times, created, sent }) => ({ service: new URL(endpoint).hostname, topics, times, created, sent })), // Adresse und Schlüssel sind Zugänge, sie fehlen bewusst
       account: await this.accountInfo(), // ob es ein Passwort gibt, nie das Passwort oder seine Prüfsumme
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge

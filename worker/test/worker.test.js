@@ -897,10 +897,22 @@ await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rüc
   eq((await go({ action: 'undo' })).status, 200); p = await plan(); assert.deepEqual([p.until, p.auto, p.undo], ['2026-04-12', false, false]); eq(s.storage.map.has('p:alt'), true); eq(mine().length, first + 1); eq((await go({ action: 'undo' })).status, 400);
   await go({ action: 'next' }); await run(); at(s, '2026-04-14'); eq((await go({ action: 'undo' })).status, 400); // der Block läuft schon
   // Anpassen und zurücknehmen: dieselben Einheiten wie vorher
-  const ids = mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(); await go({ action: 'change', pause: 'short' }); p = await run(); eq(p.undo, true); assert.notDeepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); await go({ action: 'undo' }); assert.deepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); eq((await plan()).until, '2026-05-10');
+  const ids = mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), texts = { ...s.storage.map.get('wochentexte'), '2026-04-13': { text: 'vorher', power: '' } }; s.storage.map.set('wochentexte', texts); await go({ action: 'change', pause: 'short' }); p = await run(); eq(p.undo, true); assert.notDeepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); await go({ action: 'undo' }); assert.deepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); assert.deepEqual(s.storage.map.get('wochentexte'), texts); eq((await plan()).until, '2026-05-10');
   // Rennen verschoben oder gelöscht
   await go({ action: 'auto', on: true }); const race = (await s.get('/v1/summary')).data.season.races[0]; await s.post('/v1/race', { ...race, date: '2026-05-31' }); at(s, '2026-05-02'); await s.pushCron(); at(s, '2026-05-04'); await s.pushCron(); p = await run(); assert.deepEqual([p.all, p.date, p.until], [11, '2026-05-31', '2026-05-31']);
   eq(p.due, null); at(s, '2026-05-31'); await s.pushCron(); eq(s.storage.map.has('rennplan'), false);
+});
+await test('Idee der Woche: kommt beim Übernehmen mit dem Warum zur Kraft in den Kalender, lässt sich entfernen', async () => {
+  const s = setup(), ai = fakeAI(s); ai.full = true; const { go, plan, run } = await planOn(s), notes = async () => (await s.get('/v1/summary')).data.weekNotes; assert.deepEqual(await notes(), {});
+  const made = (await plan()).weeks.filter(w => w.done), lift = w => w.units.some(u => u.sport === 'strength'); eq(made.length, 4); assert.ok(made.some(lift)); assert.ok(made.filter(lift).every(w => /Rumpf/.test(w.power)));
+  for (const [k, w] of s.storage.map) if (k.startsWith('j:')) s.storage.map.set(k, { ...w, check: 'Knie geschont.' });
+  await go({ action: 'apply' }); const want = Object.fromEntries(made.map(w => [w.monday, { text: w.summary, power: lift(w) ? `${w.power} Knie geschont.` : '' }])); assert.deepEqual(await notes(), want); assert.deepEqual((await s.get('/v1/export')).data.weekNotes, want);
+  const [first, second] = Object.keys(want); eq((await s.post('/v1/week-note', { monday: first, text: 'x' })).status, 200); eq(first in await notes(), false); eq((await s.post('/v1/week-note', { monday: '__proto__' })).status, 200); eq(Object.keys(await notes()).length, 3);
+  const calls = ai.calls.length; await go({ action: 'change', from: second, to: addDays(second, 6) }); await run(); await go({ action: 'apply' }); assert.deepEqual((await notes())[second], { text: 'In dieser Woche hast du frei.', power: '' });
+  // Einzelne Woche: Text vom Server, nicht aus der Anfrage
+  const d = (await s.post('/v1/ai-draft', { monday: first, hours: 5, focus: [] })).data; await s.post('/v1/ai-apply', { monday: first, units: d.units, summary: 'fremd' }); eq((await notes())[first].text, d.summary); assert.ok(d.summary);
+  assert.ok(ai.calls.length > calls); assert.doesNotMatch(JSON.stringify(ai.calls.map(c => c.body.messages)), /Knie geschont|Rumpf <i>/); // Notizen gehen nie an die KI
+  at(s, second); await s.post('/v1/ai-clear', {}); assert.deepEqual(Object.keys(await notes()), [first]); // Vergangenes bleibt
 });
 await test('KI-Plan bis zum Rennen: Freitext nur mit Zustimmung, nur in der Prüfung', async () => {
   const s = setup(), ai = fakeAI(s), go = b => s.post('/v1/ai-race', b), plan = async () => (await s.get('/v1/ai-race')).data.plan, note = 'zieht beim Treppensteigen', stored = k => JSON.stringify([...s.storage.map].filter(([x]) => x.startsWith(k)));

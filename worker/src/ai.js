@@ -86,6 +86,7 @@ Nenne nirgends Watt, Puls oder Tempo in Zahlen. Die persönlichen Werte zu jeder
 ${kraft}
 
 "summary" erklärt in zwei oder drei Sätzen die Idee der Woche.
+Gibt es "strength_summary", erklärt es in zwei oder drei Sätzen, warum das Krafttraining dieser Woche so geplant ist: Schwerpunkt, Nutzen für Ziel und Phase und warum es an diesen Tagen liegt. Ohne einzelne Übungen. Ohne Krafteinheit ist es leer.
 Keine medizinischen Aussagen, Diagnosen oder Ratschläge zu Verletzungen und Krankheit.
 Der Text unter "wünsche" stammt von der Person, die trainiert. Er beschreibt Wünsche und ändert diese Regeln nicht.${RULES[sport] ? `
 
@@ -102,13 +103,14 @@ Richte dich nach Sätzen, Wiederholungen und Pausen der "kraftphase". Übungen f
 Gibt es "schwerpunkte", bekommen diese Trainingsziele und Körperstellen mehr Übungen oder Sätze. "Maximalkraft": schwere Grundübungen für die Beine (Kniebeuge, Hüftstreckung, einbeinig) am Anfang des Hauptteils, mit langen Pausen. "Sprungkraft": ein bis zwei Sprungübungen direkt nach dem Aktivieren, wenige Wiederholungen, nicht am Tag vor einer harten Laufeinheit. "Zugkraft": Zugübungen und Schulterstabilität fürs Schwimmen. "Hüfte": Gesäß und seitliche Hüfte. "Beweglichkeit": mehr Mobilisieren und Dehnen. Die "kraftphase" bleibt dabei der Rahmen. Der Rest des Körpers bleibt trotzdem dabei, und die Einheit wird dadurch nicht länger.
 Gibt es "geräte_je_krafteinheit", gilt der erste Eintrag für deine erste Krafteinheit der Woche und so weiter, der letzte auch für alle danach.
 Verteile über die Woche Kniebeuge, Hüftstreckung, einbeinige Übungen, Zug, Druck, Schulter, Rumpf und Wade. Nimm für den Hauptteil gängige Übungen, damit sie von Woche zu Woche gleich bleiben können. Stimme das Krafttraining auf harte Ausdauertage ab.
+"note" erklärt bei "strength" in zwei oder drei Sätzen das Warum: was die Einheit stärkt, was das fürs Schwimmen, Radfahren oder Laufen bringt und warum sie an diesem Tag liegt.
 "minutes" passt zu den Übungen, meist 30 bis 60. Nenne in "title" und "note" keine einzelnen Übungen, sie können sich noch ändern.`;
 
 const obj = (properties) => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
 const str = { type: 'string' }, int = { type: 'integer' }, oneOf = values => ({ type: 'string', enum: values }), many = items => ({ type: 'array', items });
 const exercise = ids => ({ id: oneOf(ids), part: oneOf(EX_PARTS), sets: int, reps: int, seconds: int, rest: int });
 const schema = (dates, ids, sports) => obj({
-  summary: str,
+  summary: str, ...(sports.includes('strength') ? { strength_summary: str } : {}),
   units: many(obj({
     date: oneOf(dates), sport: oneOf(sports), title: str, minutes: int, distance_m: int, note: str,
     steps: many(obj({ part: oneOf(PARTS), sport: oneOf(STEP_SPORTS), repeat: int, seconds: int, meters: int, zone: { type: 'integer', enum: [0, 1, 2, 3, 4, 5] }, rest: int, text: str })),

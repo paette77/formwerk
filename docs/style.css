@@ -221,6 +221,7 @@ main { overflow-anchor: none; }
 .calbar .head .btn { width: auto; flex: none; min-height: 44px; padding: 8px 12px; font-size: 15px; white-space: nowrap; } .calbar.away [data-act=reload] { display: none; } #caltoday { color: var(--accent-text); }
 @media (max-width: 359px) { .calbar .head .brand { font-size: 10px; gap: 4px; } .calbar .head .brand-logo { height: 10px; } }
 #weeks { display: grid; gap: 28px; grid-template-columns: minmax(0, 1fr); } .wk { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); } #older { padding: 8px 0; justify-items: center; } #older .btn { width: auto; }
+.wknote { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 10px 14px; text-align: left; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 14px; background: linear-gradient(180deg, var(--card1), var(--card2)); } .wknote > b { color: var(--accent-text); } .wknote span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .wkhead { padding: 0 4px; } .wk h2 { font-size: 18px; } .thisweek { color: var(--accent-text); font-weight: 650; }
 .day.empty { padding: 0 12px; } .day.empty h3 { color: var(--soft); font-weight: 550; } .day.empty.today h3 { color: var(--accent-text); } .day.empty .row { min-height: 44px; } .day.empty .add { margin: 0 -6px 0 0; }
 .utop, .flowbars { display: none; } @media (max-width: 899.98px) { .pc, .side { display: none !important; } }
@@ -260,7 +261,7 @@ main { overflow-anchor: none; }
 
   #tabs { top: 12px; left: 12px; bottom: 12px; right: auto; width: 244px; flex-direction: column; justify-content: flex-start; gap: 2px; overflow-y: auto; background: var(--glass); border: 1px solid var(--line); border-radius: 28px; box-shadow: var(--lift); padding: 18px 12px 12px; }
   #tabs button { flex: none; max-width: none; min-height: 44px; display: grid; grid-auto-flow: column; justify-content: start; justify-items: start; align-items: center; gap: 14px; font-size: 15px; font-weight: 550; color: var(--text); padding: 0 14px; border-radius: 16px; }
-  #tabs button:hover { background: var(--track); }
+  #tabs button:hover { background: var(--track); } #tabs button:disabled { opacity: .55; cursor: default; background: none; }
   #tabs [aria-current] { background: var(--thumb); color: var(--accent-text); font-weight: 650; box-shadow: 0 1px 2px rgba(0, 0, 0, .08); } [data-theme=light] #tabs [aria-current] { background: #fff; }
   #tabs h2.side { display: block; font-size: 13px; color: var(--soft); padding: 18px 14px 6px; }
   #tabs [data-side=find] { background: var(--track); color: var(--soft); border-radius: 99px; margin-bottom: 12px; }
