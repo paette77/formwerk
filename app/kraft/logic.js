@@ -1,7 +1,7 @@
 // Krafttraining: reine Rechenregeln der App. Läuft auf dem Gerät, damit im Studio alles auch ohne Netz geht.
 // data.js, plan.js, anim.js, anims.js und musclemap.js stammen unverändert aus der Athletik-App (Bilder verkleinert).
 import { byId, EQUIPMENT, EXERCISES, TESTS, WEAK_SPOTS } from './data.js';
-import { buildWeek, estimateMinutes } from './plan.js';
+import { alternatives, buildWeek, eqSet, estimateMinutes } from './plan.js';
 import { MUSCLES } from './anims.js';
 
 export const WEIGHTED = new Set(['kh', 'gym', 'stange']);
@@ -19,7 +19,7 @@ export function useCustom(list = []) {
 }
 
 // ---------- Einstellungen ----------
-const EMPTY = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {}, tests: {} };
+const EMPTY = { level: null, equipment: [], days: [], weak: [], weakness: '', own: [], swaps: {}, weights: {}, tests: {} };
 const MAPS = ['swaps', 'weights', 'tests'];
 const patchMap = (old, p) => { if (p === null) return {}; const o = { ...old, ...p }; for (const k in o) if (o[k] === null) delete o[k]; return o; };
 // Was noch nicht beim Server ist, gilt auf dem Gerät schon. Gleiche Regeln wie mergeSetup im Server.
@@ -36,6 +36,13 @@ export function joinPatch(a, b) {
   return out;
 }
 
+// ---------- Trainingstage ----------
+// days (seit 1.56): je Wochentag ab Montag „gym“ (Studio), „home“ (zu Hause) oder „off“ (kein Krafttraining). Leer heißt: nie festgelegt, dann gelten equipment und own wie früher.
+export const PLACES = { gym: 'Studio', home: 'Zuhause', off: 'Kein' };
+export const placeOn = (setup, date) => (setup?.days?.length === 7 ? setup.days[(new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7] : null);
+// Geräte an einem Tag. Trainiert jemand spontan an einem Tag ohne Krafttraining, gilt die Ausrüstung von zu Hause.
+export const gearOn = (setup, date) => { const place = placeOn(setup, date), all = setup?.equipment || []; return place === null ? null : place === 'gym' ? [...new Set([...all, 'gym'])] : all.filter(k => k !== 'gym'); };
+
 // ---------- Athletik-Tests ----------
 // Gespeichert als „plank:2026-03-09“ → Wert. Liegt der letzte Wert unter dem Richtwert, zählt das wie eine Schwachstelle (weakSpots in plan.js).
 export const testList = (tests = {}) => Object.entries(tests).map(([k, value]) => ({ testId: k.split(':')[0], date: k.split(':')[1], value })).sort((x, y) => x.date.localeCompare(y.date));
@@ -48,10 +55,10 @@ export function raceDate(season, today) {
   return next || '';
 }
 export function athlete({ setup, season, today, perWeek, experience }) {
-  const s = { ...EMPTY, ...setup };
+  const s = { ...EMPTY, ...setup }, now = gearOn(s, today); // mit Trainingstagen gelten die Geräte von heute, assign nimmt die des geplanten Tages
   return {
     level: s.level || { neu: 1, etwas: 2, viel: 3 }[experience] || 1, sessionsPerWeek: Math.max(1, Math.min(3, perWeek || 2)),
-    equipment: s.equipment, weakSpots: s.weak, weakness: s.weakness, sessionSetup: s.own.map(e => ({ equipment: e })), swaps: s.swaps, tests: testList(s.tests), raceDate: raceDate(season, today),
+    equipment: now || s.equipment, setup: { days: s.days, equipment: s.equipment }, weakSpots: s.weak, weakness: s.weakness, sessionSetup: now ? [] : s.own.map(e => ({ equipment: e })), swaps: s.swaps, tests: testList(s.tests), raceDate: raceDate(season, today),
   };
 }
 const noon = iso => new Date(iso + 'T12:00:00');
@@ -64,13 +71,23 @@ export const doneKeys = (logs, today) => new Set(logs.filter(l => l.plan && !l.q
 // trained: Pläne, deren Training noch auf Netz wartet.
 export const isCoached = p => p.sport === 'strength' && !!p.exercises?.length && p.exercises.every(e => e.id);
 export const isOpen = p => p.sport === 'strength' && !p.off && !p.missed && (!p.exercises?.length || isCoached(p));
-const coached = (p, phaseKey) => ({ key: 'K', coach: true, planId: p.id, title: p.name || 'Krafteinheit', phaseKey, items: p.exercises.filter(e => byId[e.id]).map((e, i) => ({ slot: `k${i}`, part: e.part, ...(e.part === 'act' ? { act: true } : {}), exId: e.id, sets: e.sets, reps: e.count, time: e.time, rest: e.rest, why: e.why || '' })) });
+// Liegt eine KI-Einheit an einem Tag ohne das nötige Gerät, zum Beispiel nach dem Verschieben, zeigt die App eine passende Übung mit demselben Muster (from: Kennung im Plan). Selbst zusammengestellte bleiben, wie sie sind.
+function coached(p, phaseKey, a) {
+  const gear = gearOn(a.setup, p.date), has = eqSet(gear || []), used = p.exercises.map(e => e.id);
+  const fitting = e => {
+    if (!gear || p.own || has.has(byId[e.id].eq)) return {};
+    const x = alternatives(e.id, a, gear, used).find(x => x.type === byId[e.id].type && !x.libOnly); if (!x) return {};
+    used.push(x.id); return { exId: x.id, from: e.id, why: '' };
+  };
+  return { key: 'K', coach: true, planId: p.id, title: p.name || 'Krafteinheit', phaseKey, ...(gear ? { equipment: gear } : {}), items: p.exercises.filter(e => byId[e.id]).map((e, i) => ({ slot: `k${i}`, part: e.part, ...(e.part === 'act' ? { act: true } : {}), exId: e.id, sets: e.sets, reps: e.count, time: e.time, rest: e.rest, why: e.why || '', ...fitting(e) })) };
+}
 export function assign({ a, today, monday, plans, logs, trained = new Set() }) {
   const now = monday === mondayOf(today), ref = now ? today : monday, done = now ? doneKeys(logs, today) : new Set();
   const all = plans.filter(p => isOpen(p) && !trained.has(p.id)), own = all.filter(isCoached), open = all.filter(p => !isCoached(p)).sort((x, y) => x.date.localeCompare(y.date) || (x.created || 0) - (y.created || 0));
-  const w = weekOf({ ...a, sessionsPerWeek: Math.min(3, Math.max(a.sessionsPerWeek, all.length + done.size)) }, ref);
+  const week = equipment => weekOf({ ...a, equipment, sessionsPerWeek: Math.min(3, Math.max(a.sessionsPerWeek, all.length + done.size)) }, ref), w = week(a.equipment);
+  const on = (s, p) => { const gear = gearOn(a.setup, p.date); return gear ? week(gear).sessions[s.index] : s; };
   const free = w.sessions.filter(s => !done.has(s.key)), list = free.length ? free : w.sessions;
-  return { phase: w.phase, of: Object.fromEntries([...open.map((p, i) => [p.id, fit(list[i % list.length], p)]), ...own.map(p => [p.id, coached(p, w.phase.key)])]) };
+  return { phase: w.phase, of: Object.fromEntries([...open.map((p, i) => [p.id, fit(on(list[i % list.length], p), p)]), ...own.map(p => [p.id, coached(p, w.phase.key, a)])]) };
 }
 // Passt eine Einheit an die geplante Dauer an: erst weniger Sätze in den hinteren Übungen, dann weniger Dehnen und Aktivieren, zuletzt weniger Übungen.
 // Nach „leichter“ aus der Erholung bleiben etwa zwei Drittel der Sätze. Länger als die Regeln macht sie nie.

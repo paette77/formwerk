@@ -759,6 +759,14 @@ test('Kraft: Kalender bekommt Übungen', () => {
   assert.deepEqual(keys(go([plan('o', T, { off: true }), plan('m', '2026-03-09', { missed: true }), plan('k', T, { exercises: [{ name: 'x' }] }), plan('w', T), plan('z', '2026-03-12')], { trained: ['w'] })), { z: 'A' });
   assert.deepEqual(keys(go([1, 2, 3].map(i => plan('p' + i, '2026-03-1' + i)), { perWeek: 1 })), { p1: 'A', p2: 'B', p3: 'C' }); eq(Object.keys(go([1, 2, 3, 4].map(i => plan('p' + i, '2026-03-1' + i)))).length, 4);
 });
+test('Kraft: Studio und zu Hause je Wochentag', () => {
+  const days = ['gym', 'home', 'home', 'gym', 'home', 'off', 'home'], setup = { level: 2, equipment: ['band', 'gym'], days }, a = (x = {}) => K.athlete({ setup: { ...setup, ...x }, season: null, today: T, perWeek: 2 });
+  const has = (s, eq) => s.items.some(i => byId[i.exId].eq === eq), plan = (id, date, x = {}) => ({ id, date, sport: 'strength', dur: 0, ...x }), go = (plans, x) => K.assign({ a: a(x), today: '2026-03-09', monday: '2026-03-09', plans, logs: [] }).of;
+  assert.deepEqual(['2026-03-09', '2026-03-10', '2026-03-14'].map(d => [K.placeOn(setup, d), K.gearOn(setup, d)]), [['gym', ['band', 'gym']], ['home', ['band']], ['off', ['band']]]); eq(K.gearOn({ equipment: ['gym'], days: [] }, T), null);
+  for (const [m, d] of [['2026-03-09', '2026-03-10'], ['2026-03-12', '2026-03-13']]) { const o = go([plan('a', m), plan('b', d)]); assert.ok(has(o.a, 'gym')); assert.ok(o.b.items.every(i => ['koerper', 'band'].includes(byId[i.exId].eq))); assert.notEqual(o.a.key, o.b.key); }
+  const ex = [{ id: 'leg_press', part: 'main', sets: 3, count: 8, time: 0, rest: 90, why: 'x' }], at = (date, x) => go([plan('k', date, { exercises: ex, ...x })]).k.items[0];
+  eq(at('2026-03-09').exId, 'leg_press'); const h = at('2026-03-10'); assert.deepEqual([h.from, h.sets, byId[h.exId].pattern, h.why], ['leg_press', 3, byId.leg_press.pattern, '']); assert.notEqual(byId[h.exId].eq, 'gym'); eq(at('2026-03-10', { own: true }).exId, 'leg_press'); eq(go([plan('k', '2026-03-10', { exercises: ex })], { days: [] }).k.items[0].exId, 'leg_press');
+});
 test('Kraft: Dauer aus dem Kalender', () => {
   const s = K.weekOf(K.athlete({ setup: { level: 3, equipment: ['kh', 'gym'] }, season: null, today: T, perWeek: 2 }), T).sessions[0], full = estimateMinutes(s), n = x => x.items.filter(i => i.part === 'main').reduce((a, i) => a + i.sets, 0), before = JSON.stringify(s);
   for (const min of [60, 45, 40, 30]) { const f = K.fit(s, { dur: min * 60 }); assert.ok(estimateMinutes(f) <= Math.max(min + 2, 25), `${min}: ${estimateMinutes(f)}`); assert.ok(f.items.filter(i => i.part === 'main').length >= 3); assert.ok(['warm', 'main', 'cool'].every(p => f.items.some(i => i.part === p))); }
@@ -774,8 +782,8 @@ test('Kraft: Gewicht', () => {
   eq(K.parseNum('22,5'), 22.5); eq(K.parseNum('-3'), 0); eq(K.parseNum('x'), 0);
 });
 test('Kraft: Einstellungen auf Gerät und Server gleich', () => {
-  const old = { level: 2, equipment: ['kh'], weak: [], weakness: '', own: [], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 10, at: 5 } }, tests: {} };
-  for (const p of [{ swaps: { 'kraft:A:1': 'rdl' } }, { swaps: null }, { weights: { goblet: null } }, { level: 3, equipment: ['band'] }, { tests: { 'plank:1969-12-31': 60 } }]) { assert.deepEqual(K.mergeSetup(old, p), mergeSetup(old, p, 100)); assert.deepEqual(K.mergeSetup(null, p), mergeSetup(null, p, 100)); }
+  const old = { level: 2, equipment: ['kh'], days: [], weak: [], weakness: '', own: [], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 10, at: 5 } }, tests: {} };
+  for (const p of [{ swaps: { 'kraft:A:1': 'rdl' } }, { swaps: null }, { weights: { goblet: null } }, { level: 3, equipment: ['band'] }, { days: ['gym', 'home', 'off', 'home', 'home', 'home', 'home'] }, { tests: { 'plank:1969-12-31': 60 } }]) { assert.deepEqual(K.mergeSetup(old, p), mergeSetup(old, p, 100)); assert.deepEqual(K.mergeSetup(null, p), mergeSetup(null, p, 100)); }
   eq(K.mergeSetup(null, null), null); const j = K.joinPatch({ swaps: { a: 'x' }, level: 1 }, { swaps: { b: null } }); assert.deepEqual(j, { swaps: { a: 'x', b: null }, level: 1 }); eq(K.joinPatch({ swaps: { a: 'x' } }, { swaps: null }).swaps, null);
 });
 test('Kraft: Fortschritt je Übung', () => {

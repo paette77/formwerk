@@ -444,7 +444,7 @@ await test('Krafttraining in der App', async () => {
   const put = b => s.call('PUT', '/v1/strength', b);
   let r = await put({ level: 2, equipment: ['gym', 'quatsch', 'band'], weak: ['knie', 'x'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet', 'böse': 'goblet', 'kraft:A:1': '<b>' }, weights: { goblet: { kg: 20 }, row_kh: { kg: 900 } }, fremd: 1 });
   eq(r.status, 200); const st = r.data.summary.strength.setup;
-  assert.deepEqual(st, { level: 2, equipment: ['band', 'gym'], weak: ['knie'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 20, at: s.clock.now } }, tests: {} });
+  assert.deepEqual(st, { level: 2, equipment: ['band', 'gym'], days: [], weak: ['knie'], weakness: 'rad', own: [null, ['band']], swaps: { 'kraft:A:0': 'goblet' }, weights: { goblet: { kg: 20, at: s.clock.now } }, tests: {} });
   r = await put({ swaps: { 'kraft:A:mw0': 'wgs' }, weights: { goblet: null } }); assert.deepEqual(r.data.summary.strength.setup.swaps, { 'kraft:A:0': 'goblet', 'kraft:A:mw0': 'wgs' }); assert.deepEqual(r.data.summary.strength.setup.weights, {}); eq(r.data.summary.strength.setup.level, 2);
   assert.deepEqual((await put({ swaps: null })).data.summary.strength.setup.swaps, {}); eq((await put({ level: 9 })).status, 400);
   // Athletik-Tests: nur bekannte Tests, echte Tage bis heute, höchstens 400 Tage alt, nach Datum
@@ -730,7 +730,7 @@ await test('KI-Coach: Krafteinheiten, Beschwerden, neue Übungen', async () => {
   n = ai.calls.length; r = await draft({ focus, note: ` ${note} ${'x'.repeat(600)}`, noteOk: true }); eq(ai.calls.length, n + 2); eq(user(-1).angaben.length, 500);
   n = ai.calls.length; r = await draft({ focus, note, noteOk: true }); assert.doesNotMatch(JSON.stringify(ai.calls[n].body.messages), /angaben|Treppensteigen/i); // der Wochenplan entsteht ohne den Text
   const q = user(-1), text = JSON.stringify(body(-1).messages); eq(q.angaben, note);
-  assert.doesNotMatch(text, /WUNSCHTEXT|2026|wettkampf|\b33\b/i); assert.deepEqual(Object.keys(q), ['angaben', 'schwerpunkte', 'erfahrung', 'geräte', 'kraftphase', 'übungen', 'einheiten']);
+  assert.doesNotMatch(text, /WUNSCHTEXT|2026|wettkampf|\b33\b/i); assert.deepEqual(Object.keys(q), ['angaben', 'schwerpunkte', 'erfahrung', 'geräte', 'kraftphase', 'einheiten_pro_woche', 'übungen', 'einheiten']);
   k = power(r); const fresh = r.data.added[0]; assert.match(fresh.id, /^ki_[0-9a-f]{12}$/); assert.deepEqual(ids(k), ['cat_cow', 'glute_bridge', fresh.id, 'plank']); eq(k.exercises[1].why, 'Belastet das Knie wenig.'); assert.ok(k.gone.includes('Kniebeuge'));
   assert.match(r.data.check, /Druck/); eq(r.data.note, note); assert.match(r.data.hints.join(), /gilt nur fürs Krafttraining/); eq(k.dur % 300, 0); eq((await s.get('/v1/summary')).data.strength.custom.length, 0);
   // Ohne Zustimmung fällt die neue Übung weg, untergeschobene auch. Danach mit Zustimmung.
@@ -902,6 +902,17 @@ await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rüc
   // Rennen verschoben oder gelöscht
   await go({ action: 'auto', on: true }); const race = (await s.get('/v1/summary')).data.season.races[0]; await s.post('/v1/race', { ...race, date: '2026-05-31' }); at(s, '2026-05-02'); await s.pushCron(); at(s, '2026-05-04'); await s.pushCron(); p = await run(); assert.deepEqual([p.all, p.date, p.until], [11, '2026-05-31', '2026-05-31']);
   eq(p.due, null); at(s, '2026-05-31'); await s.pushCron(); eq(s.storage.map.has('rennplan'), false);
+});
+await test('KI: Krafttrainings pro Woche, Studio und zu Hause', async () => {
+  const s = setup(), ai = fakeAI(s), mon = T.slice(0, 8) + '16', day = n => addDays(mon, n), put = b => s.call('PUT', '/v1/strength', b), sent = i => JSON.parse(ai.calls.at(i).body.messages[0].content);
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });
+  eq((await put({ perWeek: 9 })).status, 400); let r = await put({ level: 2, equipment: ['band', 'gym'], days: ['gym', 'home', 'off', 'home', 'home', 'home', 'home'], perWeek: 2 });
+  eq(r.data.summary.settings.strengthGoal, 2); eq(r.data.summary.strength.setup.days[0], 'gym'); eq('perWeek' in s.storage.map.get('kraft'), false); eq((await put({ days: ['gym', 'x'] })).data.summary.strength.setup.days.length, 0); await put({ days: ['gym', 'home', 'off', 'home', 'home', 'home', 'home'] });
+  const ex = id => ({ id, part: 'main', sets: 3, reps: 8, seconds: 0, rest: 60 }), unit = (n, ids) => ({ date: day(n), sport: 'strength', title: 'Kraft', minutes: 40, distance_m: 0, note: '', steps: [], exercises: ids.map(ex) });
+  ai.plan = { summary: 'x', units: [unit(0, ['leg_press']), unit(1, ['leg_press', 'pushup']), unit(2, ['pushup']), unit(4, ['pushup'])] };
+  r = await s.post('/v1/ai-draft', { monday: mon, hours: 5, focus: [] }); const input = sent(-1), k = input.krafttraining;
+  assert.deepEqual(input.zu_planende_tage.map(d => d.krafttraining), ['Studio', 'Zuhause', 'nein', 'Zuhause', 'Zuhause', 'Zuhause', 'Zuhause']); eq(k.einheiten_pro_woche, 2); assert.deepEqual(Object.keys(k.geräte), ['Studio', 'Zuhause']); assert.ok(!k.geräte.Zuhause.some(g => /Studio/.test(g)));
+  const d = r.data.draft || r.data, kraft = d.units.filter(u => u.sport === 'strength'); assert.deepEqual(kraft.map(u => u.date), [day(0), day(1)]); eq(kraft[0].exercises[0].id, 'leg_press'); eq(kraft[1].exercises.some(e => e.id === 'leg_press'), false); assert.match(JSON.stringify(d.hints), /Tag ohne Krafttraining/);
 });
 await test('KI: Schwachstellen und Ergänzungen nur mit Zustimmung, widerrufbar', async () => {
   const s = setup(), ai = fakeAI(s), put = body => s.call('PUT', '/v1/profile', { body }), ask = async (more = {}) => { eq((await s.post('/v1/ai-draft', { monday: T.slice(0, 8) + '16', hours: 5, focus: [], ...more })).status, 200); return JSON.parse(ai.calls.at(more.note ? -2 : -1).body.messages[0].content).krafttraining; };

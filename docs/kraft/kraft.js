@@ -1,9 +1,9 @@
 // Krafttraining: Karten für Übersicht, Kalender, Analyse und „Mehr“, Übungen, Trainingsbegleiter, Einstellungen, Übernahme aus der Athletik-App.
 import { byId, CATEGORIES, EQUIPMENT, EVIDENCE_LEVELS, EXERCISES, LEVELS, SOURCES, TESTS, WEAK_SPOTS } from './data.js';
-import { actDose, blockLabel, buildQuick, estimateMinutes, ownEquipment, prescribe, QUICK_TYPES, QUICK_WHEN, quickDose, quickMinutes, slotAlternatives, weakMatches, weakSpots } from './plan.js';
+import { actDose, blockLabel, buildQuick, estimateMinutes, PHASES, phaseFor, prescribe, QUICK_TYPES, QUICK_WHEN, quickDose, quickMinutes, slotAlternatives, weakMatches, weakSpots } from './plan.js';
 import { mountAnim } from './anim.js';
 import { muscleMapHtml } from './musclemap.js';
-import { assign, athlete, axis, dateOf, doneKeys, isOpen, joinPatch, kg, mondayOf, mergeSetup, parseNum, planned, progress, readBackup, testList, toSession, useCustom, weekOf, WEIGHTED } from './logic.js';
+import { assign, athlete, axis, dateOf, doneKeys, isOpen, joinPatch, kg, mondayOf, mergeSetup, parseNum, PLACES, placeOn, planned, progress, readBackup, testList, toSession, useCustom, weekOf, WEIGHTED } from './logic.js';
 
 let F; // Hilfen aus app.js
 const OPEN = 'kraft_offen', PATCH = 'kraft_setup', RUN = 'kraft_lauf', QUICK = 'kraft_quick', KEEP = 48 * 3600e3;
@@ -25,7 +25,8 @@ function lastOf(exId) {
   for (const s of queue()) { const e = s.exercises.find(x => x.id === exId); if (e && (!best || s.end > best.at)) best = { at: s.end, rpe: s.rpe ?? null, sets: e.sets }; }
   return best;
 }
-const me = () => athlete({ setup: setup(), season: F.S.data.season, today: F.isoToday(), perWeek: F.S.data.settings?.strengthGoal, experience: F.S.data.profile?.body?.strength });
+const perWeek = () => setup()?.perWeek ?? F.S.data.settings?.strengthGoal ?? 2; // perWeek steht nur in der noch nicht gesendeten Änderung
+const me = () => athlete({ setup: setup(), season: F.S.data.season, today: F.isoToday(), perWeek: perWeek(), experience: F.S.data.profile?.body?.strength });
 const weakKeys = () => weakSpots(me()).map(w => w.key); // aus den Angaben und den Athletik-Tests
 // Heute nicht steigern: alles außer „Kraft voll“, dazu Alkohol gestern. Gilt nur für Training von heute, nicht für die Vorschau späterer Tage.
 const steady = () => { const d = F.S.data, r = d?.recommendation; return !!r && d.today === F.isoToday() && (!!wo || !!ctx?.now) && (['light', 'return', 'pause'].includes(r.level) || !!d.checkin?.alc); };
@@ -117,13 +118,18 @@ function spontaneous(key) {
 }
 
 // ---------- Kalender: geplante Krafteinheit ----------
+function whereNote(p, s, today) {
+  const at = placeOn(setup(), p.date), n = s.items.filter(x => x.from).length; if (!at) return '';
+  const place = at === 'gym' ? 'fürs Studio' : 'für zu Hause', other = mondayOf(p.date) === mondayOf(today) && p.date !== today && at === 'gym' && placeOn(setup(), today) !== 'gym';
+  return `<p class="soft small">Die Übungen sind ${place}.${n ? ` Dafür hat die App ${count(n, 'Übung', 'Übungen')} getauscht.` : ''}${other ? ' Für heute hast du kein Studio eingestellt.' : ''}</p>`;
+}
 export function planBox(el, p) {
   if (!el?.isConnected || !isOpen(p)) return;
   const today = F.isoToday(), s = assigned(p.date).of[p.id];
   if (!s) { el.innerHTML = '<p class="soft small">Dieses Training ist gespeichert und wartet auf Netz.</p>'; return; }
   const now = mondayOf(p.date) === mondayOf(today);
   ctx = { s, plan: p, now: p.date === today, open: () => { const q = F.findPlan(p.id); if (q) F.unitSheet(q); } };
-  el.innerHTML = `<p class="soft small">${p.own && s.coach ? 'Diese Übungen hast du selbst zusammengestellt. Das Gewicht schlägt die App vor.' : s.coach ? 'Die Übungen hat der KI-Coach ausgewählt. Das Gewicht schlägt die App vor.' : 'Der Kalender legt Tag und Dauer fest. Die Übungen kommen aus den Regeln deiner Athletik-App.'}</p>${s.items.length ? '' : '<p>Die Übungen dieser Einheit gibt es nicht mehr. Starte stattdessen eine Krafteinheit in der Übersicht.</p>'}${p.date === today ? advice() : ''}${listBox(s)}${now || s.coach ? '' : '<p class="soft small">Vorschau: Getauschte Übungen und Gewichte können sich bis dahin noch ändern.</p>'}${NOTE}
+  el.innerHTML = `<p class="soft small">${p.own && s.coach ? 'Diese Übungen hast du selbst zusammengestellt. Das Gewicht schlägt die App vor.' : s.coach ? 'Die Übungen hat der KI-Coach ausgewählt. Das Gewicht schlägt die App vor.' : 'Der Kalender legt Tag und Dauer fest. Die Übungen kommen aus den Regeln deiner Athletik-App.'}</p>${s.items.length ? '' : '<p>Die Übungen dieser Einheit gibt es nicht mehr. Starte stattdessen eine Krafteinheit in der Übersicht.</p>'}${whereNote(p, s, today)}${p.date === today ? advice() : ''}${listBox(s)}${now || s.coach ? '' : '<p class="soft small">Vorschau: Getauschte Übungen und Gewichte können sich bis dahin noch ändern.</p>'}${NOTE}
     ${!now || !s.items.length ? '' : pending() ? '<p>Du hast noch ein angefangenes Training. Setze es in der Übersicht fort oder verwirf es zuerst.</p>' : `<div class="foot"><button type="button" class="btn main" data-k="start" data-replace="1">${p.date === today ? 'Training starten' : 'Heute schon trainieren'}</button></div>`}`;
 }
 
@@ -222,7 +228,7 @@ function testSheet(id) {
 // ---------- Mehr ----------
 export function moreCard() {
   const set = setup(), weak = weakKeys(), b = F.S.data.profile?.body || {}, known = F.S.data.profile !== undefined, go = (k, label, sub, act = 'k') => `<button class="exrow" data-${act}="${k}"><span>${label}${sub ? `<br><span class="soft small">${sub}</span>` : ''}</span><span class="soft" aria-hidden="true">›</span></button>`;
-  return F.card(`<div class="stack"><h2>Krafttraining</h2><div class="exlist">${go('setup', 'Ausrüstung und Erfahrung', set?.level ? esc(`${LEVELS[me().level]}, ${set.equipment.length ? set.equipment.map(e => EQUIPMENT[e]).join(', ') : 'ohne Geräte'}`) : 'Noch nicht eingerichtet')}${go('weak', 'Schwachstellen', weak.length ? esc(weak.map(k => WEAK_SPOTS[k]).join(', ')) : 'Keine angegeben')}${known ? go('extra', 'Ergänzungen', b.gear ? esc(b.gear) : 'Zum Beispiel Gewichte oder Wünsche', 'profile') : ''}${go('tests', 'Athletik-Tests', testState())}${known ? go('body', 'Körperdaten', [b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`].filter(Boolean).join(' · ') || 'Keine angegeben', 'profile') : ''}${known ? go('share', 'Angaben für den KI-Coach', b.ai ? 'Schwachstellen und Ergänzungen werden genutzt' : 'Schwachstellen und Ergänzungen werden nicht genutzt', 'profile') : ''}${go('library', 'Alle Übungen')}${go('import', 'Aus der Athletik-App übernehmen')}</div></div>`);
+  return F.card(`<div class="stack"><h2>Krafttraining</h2><div class="exlist">${go('setup', 'Trainingstage und Ausrüstung', !set?.level ? 'Noch nicht eingerichtet' : set.days?.length ? daysText(set) : 'Lege fest, wann du im Studio und wann zu Hause trainierst')}${go('weak', 'Schwachstellen', weak.length ? esc(weak.map(k => WEAK_SPOTS[k]).join(', ')) : 'Keine angegeben')}${known ? go('extra', 'Ergänzungen', b.gear ? esc(b.gear) : 'Zum Beispiel Gewichte oder Wünsche', 'profile') : ''}${go('tests', 'Athletik-Tests', testState())}${known ? go('body', 'Körperdaten', [b.born && `Jahrgang ${b.born}`, b.height && `${b.height} cm`].filter(Boolean).join(' · ') || 'Keine angegeben', 'profile') : ''}${known ? go('share', 'Angaben für den KI-Coach', b.ai ? 'Schwachstellen und Ergänzungen werden genutzt' : 'Schwachstellen und Ergänzungen werden nicht genutzt', 'profile') : ''}${go('library', 'Alle Übungen')}${go('import', 'Aus der Athletik-App übernehmen')}</div></div>`);
 }
 const minutes = l => count(Math.max(1, Math.round((l.end - l.start) / 60000)), 'Minute', 'Minuten');
 
@@ -268,7 +274,7 @@ async function swapTo(id, b) {
   } else if (ctx.s.coach) {
     // Der Tausch steht im Plan auf dem Server, nicht in den Einstellungen.
     const it = shown.it, open = ctx.open;
-    if (await F.submit(b, F.$('#sheet .error'), async () => { F.take((await F.api('POST', '/v1/plan-swap', { id: ctx.s.planId, from: it.exId, to: id, ...(it.act ? actDose(ex) : prescribe(ex, ctx.s.phaseKey, me())), sets: it.sets })).summary); })) { F.render(); F.toast('Getauscht'); open(); }
+    if (await F.submit(b, F.$('#sheet .error'), async () => { F.take((await F.api('POST', '/v1/plan-swap', { id: ctx.s.planId, from: it.from || it.exId, to: id, ...(it.act ? actDose(ex) : prescribe(ex, ctx.s.phaseKey, me())), sets: it.sets })).summary); })) { F.render(); F.toast('Getauscht'); open(); }
   } else { change({ swaps: { [shown.it.swapKey]: id } }, 'Getauscht'); ctx.open(); }
 }
 async function deleteExercise(b) {
@@ -296,14 +302,17 @@ function quickSheet(seed = quick?.quick.seed ?? Math.floor(Date.now() / 864e5) %
 
 // ---------- Einstellungen und Übernahme ----------
 const chip = (type, name, value, label, on) => `<label class="chip"><input type="${type}" name="${name}" value="${value}" ${on ? 'checked' : ''}>${label}</label>`;
-const equip = (name, on) => `<div class="chips">${Object.entries(EQUIPMENT).filter(([k]) => k !== 'koerper').map(([k, l]) => chip('checkbox', name, k, l.replace(' (Langhantel, Geräte)', ''), on.includes(k))).join('')}</div>`;
 const now0 = () => setup() || { equipment: [], weak: [], weakness: '', own: [], swaps: {}, tests: {} };
+const DAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const most = () => PHASES[phaseFor(me(), dateOf(F.isoToday())).key].maxSessions;
+// Kurz für die Zeile unter „Mehr“: „2 × pro Woche, Studio Mo und Do, zu Hause Sa“
+const daysText = set => { const of = k => set.days.flatMap((d, i) => (d === k ? [DAYS[i].slice(0, 2)] : [])).join(', '); return [LEVELS[me().level], `${perWeek()} × pro Woche`, of('gym') && `Studio ${of('gym')}`, of('home') && `zu Hause ${of('home')}`].filter(Boolean).join(' · '); };
 function setupSheet() {
-  const s = now0(), a = me(), n = weekOf(a, F.isoToday()).sessions;
-  F.openSheet('Ausrüstung und Erfahrung', `<form id="kraftsetup" class="stack" data-part="gear"><fieldset><legend>Erfahrung</legend><div class="chips">${Object.entries(LEVELS).map(([k, l]) => chip('radio', 'level', k, l, +k === a.level)).join('')}</div></fieldset>
-    <fieldset><legend>Welche Ausrüstung hast du?</legend>${equip('equipment', s.equipment)}</fieldset>
-    <details ${s.own.some(Boolean) ? 'open' : ''}><summary>Je Einheit andere Ausrüstung</summary><div class="stack">${n.map((x, i) => { const own = ownEquipment(a, i); return `<fieldset><legend>Einheit ${x.key}</legend><div class="chips">${chip('checkbox', 'own' + i, '1', 'Eigene Auswahl', own)}</div><div data-own="${i}" ${own ? '' : 'hidden'}>${equip('own_eq' + i, own || s.equipment)}</div></fieldset>`; }).join('')}</div></details>
-    <p class="soft small">Wie viele Einheiten du pro Woche machst, stellst du unter „Mehr“ bei den Zielen ein. Der Plan hat je nach Phase höchstens drei.</p>
+  const s = now0(), a = me(), n = perWeek(), cap = most(), days = s.days?.length === 7 ? s.days : DAYS.map(() => (s.equipment.includes('gym') ? 'gym' : 'home'));
+  F.openSheet('Trainingstage und Ausrüstung', `<form id="kraftsetup" class="stack" data-part="gear"><fieldset><legend>Erfahrung</legend><div class="chips">${Object.entries(LEVELS).map(([k, l]) => chip('radio', 'level', k, l, +k === a.level)).join('')}</div></fieldset>
+    <fieldset><legend>Krafttrainings pro Woche</legend><div class="seg">${[1, 2, 3].map(k => `<label><input type="radio" name="perweek" value="${k}" ${k === n ? 'checked' : ''}>${k}</label>`).join('')}</div><p class="soft small">Gilt auch als dein Wochenziel. ${cap < 3 ? `In deiner jetzigen Trainingsphase plant die App höchstens ${cap}.` : 'Kurz vor einem Rennen plant die App weniger.'}</p></fieldset>
+    <fieldset><legend>Wo trainierst du?</legend>${s.own?.some(Boolean) && !s.days?.length ? '<p class="banner info small">Bisher galt die Ausrüstung je Einheit, ab jetzt je Wochentag. Bitte wähle deine Studio-Tage.</p>' : ''}<div class="gymdays">${DAYS.map((d, i) => `<div role="radiogroup" aria-label="${d}"><span aria-hidden="true">${d.slice(0, 2)}</span><div class="seg">${Object.entries(PLACES).map(([k, l]) => `<label><input type="radio" name="day${i}" value="${k}" ${days[i] === k ? 'checked' : ''}>${l}</label>`).join('')}</div></div>`).join('')}</div><p class="soft small">„Kein“ heißt: An diesem Tag plant der KI-Coach kein Krafttraining.</p></fieldset>
+    <fieldset><legend>Ausrüstung zu Hause</legend><div class="chips">${Object.entries(EQUIPMENT).filter(([k]) => k !== 'koerper' && k !== 'gym').map(([k, l]) => chip('checkbox', 'equipment', k, l, s.equipment.includes(k))).join('')}</div><p class="soft small">Ohne Auswahl bekommst du zu Hause Übungen mit dem Körpergewicht.</p></fieldset>
     ${Object.keys(s.swaps).length ? '<button type="button" class="btn" data-k="unswap">Getauschte Übungen zurücksetzen</button>' : ''}<div class="foot">${F.ERR}<button class="btn main">Speichern</button></div></form>`);
 }
 function weakSheet() {
@@ -478,8 +487,9 @@ const forms = {
     closeLayer(); sendNow('Training gespeichert');
   },
   async kraftsetup(f) {
-    const d = new FormData(f), own = [0, 1, 2].map(i => (d.has('own' + i) ? d.getAll('own_eq' + i) : null));
-    F.closeSheet(); await change(f.dataset.part === 'weak' ? { weak: d.getAll('weak'), weakness: d.get('weakness') || '' } : { level: +d.get('level') || 1, equipment: d.getAll('equipment'), own: own.some(Boolean) ? own : [] });
+    const d = new FormData(f), days = DAYS.map((_, i) => d.get('day' + i));
+    if (f.dataset.part === 'gear' && days.every(x => x === 'off')) { f.querySelector('.error').textContent = 'Bitte wähle mindestens einen Tag für dein Krafttraining.'; return; }
+    F.closeSheet(); await change(f.dataset.part === 'weak' ? { weak: d.getAll('weak'), weakness: d.get('weakness') || '' } : { level: +d.get('level') || 1, equipment: [...d.getAll('equipment'), ...(days.includes('gym') ? ['gym'] : [])], days, own: [], ...(d.has('perweek') ? { perWeek: +d.get('perweek') } : {}) });
   },
   kweight(f) {
     const v = f.kg.value.trim().replace(',', '.'); if (!/^\d+(\.\d+)?$/.test(v) || +v > 500) { f.querySelector('.error').textContent = 'Bitte gib ein Gewicht zwischen 0 und 500 kg ein.'; return; }
@@ -538,11 +548,6 @@ export function init(tools) {
     const t = e.target;
     if ('klib' in t.dataset) library(t.value);
     if ('kfile' in t.dataset && t.files[0]) readFile(t);
-    if (/^own\d$/.test(t.name)) {
-      const box = F.$(`#sheet [data-own="${t.name.slice(3)}"]`); box.hidden = !t.checked;
-      // Beginnt mit dem, was oben gewählt ist.
-      if (t.checked && !box.querySelector(':checked')) box.querySelectorAll('input').forEach(i => { i.checked = F.$(`#kraftsetup [name=equipment][value=${i.value}]`).checked; });
-    }
   });
   document.addEventListener('input', e => { if (e.target.closest('#workout .stepper')) { keepInput(); persist(); } });
   for (const type of ['pointerdown', 'pointermove']) document.addEventListener(type, e => { if (e.target.closest?.('[data-kchart]')) probe(e); });

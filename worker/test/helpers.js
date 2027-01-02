@@ -202,7 +202,7 @@ export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) 
     if (props.strong_spots && ai.checkFails) return new Response('{}', { status: 529 });
     const days = props.strong_spots ? [] : body.output_config.format.schema.properties.units.items.properties.date.enum, [a, b = a] = days, c = days[2] || b;
     const coached = !!props.units.items.properties.exercises;
-    const plan = props.strong_spots ? check() : { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', strength_summary: 'Kraft für den Rumpf <i>, weit weg von harten Läufen.', units: ai.empty ? [] : [
+    const plan = props.strong_spots ? check() : ai.plan || { summary: 'Ruhige Woche mit Schwerpunkt Schwimmen.', strength_summary: 'Kraft für den Rumpf <i>, weit weg von harten Läufen.', units: ai.empty ? [] : [
       { date: a, sport: 'swim', title: 'Technik <b>', minutes: 45, distance_m: 0, note: 'Saubere Technik.', exercises: [], steps: [
         step('warmup', 'swim', { meters: 300 }), step('main', 'swim', { repeat: 12, meters: 100, zone: 4, rest: 20, text: 'gleichmäßig <i>' }), step('cooldown', 'swim', { meters: 300, zone: 0 })] },
       { date: b, sport: 'run', title: 'Dauerlauf', minutes: 40, distance_m: 0, note: 'Locker.', exercises: [], steps: [step('main', 'run', { seconds: 2400, zone: 2 })] },

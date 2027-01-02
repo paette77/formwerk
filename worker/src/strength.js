@@ -7,7 +7,7 @@ export const EQUIPMENT = ['band', 'kh', 'stange', 'gym'];
 export const WEAK_SPOTS = ['achilles', 'knie', 'huefte', 'ruecken', 'schulter', 'nacken', 'rumpf', 'beinbeuger', 'leiste', 'beweglichkeit', 'balance'];
 export const WEAKNESS = ['', 'schwimmen', 'rad', 'lauf'];
 const ID = /^[a-z][a-z0-9_]{0,39}$/, SLOT = /^[a-z]{1,12}:[A-Z]:[a-z0-9]{1,4}$/, RECENT = 8, KEEP = 400;
-const DEFAULT = { level: null, equipment: [], weak: [], weakness: '', own: [], swaps: {}, weights: {}, tests: {} };
+const DEFAULT = { level: null, equipment: [], days: [], weak: [], weakness: '', own: [], swaps: {}, weights: {}, tests: {} };
 const only = (v, allowed) => allowed.filter(x => list(v, 20).includes(x));
 
 // Ändert nur, was mitkommt. „swaps“, „weights“ und „tests“ werden ergänzt, null entfernt einen Eintrag oder alle.
@@ -15,6 +15,7 @@ export function mergeSetup(old, b, now, today = new Date(now).toISOString().slic
   const out = { ...DEFAULT, ...old };
   if ('level' in b) { if (![1, 2, 3].includes(b.level)) throw new BadRequest('Bitte wähle deine Erfahrung.'); out.level = b.level; }
   if ('equipment' in b) out.equipment = only(b.equipment, EQUIPMENT);
+  if ('days' in b) { const d = list(b.days, 7); out.days = d.length === 7 && d.every(x => ['gym', 'home', 'off'].includes(x)) ? d : []; } // Studio, zu Hause oder kein Krafttraining, ab Montag
   if ('weak' in b) out.weak = only(b.weak, WEAK_SPOTS);
   if ('weakness' in b) out.weakness = WEAKNESS.includes(b.weakness) ? b.weakness : '';
   if ('own' in b) out.own = list(b.own, 3).map(v => (Array.isArray(v) ? only(v, EQUIPMENT) : null)); // Ausrüstung je Einheit, null = wie oben

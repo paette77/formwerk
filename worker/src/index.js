@@ -18,12 +18,12 @@ import { addChecks, formPeriods, formStart, ownZones, withoutWatts } from './ana
 import { cleanImport, overlay } from './imported.js';
 import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
-import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
+import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, PLACE_NAMES, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { blockDates, blockEnd, cleanChange, cleanMix, laterChange, mixOf, planDates, planWeeks, raceInput, recap, unitSports, withChange } from './raceplan.js';
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, AiWait, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.55.0';
+const VERSION = '1.56.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -401,6 +401,8 @@ export class Store {
     'POST /v1/import': (q, b) => this.saveImport(b),
     'GET /v1/strength': async () => json({ logs: allLogs(Object.values(await this.listAll('s:')), await this.listAll('e:')) }),
     'PUT /v1/strength': async (q, b) => {
+      // Die Anzahl pro Woche ist dasselbe wie das Wochenziel und steht nur dort.
+      if ('perWeek' in b) { if (![1, 2, 3].includes(b.perWeek)) throw new BadRequest('Diese Anzahl ist nicht möglich.'); await this.db.put('settings', { ...await this.settings(), strengthGoal: b.perWeek }); }
       await this.db.put('kraft', mergeSetup(await this.db.get('kraft'), b, this.now(), this.today()));
       return json({ ok: true, summary: await this.summary() });
     },
@@ -1081,14 +1083,15 @@ export class Store {
   // Prüft die Übungen der Krafteinheiten. Mit Freitext (Beschwerden, Ergänzungen zum Krafttraining) sieht sie ein zweiter KI-Aufruf durch. Klappt er nicht, fallen die Krafteinheiten weg statt ungeprüft zu bleiben.
   async coach({ units, frame, first, focus, note, ask, plan = false }) {
     const minutes = (ex, extra = []) => coachedMinutes(ex, id => extra.find(e => e.id === id) || frame.find(id)) * 60, notes = [];
-    const power = units.filter(u => u.sport === 'strength'), rest = units.filter(u => u.sport !== 'strength').map(({ ex, ...u }) => u);
+    const all = units.filter(u => u.sport === 'strength'), open = all.filter(u => frame.place(u.date) !== 'off'), power = open.slice(0, frame.count ? Math.max(0, frame.count - first) : undefined), at = (u, i) => (frame.places ? u.date : first + i), rest = units.filter(u => u.sport !== 'strength').map(({ ex, ...u }) => u);
     const back = (l, check = {}) => ({ units: [...rest, ...l.map(({ ex, ...u }) => u)].sort((a, b) => a.date.localeCompare(b.date)), check: { focus, note, notes, ...check } });
-    let ready = power.map((u, i) => { const exercises = fitCoached(u.ex, frame, first + i); return { ...u, exercises, dur: exercises.length ? minutes(exercises) : u.dur }; }).filter(u => u.exercises.length);
+    let ready = power.map((u, i) => { const exercises = fitCoached(u.ex, frame, at(u, i)); return { ...u, exercises, dur: exercises.length ? minutes(exercises) : u.dur }; }).filter(u => u.exercises.length);
+    if (open.length < all.length) notes.push('Eine Krafteinheit lag auf einem Tag ohne Krafttraining und fehlt deshalb im Entwurf.');
     if (ready.length < power.length) notes.push('Eine Krafteinheit hatte keine passenden Übungen und fehlt deshalb im Entwurf.');
     if (!note) return back(ready);
     if (rest.length && !plan) notes.push('Dein Text gilt nur fürs Krafttraining. Hast du Beschwerden, lass beim Schwimmen, Rad und Laufen weg, was wehtut.');
     if (!ready.length) { if (!plan) notes.push('Es ist keine Krafteinheit geplant. Dein Text ging deshalb nicht an die KI.'); return back(ready); }
-    const input = { angaben: note, ...strengthInput(frame, first, focus), einheiten: ready.map((u, i) => ({ nr: i + 1, minuten: u.dur / 60, übungen: u.exercises.map(e => ({ id: e.id, name: e.name, part: e.part, sets: e.sets, reps: e.count || 0, seconds: e.time || 0, rest: e.rest })) })) };
+    const input = { angaben: note, ...strengthInput(frame, first, focus), einheiten: ready.map((u, i) => ({ nr: i + 1, ...(frame.places ? { ort: PLACE_NAMES[frame.place(u.date)] } : {}), minuten: u.dur / 60, übungen: u.exercises.map(e => ({ id: e.id, name: e.name, part: e.part, sets: e.sets, reps: e.count || 0, seconds: e.time || 0, rest: e.rest })) })) };
     let r;
     try { r = await physioCheck({ ...ask, input, ids: input.übungen.map(e => e.id), nrs: ready.map((_, i) => i + 1), fresh: !plan }); } catch (e) {
       if (!(e instanceof AiError)) throw e;
@@ -1101,7 +1104,7 @@ export class Store {
     if (hurt.length) notes.push(`Starke Beschwerden (${spotNames(hurt).join(', ')}): Lass das bitte ärztlich abklären. Übungen, die diese Stelle belasten, sind nicht im Plan.`);
     const { ids, made } = cleanNew(plan ? [] : r.new_exercises, frame, hurt, this.now(), () => crypto.randomUUID()), seen = r.units.filter(isObj);
     ready = ready.map((u, i) => {
-      const answer = seen.find(x => x.nr === i + 1), exercises = fitCoached(list(answer?.exercises, 20).map(e => (isObj(e) ? { ...e, id: ids[e.id] || e.id } : e)), frame, first + i, hurt, made);
+      const answer = seen.find(x => x.nr === i + 1), exercises = fitCoached(list(answer?.exercises, 20).map(e => (isObj(e) ? { ...e, id: ids[e.id] || e.id } : e)), frame, at(u, i), hurt, made);
       return { ...u, exercises, gone: u.exercises.filter(e => !exercises.some(x => x.id === e.id)).map(e => e.name), dur: minutes(exercises, made) };
     });
     const left = ready.filter(u => u.exercises.length);
@@ -1138,9 +1141,10 @@ export class Store {
     };
     const base = { input, own, phase: input.phase, sport, sports };
     if (!focus || !sports.includes('strength')) return base;
-    const frame = strengthFrame({ setup: await this.db.get('kraft'), season: summary.season, profile: summary.profile, custom: await this.custom(), today, monday });
+    const frame = strengthFrame({ setup: await this.db.get('kraft'), goal: (await this.settings()).strengthGoal, season: summary.season, profile: summary.profile, custom: await this.custom(), today, monday });
     const first = week.sums.strength.n + own.filter(p => p.sport === 'strength').length; // so viele Krafteinheiten hat die Woche schon
     input.krafttraining = strengthInput(frame, first, focus);
+    if (frame.places) for (const d of input.zu_planende_tage) d.krafttraining = PLACE_NAMES[frame.place(d.datum)];
     return { ...base, frame, first };
   }
 
