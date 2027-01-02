@@ -1,5 +1,5 @@
 // Formwerk-Server: Anmeldung, Schnittstelle, Speicher und Abruf-Takt.
-import { withPlanTargets, planEnd, BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, raceSport, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, PAST_OLD, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
+import { byTime, withPlanTargets, planEnd, BIKE_KINDS, addDays, diffDays, buildSummary, calendarSpan, calendar, madeByAi, mondayOf, openAi, RACE_TYPES, raceSport, PRIOS, startHours, SPORTS, DEFAULT_SETTINGS, GROUPS, localDate, localToUtc, PAIN, PAST_OLD, SCALES, sportOf, TAU, YESTERDAY } from './model.js';
 import { mergeDay } from './normalize.js';
 import { createClient, fetchOlder, fetchRange, fetchRaw, PATHS } from './garmin.js';
 import { readFile } from './fit.js';
@@ -20,10 +20,10 @@ import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, PLACE_NAMES, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
 import { blockDates, blockEnd, cleanChange, cleanMix, laterChange, mixOf, planDates, planWeeks, raceInput, recap, unitSports, withChange } from './raceplan.js';
-import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
+import { cleanTime, already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, AiWait, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.56.1';
+const VERSION = '1.57.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -160,6 +160,7 @@ function cleanPlan(b, today, until) {
   return {
     date: b.date, sport: b.sport, name: text(b.name, 80), note: text(b.note, 500),
     dur: Math.round(numIn(b.dur, 0, 86400) ?? 0), dist: Math.round(numIn(b.dist, 0, 1_000_000) ?? 0),
+    ...(b.time ? { time: cleanTime(b.time) } : {}), // freiwillig, „17:30“ (seit 1.57)
   };
 }
 const noSwim = time => time && { ...time, days: time.days?.map(d => ({ ...d, swim: false })) };
@@ -881,7 +882,7 @@ export class Store {
       const from = b.library !== undefined ? await this.db.get('u:' + text(b.library, 64)) : null;
       if (b.library !== undefined && !from) throw new BadRequest('Diese Einheit gibt es in der Bibliothek nicht mehr.');
       const built = from ? fromPlan(from) : b.build === true ? cleanUnit(b, this.finder(await this.custom()), await this.zones()) : null;
-      const plan = { ...cleanPlan(from ? { ...from, date: b.date } : b, today, await this.lastPlan()), ...built };
+      const plan = { ...cleanPlan(from ? { ...from, date: b.date, time: b.time } : b, today, await this.lastPlan()), ...built };
       const id = from ? '' : text(b.id, 64);
       const old = id ? await this.db.get('p:' + id) : null;
       if (id && !old) throw new BadRequest('Diese Einheit gibt es nicht mehr.');
@@ -893,6 +894,7 @@ export class Store {
       const keep = old && !built && b.steps !== null && old.sport === plan.sport ? { ...(old.steps && { steps: old.steps }), ...(old.exercises && { exercises: old.exercises }) } : {};
       if (old && madeByAi(old)) keep.fromAi = true; // zählt als eigene Einheit, „KI-Plan entfernen“ findet sie trotzdem
       else if (built || old?.own) keep.own = true; // eigener Ablauf: „KI-Plan entfernen“ lässt sie stehen
+      if (b.time === undefined && old?.time) keep.time = old.time; // ältere Apps kennen die Uhrzeit nicht, leer entfernt sie
       // Original und Grund einer Anpassung bleiben erhalten. Wer eine ausgesetzte Einheit ändert, plant sie damit wieder ein.
       for (const k of ['orig', 'adapt']) if (old?.[k]) keep[k] = old[k];
       await this.db.put('p:' + key, { ...plan, ...keep, id: key, created: old?.created ?? this.now() });
@@ -1562,7 +1564,7 @@ export class Store {
     const a = due('today'), b = due('check');
     if (a.length) {
       const done = new Set(((await this.db.get('a:' + today)) || []).map(x => sportOf(x.type)));
-      const plans = Object.values(await this.listAll('p:')).filter(p => p.date === today && !p.off && !done.has(p.sport)).sort((x, y) => (x.created || 0) - (y.created || 0));
+      const plans = Object.values(await this.listAll('p:')).filter(p => p.date === today && !p.off && !done.has(p.sport)).sort(byTime);
       await tell(a, 'today', todayText(plans, Object.values(await this.listAll('r:')).some(r => r.date === today)));
     }
     if (b.length) await tell(b, 'check', await this.db.get('c:' + today) ? null : CHECK_TEXT);

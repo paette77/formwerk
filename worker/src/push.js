@@ -20,7 +20,7 @@ export function cleanEndpoint(v) {
   if (u?.protocol !== 'https:' || u.port || u.username || !HOSTS.test(u.hostname)) throw new BadRequest('Der Mitteilungsdienst dieses Browsers wird nicht unterstützt.');
   return u.href;
 }
-const cleanTime = v => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new BadRequest('Bitte eine Uhrzeit angeben.'); return v; };
+export const cleanTime = v => { if (typeof v !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new BadRequest('Bitte eine Uhrzeit angeben.'); return v; };
 export async function cleanDevice(b) {
   const topics = Object.fromEntries(TOPICS.map(k => [k, isObj(b.topics) && b.topics[k] === true]));
   if (!Object.values(topics).some(Boolean)) throw new BadRequest('Bitte wähle mindestens eine Mitteilung.');
@@ -43,7 +43,7 @@ const SPORT = { swim: 'Schwimmen', ride: 'Radfahren', run: 'Laufen', multi: 'Kop
 export function todayText(plans, race) {
   if (race) return { title: 'Heute ist Wettkampftag', body: 'Viel Erfolg!', tag: 'today', go: 'cal' };
   if (!plans.length) return null; // an freien Tagen keine Mitteilung
-  const one = p => { const min = Math.round(p.dur / 60), name = p.name || SPORT[p.sport]; return `${name}${min ? `, ${min} Minuten` : ''}`; };
+  const one = p => { const min = Math.round(p.dur / 60), name = p.name || SPORT[p.sport]; return `${p.time ? `${p.time} Uhr: ` : ''}${name}${min ? `, ${min} Minuten` : ''}`; };
   return { title: 'Dein Training heute', body: `${plans.slice(0, 3).map(one).join('\n')}${plans.length > 3 ? `\nund ${plans.length - 3} mehr` : ''}`, tag: 'today', go: 'cal' };
 }
 export const CHECK_TEXT = { title: 'Guten Morgen', body: 'Dein Morgen-Check ist noch offen.', tag: 'check', go: 'home' };

@@ -123,6 +123,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
     - Nach jedem Neuzeichnen bleibt die Stelle gleich (`anchor`, `holdAt`), vor dem ersten eigenen Scrollen zeigt der Kalender auf heute (`home`). Oben wird erst eingefügt, wenn die Seite ruht, sonst springt das iPhone.
 - Baukasten und Bibliothek (seit 1.18):
   - `POST /v1/plan` nimmt Ablauf oder Übungen nur mit `build: true` an, sonst bleibt der gespeicherte Ablauf (so schicken ältere Apps und das Verschieben). `library` plant eine Kopie aus der Bibliothek ein.
+  - `time` an einer geplanten Einheit („17:30“, seit 1.57) ist freiwillig und sortiert nur den Tag (`byTime`). Sie geht nicht an die KI und nicht in die Bibliothek. Fehlt sie in der Anfrage (ältere App), bleibt sie, leer entfernt sie.
   - `own` an einer geplanten Einheit: selbst gebaut oder aus der Bibliothek. „KI-Plan entfernen“ lässt sie stehen. Eine umgebaute KI-Einheit behält `fromAi`.
   - `pct` an einem Schritt: eigener Bereich `[von, bis]` in Prozent, Rad: der FTP (20 bis 250), seit 1.18.1 auch Laufen: vom Schwellentempo, Schwimmen: vom CSS-Tempo (50 bis 150, Anteil des Tempos, nicht der Pace: mehr ist schneller). Die Zone folgt aus der Mitte (`pctZone`), damit alles andere weiter mit Zonen rechnet. Watt und Tempo daraus nur im Server (`zones.base`) und zur Vorschau.
   - Bibliothek unter `u:`, höchstens 300, nur über `GET /v1/library`, nie in `GET /v1/summary` und nur im Arbeitsspeicher der App. Der Grund einer Übung (`why`) kommt nicht hinein, er kann Beschwerden nennen.

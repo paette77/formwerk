@@ -903,6 +903,15 @@ await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rüc
   await go({ action: 'auto', on: true }); const race = (await s.get('/v1/summary')).data.season.races[0]; await s.post('/v1/race', { ...race, date: '2026-05-31' }); at(s, '2026-05-02'); await s.pushCron(); at(s, '2026-05-04'); await s.pushCron(); p = await run(); assert.deepEqual([p.all, p.date, p.until], [11, '2026-05-31', '2026-05-31']);
   eq(p.due, null); at(s, '2026-05-31'); await s.pushCron(); eq(s.storage.map.has('rennplan'), false);
 });
+await test('Geplante Einheit mit Uhrzeit', async () => {
+  const s = setup(), put = b => s.post('/v1/plan', { date: T, sport: 'run', name: 'Lauf', ...b }), today = async () => (await s.get('/v1/summary')).data.calendar.flatMap(w => w.days).find(d => d.date === T).planned;
+  await put({ name: 'ohne' }); await put({ name: 'spät', time: '18:30' }); await put({ name: 'früh', time: '06:15' }); eq((await put({ time: '25:00' })).status, 400); eq((await put({ time: '<b>' })).status, 400);
+  let l = await today(); assert.deepEqual(l.map(p => [p.name, p.time]), [['früh', '06:15'], ['spät', '18:30'], ['ohne', undefined]]);
+  await put({ id: l[0].id, name: 'früh', dur: 600 }); eq((await today())[0].time, '06:15'); await put({ id: l[0].id, name: 'früh', time: '' }); eq((await today()).filter(p => p.time).length, 1);
+  await s.post('/v1/plan', { ...l[1], date: addDays(T, 1) }); eq(s.storage.map.get('p:' + l[1].id).time, '18:30');
+  const r = await s.post('/v1/library', { plan: l[1].id }), u = r.data.items[0]; eq('time' in u, false); await s.post('/v1/plan', { library: u.id, date: T, time: '12:00' }); eq((await today())[0].time, '12:00');
+  const ai = fakeAI(s); await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.post('/v1/ai-draft', { monday: l[1].date && '2026-03-09', hours: 5 }); assert.doesNotMatch(JSON.stringify(ai.calls[0].body.messages), /18:30|12:00/);
+});
 await test('KI: Krafttrainings pro Woche, Studio und zu Hause', async () => {
   const s = setup(), ai = fakeAI(s), mon = T.slice(0, 8) + '16', day = n => addDays(mon, n), put = b => s.call('PUT', '/v1/strength', b), sent = i => JSON.parse(ai.calls.at(i).body.messages[0].content);
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });

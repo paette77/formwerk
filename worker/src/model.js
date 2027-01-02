@@ -593,6 +593,8 @@ export function calendar({ acts = {}, sessions = [], plans = [], ratings = {}, p
   });
 }
 
+// Reihenfolge am Tag: erst nach Uhrzeit, Einheiten ohne Uhrzeit danach in der Reihenfolge, in der sie entstanden sind.
+export const byTime = (a, b) => (a.time || '99').localeCompare(b.time || '99') || (a.created || 0) - (b.created || 0);
 // Geplant gegen trainiert: je Plan höchstens eine Einheit derselben Sportart am selben Tag.
 // Zuerst finden die Paare zusammen, die in Dauer (sonst Distanz) am besten passen. Ohne Angaben im Plan: die längste Einheit.
 // Ein erfüllter Plan hängt an der Einheit, der Rest bleibt als offen oder nicht gemacht stehen.
@@ -617,7 +619,7 @@ function matchPlans(units, plans, date, today, sums) {
     const both = ['ride', 'run'].map(s => units.find(u => u.sport === s && !u.plan));
     if (both.every(Boolean)) { for (const u of both) u.plan = p; done.add(p); }
   }
-  return list.filter(p => !done.has(p)).map(p => ({ ...p, missed: date < today && !p.off }));
+  return list.filter(p => !done.has(p)).sort(byTime).map(p => ({ ...p, missed: date < today && !p.off }));
 }
 
 // Offene Einheiten der KI ab heute. fromAi steht an von Hand geänderten. Ältere geänderte erkennt der Server am genauen Ablauf, den nur die KI anlegt.

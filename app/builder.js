@@ -217,7 +217,7 @@ function sheet() {
   const span = F.allDays(), kinds = Object.entries(F.SPORTS).map(([k, l]) => [k, k === 'multi' ? 'Koppeltraining' : l]);
   F.openSheet(B.mode === 'lib' ? (B.id ? 'Einheit ändern' : 'Neue Einheit') : !B.id ? 'Einheit planen' : B.sport === 'strength' ? 'Übungen zusammenstellen' : 'Ablauf zusammenstellen', `<form id="build" class="stack"><div class="bhead stack">
     <fieldset><legend>Sportart</legend><div class="chips">${kinds.map(([k, l]) => `<label class="chip"><input type="radio" name="bsport" value="${k}" ${k === B.sport ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
-    ${B.mode === 'plan' ? `<label class="field">Tag<input name="date" type="date" value="${esc(B.date)}" min="${span[0]?.date}" max="${F.lastDay()}" required></label>` : ''}
+    ${B.mode === 'plan' ? `<div class="pair"><label class="field">Tag<input name="date" type="date" value="${esc(B.date)}" min="${span[0]?.date}" max="${F.lastDay()}" required></label><label class="field">Uhrzeit (freiwillig)<input name="time" type="time" value="${esc(B.time || '')}"></label></div>` : ''}
     <label class="field">Titel${B.mode === 'plan' ? ' (freiwillig)' : ''}<input name="name" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Schwelle 5 × 4" value="${esc(B.name)}"></label>
     </div><section id="bwork" class="stack" hidden><div id="bpal" class="bpal" role="group" aria-label="Block hinzufügen"></div><div id="bchart"></div></section>
     <p id="bsum" class="bsum" aria-live="polite"></p><div id="bsteps" class="stack"></div><div class="bside stack">
@@ -285,7 +285,7 @@ async function saveBuild(f, btn) {
     ...(B.id ? { id: B.id } : {}), sport: B.sport, name, note: f.note.value, dur: t.dur !== null && !(t.about && min) ? t.dur : min * 60, dist: t.dist ?? (F.$('#bdist').hidden ? 0 : dist),
     ...(strength ? { exercises: done.map(x => x.exercise) } : { steps: done.map(x => x.step) }),
   };
-  const work = B.mode === 'lib' ? async () => { await write(body); F.toast('Gespeichert'); } : () => F.savePlan({ ...body, date: f.date.value, build: true });
+  const work = B.mode === 'lib' ? async () => { await write(body); F.toast('Gespeichert'); } : () => F.savePlan({ ...body, date: f.date.value, time: f.time.value, build: true });
   if (await F.submit(btn, err, work)) F.closeSheet();
 }
 
@@ -311,7 +311,7 @@ const find = id => items?.find(u => u.id === id);
 function openUnit(u) {
   const today = F.isoToday();
   F.openSheet(esc(u.name), `<div class="stack"><p class="soft">${F.sportName(u)}${F.info(u.sport, u) ? ` · ${F.info(u.sport, u)}` : ''}${u.ai ? ' · Von der KI' : ''}</p>${u.note ? `<p>${esc(u.note)}</p>` : ''}${F.hasDetail(u) ? F.detail(u) : ''}
-    <form id="libplan" class="box stack" data-id="${esc(u.id)}"><label class="field">Tag<input name="date" type="date" value="${today}" min="${today}" max="${F.lastDay()}" required></label>${F.ERR}<button class="btn main">In den Kalender</button></form>
+    <form id="libplan" class="box stack" data-id="${esc(u.id)}"><div class="pair"><label class="field">Tag<input name="date" type="date" value="${today}" min="${today}" max="${F.lastDay()}" required></label><label class="field">Uhrzeit (freiwillig)<input name="time" type="time" value=""></label></div>${F.ERR}<button class="btn main">In den Kalender</button></form>
     <div class="pair"><button class="btn" data-b="change" data-id="${esc(u.id)}">Ändern</button><button class="btn" data-b="copy" data-id="${esc(u.id)}">Kopieren</button></div>
     <button class="btn t-red" data-b="remove" data-id="${esc(u.id)}">Aus der Bibliothek löschen</button></div>`);
 }
@@ -331,7 +331,7 @@ const act = {
   // Aus dem Fenster „Einheit planen“: Was dort schon steht, kommt mit.
   fromplan: () => {
     const f = F.$('#plan'), old = f.dataset.id ? F.findPlan(f.dataset.id) : null, sport = f.sport.value, min = F.decimal(f.min.value), dist = F.decimal(f.dist.value) * (sport === 'swim' ? 1 : 1000);
-    build({ id: f.dataset.id, date: f.date.value, sport, name: f.elements.name.value, note: f.note.value, dur: min > 0 ? min * 60 : 0, dist: dist > 0 ? dist : 0, ...(old?.sport === sport ? { steps: old.steps, exercises: old.exercises } : {}) }, 'plan');
+    build({ id: f.dataset.id, date: f.date.value, time: f.time.value, sport, name: f.elements.name.value, note: f.note.value, dur: min > 0 ? min * 60 : 0, dist: dist > 0 ? dist : 0, ...(old?.sport === sport ? { steps: old.steps, exercises: old.exercises } : {}) }, 'plan');
   },
   keep: b => F.submit(b, null, async () => { await write({ plan: b.dataset.id }); F.toast('In der Bibliothek gespeichert'); }),
   new: () => build({ sport: filter || 'ride' }, 'lib'), again: () => { problem = ''; F.render(); refresh(); },
@@ -349,7 +349,7 @@ function shift(i, d) {
 export function init(tools) {
   F = tools;
   F.forms.build = saveBuild;
-  F.forms.libplan = async (f, btn) => { const date = f.date.value; if (await F.submit(btn, F.$('#sheet .error'), () => F.savePlan({ library: f.dataset.id, date }, 'Eingeplant'))) F.closeSheet(); };
+  F.forms.libplan = async (f, btn) => { const date = f.date.value, time = f.time.value; if (await F.submit(btn, F.$('#sheet .error'), () => F.savePlan({ library: f.dataset.id, date, time }, 'Eingeplant'))) F.closeSheet(); };
   document.addEventListener('click', e => { const b = e.target.closest('[data-b]'); if (b && !b.disabled) act[b.dataset.b]?.(b); });
   document.addEventListener('input', e => { const t = e.target; if (!t.closest('#build')) return; if (t.dataset.f) edit(t); else if (t.name === 'bsport') { touched(); setSport(t.value); } else touched(); });
   // Merkt sich, welche Blöcke offen sind. „toggle“ steigt nicht auf, deshalb schon beim Absteigen abfangen.
