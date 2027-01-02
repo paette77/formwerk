@@ -5,7 +5,7 @@ import { createClient, fetchOlder, fetchRange, fetchRaw, PATHS } from './garmin.
 import { readFile } from './fit.js';
 import { curves, DEFAULT_PRIVACY, drift, fromRoute, fromStream, intervals, mergePrivacy, peaks, planned, pulseSeconds, showLaps, showPrivacy, stats, STEP, toLaps, toRoute, toSplits, toStream, unitLoad, zoneTimes } from './detail.js';
 import { paceSeconds, swimView, toPool } from './swim.js';
-import { Accounts } from './accounts.js';
+import { Accounts, operator } from './accounts.js';
 import { newToken, readLogin, setCookie, sign } from './auth.js';
 import { page } from './page.js';
 import { BadRequest, isObj, list, numIn, optional, text } from './input.js';
@@ -23,7 +23,7 @@ import { blockDates, blockEnd, cleanChange, cleanMix, laterChange, mixOf, planDa
 import { cleanTime, already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
 import { AI_SPORTS, AiError, AIMS, AiWait, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.57.0';
+const VERSION = '1.58.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -36,6 +36,9 @@ const DETAIL = 5, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr g
 const isRead = (file, type) => file?.v >= (sportOf(type) === 'swim' ? DETAIL : 4); // Stand 5 liest nur beim Schwimmen mehr
 const holdsUp = e => ['key', 'rate'].includes(e.kind) || (e.kind === 'other' && (!e.status || e.status >= 500)); // liegt an Garmin, nicht an der Datei
 const AI_PER_DAY = 10; // Kostenbremse
+const PLUS_WEEKS = 4, PLUS_USD = 3; // Plus: einzelne KI-Wochen im Monat, dazu als Notbremse höchstens so viele US-Dollar je Konto
+const CONSENT = 1; // erhöhen, wenn Eingeladene dem Datenschutzhinweis neu zustimmen müssen
+const NO_CONSENT = ['GET /v1/ping', 'POST /v1/logout', 'POST /v1/logout-all', 'GET /v1/account', 'POST /v1/account', 'POST /v1/consent', 'GET /v1/export', 'POST /v1/delete-all']; // geht auch ohne Einwilligung
 const PLAN_TRIES = 3, PLAN_WAIT = 2 * MIN, BATCH_WAIT = 5 * MIN; // KI-Plan bis zum Rennen: Versuche je Woche und Pause dazwischen
 const DAY = 1440 * MIN;
 const PUSH_CRON = '*/5 * * * *'; // genau wie in wrangler.jsonc
@@ -63,13 +66,26 @@ async function accounts(env, path, body = {}) {
 async function api(request, env, url) {
   if (!env.APP_PASSWORD) return fail(503, 'setup', 'Auf dem Server fehlt das Passwort (APP_PASSWORD).');
   const at = `${request.method} ${url.pathname}`;
-  if (at === 'GET /v1/login-options') return json(env.KONTEN ? (await accounts(env, '/options')).data : { mail: false });
+  if (at === 'GET /v1/login-options') return json(env.KONTEN ? (await accounts(env, '/options')).data : { mail: false, operator: null });
   if (at === 'POST /v1/login' || at === 'POST /v1/login-code') return signIn(request, env, url, at === 'POST /v1/login-code');
+  if (at === 'POST /v1/invite-open' || at === 'POST /v1/invite-accept') return join(request, env, url, at === 'POST /v1/invite-accept');
   // Das App-Passwort öffnet nur den Speicher des Besitzers.
   const login = request.headers.get('Authorization') ? null : readLogin(request);
   if (!login?.id) return storeOf(env).fetch(request);
   let store; try { store = storeById(env, login.id); } catch { await new Promise(r => setTimeout(r, 800)); return fail(401, 'auth', 'Bitte melde dich an.'); }
   return store.fetch(request);
+}
+// Einladung ansehen oder annehmen. Erst mit der Einwilligung entsteht das Konto mit eigenem Speicher.
+async function join(request, env, url, accept) {
+  if (request.headers.get('Origin') !== url.origin) return fail(403, 'origin', 'Das geht nur in der App selbst.');
+  if (!env.KONTEN) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
+  let b = {}; try { b = JSON.parse((await request.text()).slice(0, 2000)); } catch { /* bleibt leer */ }
+  if (!isObj(b)) b = {};
+  const ask = { token: text(b.token, 64), ip: request.headers.get('CF-Connecting-IP') || '' };
+  if (!accept) { const r = await accounts(env, '/invite-open', ask); return json(r.data, r.status); }
+  if (b.data !== true || b.adult !== true) return fail(400, 'invalid', 'Ohne deine Einwilligung und die Angabe, dass du mindestens 18 bist, geht es nicht.');
+  const id = spaces(env).newUniqueId().toString(), r = await accounts(env, '/invite-accept', { ...ask, id, password: b.password });
+  return r.ok ? storeById(env, id).fetch(new Request('https://intern/session', { method: 'POST', body: JSON.stringify({ plus: r.data.plus, ai: b.ai === true }) })) : json(r.data, r.status);
 }
 async function signIn(request, env, url, code) {
   if (request.headers.get('Origin') !== url.origin) return fail(403, 'origin', 'Anmelden geht nur in der App selbst.');
@@ -235,7 +251,15 @@ export class Store {
   get owner() { return this.isOwner ??= this.id === spaces(this.env).idFromName('formwerk').toString(); }
   // Die Schlüssel gehören dem Besitzer: Andere Konten bekommen nie seine Garmin-Daten und verbrauchen nie sein KI-Guthaben.
   get garminKey() { return this.owner ? this.env.GARMIN_API_KEY : undefined; }
-  get aiKey() { return this.owner ? this.env.ANTHROPIC_API_KEY : undefined; }
+  // KI bei anderen nur mit Plus und eigener Zustimmung. „zugang“: Plus und Einwilligungen mit Tag, wird vor jeder Anfrage und jedem Wecker geladen.
+  get aiKey() { return this.owner || (this.agreed && this.member.plus && this.member.ai) ? this.env.ANTHROPIC_API_KEY : undefined; }
+  get agreed() { return this.owner || this.member?.data?.v === CONSENT; }
+  async ready() { if (!this.owner && !this.member) this.member = (await this.db.get('zugang')) || { plus: !!(await this.accountInfo())?.plus, data: null, ai: null }; }
+  async setMember(more) { this.member = { ...this.member, ...more }; await this.db.put('zugang', this.member); if (!this.aiKey) await this.stopPlanning(); }
+  async stopPlanning() {
+    const r = await this.db.get('rennplan'); if (!r) return;
+    await this.db.put('rennplan', { ...r, auto: false, ...(r.state === 'run' ? { state: 'stop', next: null, message: 'Die KI darf gerade nicht für dich planen.' } : {}) });
+  }
 
   // Höchstens 100 Schlüssel je Aufruf.
   // to: erster Schlüssel, der nicht mehr dazugehört.
@@ -262,9 +286,11 @@ export class Store {
   async fetch(request) {
     const url = new URL(request.url);
     try {
+      await this.ready();
+      if (url.pathname === '/plus') { await this.setMember({ plus: (await request.json()).plus === true }); return json({ ok: true }); } // nur vom Speicher des Besitzers
       if (url.pathname === '/cron') { await this.refresh('cron'); await this.filesSoon(); return json({ ok: true }); }
       if (url.pathname === '/cron-push') { await Promise.all([this.pushDue(), this.planDue().catch(e => console.error(e?.stack))]); return json({ ok: true }); }
-      if (url.pathname === '/session') return await this.session(); // nur vom Worker, nachdem die Kontenliste zugestimmt hat
+      if (url.pathname === '/session') { const b = JSON.parse(await request.text() || 'null'), at = this.now(); if (b && !this.owner) await this.setMember({ plus: b.plus, data: { at, v: CONSENT }, ai: b.ai ? { at } : null }); return await this.session(); } // nur vom Worker, nachdem die Kontenliste zugestimmt hat
       if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request);
       const access = await this.access(request, url);
       if (access.denied) return access.denied;
@@ -281,6 +307,7 @@ export class Store {
     try {
       const handler = this.routes[`${request.method} ${url.pathname}`];
       if (!handler) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
+      if (!this.agreed && !NO_CONSENT.includes(`${request.method} ${url.pathname}`)) return fail(403, 'consent', 'Dafür braucht die App zuerst deine Einwilligung.');
       let body = {};
       if (request.method !== 'GET') {
         const raw = await request.text();
@@ -288,7 +315,7 @@ export class Store {
         try { body = raw ? JSON.parse(raw) : {}; } catch { throw new BadRequest('Die Daten sind nicht lesbar.'); }
         if (!isObj(body)) throw new BadRequest('Die Daten sind nicht lesbar.');
       }
-      return await handler.call(this, url.searchParams, body, loginKey);
+      return await handler.call(this, url.searchParams, body, loginKey, url.origin);
     } catch (e) {
       if (e instanceof BadRequest) return fail(400, 'invalid', e.message);
       console.error(e?.stack); // nur der Programmfehler, keine Werte
@@ -371,12 +398,36 @@ export class Store {
     }
     return json(r.data, r.status);
   }
+  // Einwilligungen eines eingeladenen Kontos. Die zum Speichern endet nur mit dem Konto selbst.
+  async consent(b) {
+    if (this.owner) throw new BadRequest('Das gilt nur für eingeladene Konten.');
+    const at = this.now(), more = {};
+    if (b.data === true) { if (b.adult !== true) throw new BadRequest('Die App ist erst ab 18 Jahren.'); more.data = { at, v: CONSENT }; }
+    if (typeof b.ai === 'boolean') more.ai = b.ai ? { at } : null;
+    await this.setMember(more);
+    return json({ ok: true, consent: this.memberView() });
+  }
+  memberView() { const { plus, data, ai } = this.member; return { plus, data: data?.at || null, ai: ai?.at || null }; }
+  // Eingeladene verwalten, nur für den Besitzer. Er sieht Adressen und Plus, nie Trainings- oder Gesundheitsdaten.
+  async invites(b, origin) {
+    if (!this.owner || !this.env.KONTEN) return fail(404, 'notfound', 'Diese Adresse gibt es nicht.');
+    const path = { add: '/invite', drop: '/invite-drop', plus: '/plus', limit: '/limit' }[b.action];
+    if (b.action && !path) throw new BadRequest('Das geht nicht.');
+    if (path) {
+      const r = await accounts(this.env, path, { mail: b.mail, plus: b.plus, usd: b.usd, origin }); if (!r.ok) return json(r.data, r.status);
+      if (b.action === 'plus') await storeById(this.env, r.data.id).fetch(new Request('https://intern/plus', { method: 'POST', body: JSON.stringify({ plus: r.data.plus }) }));
+    }
+    return json((await accounts(this.env, '/invites', { month: this.today().slice(0, 7) })).data);
+  }
   loggedOut() { const res = json({ ok: true }); res.headers.append('Set-Cookie', setCookie('', 0)); return res; }
 
   routes = {
     'POST /v1/logout': async (q, b, key) => { if (key) { await this.db.delete(key); await this.dropDevices(d => d.login === key); } return this.loggedOut(); },
     'POST /v1/logout-all': async () => { await this.deleteKeys(Object.keys(await this.listAll('l:')).map(k => 'l:' + k)); await this.dropDevices(() => true); return this.loggedOut(); },
-    'GET /v1/account': async () => json({ owner: this.owner, ...await this.accountInfo() }),
+    'GET /v1/account': async () => json({ owner: this.owner, ...await this.accountInfo(), ...(this.owner ? {} : { consent: this.memberView() }) }),
+    'POST /v1/consent': (q, b) => this.consent(b),
+    'GET /v1/invites': (q, b, key, origin) => this.invites({}, origin),
+    'POST /v1/invites': (q, b, key, origin) => this.invites(b, origin),
     'POST /v1/account': (q, b, key) => this.account(b, key),
     'GET /v1/ping': async () => {
       const m = await this.meta();
@@ -604,6 +655,7 @@ export class Store {
     else if (older?.state === 'run') await this.db.setAlarm(Math.max(this.now() + 1000, older.next));
   }
   async alarm() {
+    await this.ready();
     const epoch = this.epoch; let older = null, files = null, plan = null;
     // Der KI-Plan bis zum Rennen hat Vorrang: je Wecker eine Woche und sonst nichts, damit die Grenze für Anfragen nach außen reicht.
     const r = await this.db.get('rennplan');
@@ -678,7 +730,7 @@ export class Store {
     return {
       now: this.now(), state: r?.state || 'none', at, goal: r?.goal || null, next: r?.next || null, error: r?.error || null, gaps: r?.gaps || 0,
       pct: r ? Math.round(100 * diffDays(begin, r.at) / Math.max(1, diffDays(begin, r.goal))) : 0,
-      options: at && !meta.paused ? Array.from({ length: OLDER_YEARS }, (_, i) => `${today.slice(0, 4) - 1 - i}-01-01`).filter(g => g < at) : [],
+      options: at && this.garminKey && !meta.paused ? Array.from({ length: OLDER_YEARS }, (_, i) => `${today.slice(0, 4) - 1 - i}-01-01`).filter(g => g < at) : [],
     };
   }
   async setOlder(b) {
@@ -773,7 +825,7 @@ export class Store {
       status: {
         now, tz: this.tz, version: VERSION, region: this.region, garminKey: !!this.garminKey, aiKey: !!this.aiKey, paused: !!meta.paused,
         ownApp: true, owner: this.owner, accounts: !!this.env.KONTEN, logins: (await this.logins()).length, push: (await this.db.list({ prefix: 'q:', limit: MAX_DEVICES })).size, // die App gibt es auch unter der Server-Adresse
-        ai: await this.aiCost(), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), racePlan: await this.racePlanState(), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
+        ai: await this.aiCost(), operator: operator(this.env), ...(this.owner ? {} : { member: { ...this.memberView(), weeks: await this.weeksLeft(), of: PLUS_WEEKS } }), draft: await this.draft().then(d => d && { state: d.state, monday: d.monday }), racePlan: await this.racePlanState(), aiPlan: { n: mine.length, from: mine[0]?.date || null, to: mine.at(-1)?.date || null },
         files: { all: files.all, done: files.done, open: files.open.length, error: puls?.error || null }, // Originaldateien
         privacy: showPrivacy(privat), planTo: planEnd(today),
         lastOk: meta.lastOk || null, lastTry: meta.lastTry || null, error: meta.error || null,
@@ -1030,11 +1082,28 @@ export class Store {
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter(d => d >= today);
   }
 
+  // Darf die KI jetzt rechnen? null oder die Antwort mit dem Grund. single: eine einzelne Woche.
+  async aiBlock(single = false) {
+    const { usd } = await this.aiCost();
+    if (this.owner) {
+      const { aiBudget } = await this.settings();
+      if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+      return aiBudget !== null && usd >= aiBudget ? fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern und dann weiterplanen.') : null;
+    }
+    if (!this.member.plus) return fail(409, 'noplus', 'Der KI-Coach gehört zu Plus. Dein Konto hat kein Plus.');
+    if (!this.member.ai) return fail(409, 'noaiconsent', 'Dafür braucht die App zuerst deine Zustimmung zur KI.');
+    if (!this.aiKey) return fail(409, 'noaikey', 'Der KI-Coach ist gerade nicht verfügbar.');
+    if (single && await this.weeksLeft() < 1) return fail(429, 'aiweeks', `Deine ${PLUS_WEEKS} einzelnen Wochen für diesen Monat sind aufgebraucht. Ab dem 1. geht es weiter.`);
+    if (usd >= PLUS_USD) return fail(429, 'aibudget', 'Dein KI-Umfang für diesen Monat ist aufgebraucht. Ab dem 1. geht es weiter.');
+    return (await accounts(this.env, '/budget', { month: this.today().slice(0, 7) })).data.reached ? fail(429, 'aiall', 'Der KI-Coach macht für alle Pause bis zum nächsten Monat.') : null;
+  }
+  async weeksLeft() { const w = await this.db.get('kiwochen'); return Math.max(0, PLUS_WEEKS - (w?.month === this.today().slice(0, 7) ? w.n : 0)); }
+
   // Erzeugt nur einen Entwurf. In den Kalender kommt er erst beim Übernehmen.
   // Mit async: true antwortet der Server sofort und rechnet weiter; die App holt das Ergebnis mit GET /v1/ai-draft ab.
   // So geht nichts verloren, wenn das Handy inzwischen gesperrt wird.
   async aiDraft(b) {
-    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return this.aiBlock();
     const dates = await this.planDays(b.monday), today = this.today();
     const hours = numIn(b.hours, 0.5, 40);
     if (hours === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.');
@@ -1042,8 +1111,7 @@ export class Store {
     const old = await this.db.get('goal'), goal = old && STYLES.includes(b.style) ? { ...old, style: b.style } : old, focus = cleanFocus(b.focus), note = focus ? text(b.note, 500) : ''; // focus null: ältere App, dann wählt die App die Übungen
     if (!goal) throw new BadRequest('Trag zuerst dein Ziel ein.');
     if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
-    const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
-    if (aiBudget !== null && usd >= aiBudget) return fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern.');
+    const block = await this.aiBlock(true); if (block) return block;
     const used = await this.db.get('ki');
     const n = used?.date === today ? used.n : 0;
     if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
@@ -1062,7 +1130,9 @@ export class Store {
     const put = async d => { if (epoch === this.epoch) await this.db.put('entwurf', d); return d; };
     await this.db.put({ ki: used, entwurf: { state: 'running', monday, hours, at } });
     try {
-      return await put({ state: 'ready', monday, hours, at, style: goal.style || '', ...await this.draftWeek({ monday, hours, dates, goal, focus, note, epoch }) });
+      const week = await this.draftWeek({ monday, hours, dates, goal, focus, note, epoch });
+      if (!this.owner && epoch === this.epoch) await this.db.put('kiwochen', { month: this.today().slice(0, 7), n: PLUS_WEEKS - await this.weeksLeft() + 1 }); // nur was geklappt hat, zählt
+      return await put({ state: 'ready', monday, hours, at, style: goal.style || '', ...week });
     } catch (e) {
       if (!(e instanceof AiError)) { await put({ state: 'error', monday, hours, at, message: 'Auf dem Server ist etwas schiefgegangen.' }); throw e; }
       console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
@@ -1073,7 +1143,7 @@ export class Store {
   // Eine Woche von der KI, geprüft. plan: Lage im Plan bis zum Rennen (seit 1.35), sonst null.
   async draftWeek({ monday, hours, dates, goal, focus, note, epoch, plan = null, later = null }) {
     const { input, own, phase, frame, first, sport, sports } = await this.aiInput({ monday, hours, dates, goal, focus, plan });
-    const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null), ask = { apiKey: this.aiKey, fetch: this.http, onCost, ...(later && { later }) };
+    const onCost = async usd => { if (!this.owner && usd > 0) await accounts(this.env, '/cost', { month: this.today().slice(0, 7), usd }).catch(e => console.error(e?.stack)); if (epoch === this.epoch) await this.addCost(usd); }, ask = { apiKey: this.aiKey, fetch: this.http, onCost, ...(later && { later }) };
     const draft = await weekDraft({ ...ask, input, dates, ids: frame && frame.all.map(e => e.id), sport, plan: !!plan, sports });
     let units = this.cleanUnits(list(draft.units, 20).map(u => (isObj(u) ? { ...u, exercises: undefined, ex: u.exercises } : u)), dates, null, true).filter(u => sports.includes(u.sport)), check = {};
     units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
@@ -1280,9 +1350,7 @@ export class Store {
     // Niemand wartet darauf: nachts nicht weiter, damit auch keine Mitteilung kommt.
     const clock = localMinutes(this.now(), this.tz);
     if (r.later && (clock < 7 * 60 || clock >= 21 * 60)) return this.racePlanSave(r.id, { next: this.now() + 30 * MIN });
-    if (!this.aiKey) return stop('Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
-    const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
-    if (aiBudget !== null && usd >= aiBudget) return stop('Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern und dann weiterplanen.');
+    const block = await this.aiBlock(); if (block) return stop((await block.json()).message);
     // Die Stunden folgen immer der Phase. Weniger werden sie nur durch eine Angabe des Nutzers.
     const target = (await this.summary(null, race.date)).season.weeks.find(w => w.monday === monday)?.target, plain = Math.max(0.5, Math.min(40, (target || 0) / 3600));
     const { hours, dates, back } = withChange(r.change, { monday, hours: plain, dates: all });
@@ -1332,7 +1400,7 @@ export class Store {
   // Der Nutzer meldet: krank oder Pause, freie Tage, weniger Zeit, Beschwerden. Betroffene Wochen im Kalender entstehen neu, der nächste Block rechnet es mit ein.
   async racePlanChange(r, b) {
     if (r.state !== 'on') throw new BadRequest('Übernimm oder verwirf zuerst den offenen Vorschlag.');
-    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return this.aiBlock();
     if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     const today = this.today(), note = text(b.note, 500), change = cleanChange(b, today, r.change);
     if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
@@ -1368,7 +1436,7 @@ export class Store {
     await this.racePlanBack({ ...r, weeks: u.redo ? r.weeks : r.weeks.map(w => (u.weeks.includes(w.monday) ? { ...w, in: false } : w)), ...(u.redo ? { redo: u.weeks } : {}) });
   }
   async racePlanStart(b) {
-    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (!this.aiKey) return this.aiBlock();
     const today = this.today(), races = Object.values(await this.listAll('r:')), old = races.find(r => r.id === text(b.race, 64));
     if (!old || old.date <= today) throw new BadRequest('Bitte wähle ein Rennen, das noch kommt.');
     const goal = await this.db.get('goal');
@@ -1382,8 +1450,7 @@ export class Store {
     const style = STYLES.includes(b.style) ? b.style : goal.style || '';
     const from = b.start === 'next' ? addDays(mondayOf(today), 7) : mondayOf(today), weeks = planWeeks(from, race.date);
     if (!weeks.length) throw new BadRequest('Bis zu diesem Rennen ist keine ganze Woche mehr. Beginne mit dieser Woche.');
-    const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
-    if (aiBudget !== null && usd >= aiBudget) return fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern.');
+    const block = await this.aiBlock(); if (block) return block;
     const rp = await this.db.get('rennplan');
     if (this.job || (rp?.state === 'run' && !rp.later)) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     await this.dropRacePlan();
@@ -1581,6 +1648,7 @@ export class Store {
       days: await values('d:'), activities, sessions: await values('s:'), plans: await values('p:'), library: await values('u:'), races: await values('r:'), weekTargets: await values('v:'), checkins: await values('c:'), ratings: await values('e:'), bikes: (await this.db.get('raeder')) || [], bikeChoices: await values('b:'), bikefits: await values('f:'), bikefit: (await this.db.get('bikefit')) || null, files: await values('h:'), streams: await values('t:'), routes: await values('g:'), privacy: (await this.db.get('privat')) || null, weights: await values('w:'), importedDays: await values('m:'), importedActivities: (await values('n:')).flat(),
       strength: (await this.db.get('kraft')) || null, exercises: await this.custom(), settings: await this.settings(), goal: (await this.db.get('goal')) || null, profile: (await this.db.get('profile')) || null, aiRequests: (await this.db.get('ki')) || null, aiDraft: (await this.db.get('entwurf')) || null, racePlan: (await this.db.get('rennplan')) || null, racePlanWeeks: await values('j:'), weekNotes: (await this.db.get('wochentexte')) || {}, aiCosts: (await this.db.get('kikosten')) || null, heartRate: (await this.db.get('hr')) || null, olderLoad: (await this.db.get('aelter')) || null, status: { lastOk, paused },
       pushDevices: (await values('q:')).map(({ endpoint, topics, times, created, sent }) => ({ service: new URL(endpoint).hostname, topics, times, created, sent })), // Adresse und Schlüssel sind Zugänge, sie fehlen bewusst
+      ...(this.owner ? {} : { consent: this.memberView(), aiWeeks: (await this.db.get('kiwochen')) || null }),
       account: await this.accountInfo(), // ob es ein Passwort gibt, nie das Passwort oder seine Prüfsumme
       logins: (await this.logins()).map(([, l]) => l), // ohne Prüfsummen: Das sind Zugänge
     });
@@ -1589,7 +1657,7 @@ export class Store {
     if (b.confirm !== 'ALLES LÖSCHEN') throw new BadRequest('Die Bestätigung fehlt.');
     // Zuerst E-Mail-Adresse und Passwort. Klappt das nicht, bleibt alles, wie es war, und die App meldet den Fehler.
     if (this.env.KONTEN && !(await accounts(this.env, '/remove', { id: this.id })).ok) return fail(500, 'server', 'Das Löschen hat nicht geklappt. Bitte noch einmal versuchen.');
-    this.epoch++;
+    this.epoch++; this.member = null;
     await this.db.deleteAlarm();
     await this.db.deleteAll();
     if (!this.owner) return this.loggedOut(); // das Konto gibt es nicht mehr

@@ -27,6 +27,7 @@ Persönliche Erholungs-App mit Garmin-Daten, Schwerpunkt Krafttraining. Der Nutz
   - `src/index.js` Anmeldung, Schnittstelle, Speicher, Abruf-Takt · `src/page.js` Testseite unter `/test`
 - `app/`: PWA in reinem HTML/CSS/JavaScript, ohne Build-Schritt. Der Server liefert sie unter `/` selbst aus (`assets` in `wrangler.jsonc`, Kopfzeilen in `app/_headers`). `docs/` ist eine genaue Kopie davon für die bisherige Adresse bei GitHub Pages.
 - `app/account.js` (seit 1.52): Seite „Konto und Anmeldung“ unter „Mehr“, lädt erst beim ersten Öffnen.
+- `app/join.js` (seit 1.58): Einladung annehmen, Einwilligungen, KI-Coach für Eingeladene, Seite „Einladungen“ des Besitzers.
 - `app/builder.js`: Baukasten für eigene Einheiten und Bibliothek (Kalender, Ansicht „Bibliothek“), lädt wie `app/kraft/` im Hintergrund.
 - `app/areas.js` (seit 1.27): Seite „Trainingsbereiche“ unter „Mehr“, Vorlagen und Fenster zum Anlegen, lädt im Hintergrund.
 - `app/tpimport.js` (seit 1.31): Übernahme aus TrainingPeaks, lädt erst beim ersten Öffnen.
@@ -91,12 +92,17 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - `extra`: Bereich, der sich mit anderen überschneidet (Kraftausdauer, FatMax). Wählbar in Einheiten, zählt aber nie Zeit; Stufe aus seiner Mitte. Wo gezählt wird, immer `countRows` nehmen. Dort entscheidet allein der Beginn.
   - `perf.hrRest` (Ruhepuls fürs Profil) dient nur diesen Bereichen, nie der Erholung oder TRIMP, und geht nie an die KI.
 - „Mehr“ (seit 1.27, vom Nutzer nach dem Vorbild der Pushing-Limits-App gewünscht): oben FTP, Laufschwelle und CSS, Suche, dann Gruppen mit einer Zeile je Einstellung, „Abmelden“ ganz unten. Neues kommt als Zeile in `moreList`, längere Inhalte als Unterseite in `MORE`. Die Suche blendet nur aus (`data-find`).
-- Konten (seit 1.52, Stufe 1 von 6). Plan: 1 Konten und Trennung, 2 Einladung, Einwilligung und Löschen, 3 Trainingsdateien hochladen, 4 Trainer: Freigaben und Ansehen, 5 Trainer: Planen und Kommentare, 6 Garmin-Starter. Jede Stufe geht erst nach einem Ja des Nutzers live.
+- Konten (seit 1.52, Stufen 1 und 2 von 6 gebaut). Plan: 1 Konten und Trennung, 2 Einladung, Einwilligung und Löschen, 3 Trainingsdateien hochladen, 4 Trainer: Freigaben und Ansehen, 5 Trainer: Planen und Kommentare, 6 Garmin-Starter. Jede Stufe geht erst nach einem Ja des Nutzers live.
   - Je Konto ein eigener `Store` mit zufälliger Kennung (`newUniqueId`). Der Speicher `formwerk` gehört dem Besitzer und zieht nie um. Wer Besitzer ist, steht nur in der Kennung (`owner` in `index.js`), nie in einer Anfrage.
   - Garmin- und KI-Schlüssel nur über `this.garminKey` und `this.aiKey` lesen, nie direkt aus `env`: Sonst bekäme ein fremdes Konto Daten oder Guthaben des Besitzers. `APP_PASSWORD` öffnet nur den Speicher des Besitzers.
   - Anmelden mit E-Mail-Adresse und Passwort oder mit Code, der Nutzer entscheidet (von ihm so gewünscht). Antworten verraten nie, ob es ein Konto gibt. Adressen nie protokollieren. Änderungen am Konto brauchen Passwort oder Code.
   - Der Code per E-Mail erscheint erst, wenn `EMAIL` (Cloudflare Email Sending) und `MAIL_FROM` eingerichtet sind. Dafür muss die Domain bei Cloudflare liegen.
-  - Fremde Konten kann noch niemand anlegen: `/create` ist von außen nicht erreichbar. Vor Stufe 2 stimmt der Datenschutzhinweis nur für eine Person („Verantwortlich: Du selbst“).
+  - Einladung (seit 1.58, Stufe 2): nur der Besitzer (`POST /v1/invites`, prüft `owner`), nur mit Domain/E-Mail-Versand und `BETREIBER_NAME`, `BETREIBER_ANSCHRIFT`, `BETREIBER_MAIL` (Secrets im Dashboard, nie im Repository). Link gilt sieben Tage und einmal, gespeichert ist nur die Prüfsumme („i:“). Der Schlüssel steht hinter `#`, geht also nie an den Server-Aufruf, und verschwindet sofort aus der Adresszeile. Oberfläche in `app/join.js`.
+  - Einwilligung: `zugang` im Speicher jedes Eingeladenen (Plus, Datum je Einwilligung). Ohne `data` antwortet alles außer `NO_CONSENT` mit 403 `consent`. Ändert sich der Inhalt des Hinweises wesentlich, `CONSENT` in `index.js` erhöhen, dann fragt die App neu. Nichts vorausgewählt, ab 18 Jahren (Annahme).
+  - KI für Eingeladene: nur mit Plus (setzt der Besitzer) und eigener Zustimmung. Vor jedem KI-Aufruf `aiBlock()`: vier einzelne Wochen im Monat (nur geklappte zählen), höchstens 3 US-Dollar je Konto, Monatsgrenze für alle Eingeladenen zusammen (`grenze`, Vorgabe 20 US-Dollar). Eigene Kosten des Besitzers zählen dort nicht. Widerruf oder Ende von Plus hält den Rennplan an.
+  - Der Besitzer sieht Adresse, Plus und Anlagedatum, nie Trainings- oder Gesundheitsdaten. Eingeladene sehen keine Kosten in Dollar.
+  - `privacyText()` macht aus `PRIVACY` die Fassung mit Betreiber. Wer `PRIVACY` ändert, prüft beide (die App-Tests suchen nach Resten wie „Du selbst“).
+  - Garmin gibt es für Eingeladene noch nicht, ihre App erwähnt es deshalb nicht. Trainingsdaten kommen mit Stufe 3.
   - Trainer ist vorerst nur der Besitzer (vom Nutzer so entschieden).
 - Anmeldung: endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr, höchstens 20 Geräte. Ändern von `APP_PASSWORD` beendet alle.
 - KI-Entwurf: entsteht im Hintergrund (`async: true`), gespeichert unter `entwurf`, bis er übernommen, verworfen oder die Woche vorbei ist. Kosten sind geschätzt (Preise in `src/ai.js`), die Grenze `settings.aiBudget` ist freiwillig.
@@ -108,7 +114,7 @@ Die Bilder selbst ansehen. `jurisdiction` gibt es nur bei Cloudflare, nicht in `
   - Folgeblöcke gehen als Sammelauftrag (Message Batches, halber Preis, `askLater`, `AiWait`): Jeder Durchgang beginnt `draftWeek` von vorn, fertige Antworten stehen in `rennplan.jobs`. Ohne Ersatzmodell und Datenstrom. Nach 12 Stunden oder bei Fehlern direkt zum vollen Preis. Nachts ruht es. Der Auftrag wird bei Anthropic gelöscht, sobald die Antwort da ist.
   - Beim Übernehmen kommt `summary` jeder Woche als „Idee der Woche“ in den Kalender (`wochentexte`, `weekNotes`, seit 1.54, auch bei einzelnen Wochen), dazu unter `power` das Warum hinter dem Krafttraining (`strength_summary` der KI und `check`, vom Nutzer so gewünscht). `check` kann Beschwerden nennen: Die Notizen gehen nie an die KI und nie in Mitteilungen.
   - Solange die KI plant, ist der Knopf „KI-Coach“ gesperrt und heißt „KI plant …“ (`aiBusy`).
-  - Für Plus vorgesehen, noch nicht gebaut: ein laufender Rennplan und vier einzelne Wochen im Monat, dazu eine Monatsgrenze für alle Konten (mit Stufe 2).
+  - Grenzen für Plus: siehe Konten, `aiBlock`.
   - Alles zum KI-Plan steht unter dem einen Knopf „KI-Coach“ (bis 1.35 „KI-Plan erstellen“, seit 1.36, vom Nutzer so gewünscht): oben „Eine Woche“ oder „Bis zum Rennen“ (`aiHead`), unten „KI-Plan entfernen“ (`aiRemove`). Keine weiteren Knöpfe im Kalender. Nur ein laufender oder fertiger Plan hat eine eigene Karte.
   - `POST /v1/ai-race` mit `action` (`start`, `stop`, `go`, `apply`, `discard`, `next`, `change`, `auto`, `undo`, `end`), `GET /v1/ai-race`. Je Wecker genau eine Woche und sonst nichts, sonst reicht die Grenze für Anfragen nach außen nicht. Nur ein KI-Lauf gleichzeitig, auch mit dem Wochenplan.
   - Phasen und Stunden kommen aus dem Saisonplan, das Rennen wird dafür A-Wettkampf. Jede Woche bekommt Titel, Sportart und Dauer der letzten drei Planwochen mit. Der Renntag und andere Wettkampftage bleiben frei.

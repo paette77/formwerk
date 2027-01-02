@@ -891,6 +891,40 @@ for (const width of [375, 320, 1280]) if (mine()) {
   await inspect(page, `${tag}-neues-konto`); await page.context().close();
 }
 
+// Stufe 2: einladen, Einladung annehmen, KI-Coach zustimmen, Einwilligung nachholen, Konto löschen
+for (const width of [375, 320, 1280]) if (mine()) {
+  const s = await normal(), tag = `einladung-${width}`, own = await openOwn(s, width), sheet = p => p.innerText('#sheet'), gone = p => p.waitForSelector('#sheet', { state: 'hidden' }), PASS = 'ein-langes-Testpasswort'; fakeAI(s);
+  const enter = p => p.waitForSelector('#tabs:not([hidden])').then(() => settle(p)), shot = async (p, name) => { await p.waitForTimeout(320); await inspect(p, `${tag}-${name}`); };
+  await step(`${tag}: ohne Betreiber kein Impressum`, async () => assert.equal(await own.locator('[data-act=legal]:visible').count(), 0));
+  await own.fill('[name=pass]', PASSWORD); await own.click('#connect .btn'); await enter(own); await more(own, 'invites'); await own.waitForSelector('[data-join=limit]'); await shot(own, 'nicht-eingerichtet'); await step(`${tag}: noch aus`, async () => { await has(own, /Noch nicht eingerichtet/); assert.equal(await own.locator('[data-join=new]').count(), 0); });
+  s.mailOn(); s.operatorOn(); await own.click('#main .head button'); await own.click('#main [data-more=invites]'); await own.click('[data-join=new]'); await shot(own, 'einladen');
+  await own.fill('#invite [name=mail]', 'anna.mit.einer.langen.adresse@example.test'); await own.check('#invite [name=plus]'); await own.click('#invite .btn.main'); await gone(own); await shot(own, 'offen'); await step(`${tag}: offen`, () => has(own, /Offene Einladungen[^]*anna\.mit/));
+  await own.click('[data-join=limit]'); await shot(own, 'grenze'); await own.fill('#alllimit [name=usd]', '12,50'); await own.click('#alllimit .btn.main'); await gone(own); await step(`${tag}: Grenze`, () => has(own, /Bei 12,50 US-Dollar/));
+  const token = () => /#einladung=([0-9a-f]{64})/.exec(s.mails.at(-1).text)[1], here = own.url().split('#')[0];
+  await own.goto(`${here}#einladung=${token()}`); await own.waitForSelector('#sheet:not([hidden])'); await step(`${tag}: schon angemeldet`, async () => { assert.match(await sheet(own), /schon ein Konto angemeldet/); assert.ok(!own.url().includes('einladung')); });
+  // Die eingeladene Person auf ihrem eigenen Gerät
+  const anna = await openOwn(s, width); await step(`${tag}: Impressum auf der Startseite`, async () => { await anna.click('[data-act=legal]'); assert.match(await sheet(anna), /Erika Beispiel\s+Beispielweg 1\s+12345 Musterstadt/); }); await shot(anna, 'impressum'); await anna.click('#sheet [data-act=close]');
+  await anna.goto(`${here}#einladung=${'0'.repeat(64)}`); await anna.waitForSelector('[data-join=leave]'); await shot(anna, 'ungueltig'); await anna.click('[data-join=leave]'); await anna.waitForSelector('#connect');
+  await anna.goto(`${here}#einladung=${token()}`); await anna.waitForSelector('#join'); await shot(anna, 'annehmen');
+  await step(`${tag}: nichts vorausgewählt, Link weg`, async () => { assert.equal(await anna.locator('#join :checked').count(), 0); assert.ok(!anna.url().includes('einladung')); assert.ok(!(await anna.evaluate(() => JSON.stringify(localStorage))).includes(token())); });
+  await anna.click('[data-join=code]'); await shot(anna, 'mit-code'); await anna.click('[data-join=pass]');
+  await anna.fill('#join [name=password]', PASS); await anna.fill('#join [name=again]', PASS + 'x'); await anna.click('#join .btn.main'); await step(`${tag}: Häkchen Pflicht`, async () => assert.equal(await anna.locator('#join').count(), 1)); await anna.check('#join [name=adult]'); await anna.check('#join [name=data]'); await anna.click('#join .btn.main'); await step(`${tag}: verschieden`, () => has(anna, /sind verschieden/));
+  await anna.click('#join [data-act=privacy]'); await anna.waitForTimeout(320); await step(`${tag}: Datenschutz nennt den Betreiber`, async () => { const t = await sheet(anna); assert.match(t, /Erika Beispiel, Beispielweg 1/); assert.match(t, /Einladung und Zugang/); assert.match(t, /Art\. 9 Abs\. 2/); assert.match(t, /eingeschränkt wird/); assert.doesNotMatch(t, /Du selbst|für eine Person|[dD]ein Server|[dD]einem Server|eigener Server|Garmin-Schlüssel entfernst/); }); await shot(anna, 'datenschutz'); await anna.click('#sheet [data-act=close]');
+  await anna.fill('#join [name=again]', PASS); await anna.click('#join .btn.main'); await enter(anna); await shot(anna, 'uebersicht'); await step(`${tag}: kein Hinweis auf Garmin-Schlüssel`, async () => assert.doesNotMatch(await anna.innerText('#main'), /Garmin|APP_PASSWORD/));
+  for (const t of ['cal', 'stats']) { await anna.click(`#tabs [data-tab=${t}]`); await settle(anna); await shot(anna, t); await step(`${tag}: ${t} ohne Garmin`, async () => assert.doesNotMatch(await anna.innerText('#main'), /Garmin/)); }
+  await anna.click('#tabs [data-tab=more]'); await settle(anna); await shot(anna, 'mehr'); await step(`${tag}: Mehr für Eingeladene`, async () => { const t = await anna.innerText('#main'); assert.match(t, /Konto löschen/); assert.match(t, /Impressum/); assert.doesNotMatch(t, /Einladungen|KI-Kosten|Alles löschen|US-Dollar/); });
+  await anna.click('#main [data-more=server]'); await shot(anna, 'server'); await anna.click('#main .head button');
+  await anna.click('#main [data-more=aiplus]'); await anna.waitForSelector('#aiyes'); await shot(anna, 'ki-zustimmung'); await anna.check('#aiyes [name=ai]'); await anna.click('#aiyes .btn.main'); await anna.waitForSelector('[data-join=aioff]'); await shot(anna, 'ki-an'); await step(`${tag}: vier Wochen`, () => has(anna, /4 von 4/));
+  await anna.click('[data-join=aioff]'); await anna.waitForSelector('#aiyes'); await anna.evaluate(() => document.querySelector('#toast').classList.remove('on'));
+  // Plus beenden: Der KI-Coach erklärt, warum er nicht plant
+  await own.click('#sheet [data-act=close]').catch(() => {}); await more(own, 'invites'); await own.waitForSelector('[data-join=plusoff]'); await shot(own, 'konten'); await own.click('[data-join=plusoff]'); await own.waitForSelector('[data-join=pluson]'); await anna.reload(); await enter(anna); await more(anna, 'aiplus'); await anna.waitForFunction(() => /gehört zu Plus/.test(document.querySelector('#main').innerText)); await shot(anna, 'ohne-plus');
+  // Hinweis geändert: Einwilligung nachholen, dann Konto löschen
+  const store = [...s.stores.values()].at(-1); store.member = { ...store.member, data: null }; await anna.reload(); await anna.waitForSelector('#consent'); await step(`${tag}: Name in der Einwilligung`, () => has(anna, /dass Erika Beispiel meine/)); await shot(anna, 'einwilligung'); await anna.check('#consent [name=adult]'); await anna.check('#consent [name=data]'); await anna.click('#consent .btn.main'); await enter(anna);
+  await anna.click('#tabs [data-tab=more]'); await anna.click('#main [data-act=wipe]'); await shot(anna, 'konto-loeschen'); await anna.click('[data-act=wipe2]'); await step(`${tag}: ohne Garmin`, async () => assert.doesNotMatch(await sheet(anna), /Garmin/)); await anna.click('[data-act=wipe3]'); await anna.waitForSelector('#connect'); await step(`${tag}: gelöscht`, async () => assert.equal(store.db.map.size, 0));
+  await step(`${tag}: Besitzer behält alles`, async () => assert.ok([...s.storage.map.keys()].some(k => k.startsWith('d:'))));
+  await own.context().close(); await anna.context().close();
+}
+
 // ---------- Abläufe ----------
 if (mine()) {
   const s = await normal(), page = await open(s, { connected: false, width: 375 });
@@ -1170,7 +1204,7 @@ if (mine()) { // Service Worker: App startet ohne Netz, Server-Antworten liegen 
   await page.evaluate(async () => { await caches.open('andere-app'); await navigator.serviceWorker.ready; }); await page.reload(); await settle(page);
   await step('Offline-Start', async () => {
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(r.url); return o; });
-    assert.equal(keys.length, 108); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
+    assert.equal(keys.length, 109); assert.ok(keys.every(k => k.startsWith(HOME))); assert.ok((await page.evaluate(() => caches.keys())).includes('andere-app'));
     await page.context().setOffline(true); page.net.down = true; await page.reload(); await settle(page); await has(page, /Erholung/);
     await page.click('[data-kraft=session]'); await page.waitForSelector('[data-k=start]'); await page.click('#sheet .exrow'); await page.waitForTimeout(400); assert.ok(await page.evaluate(() => { const i = document.querySelector('#sheet .ex-photo'); return !i || i.naturalWidth > 0 || !!document.querySelector('#sheet svg'); })); assert.deepEqual(page.errors, []);
   });
@@ -1206,7 +1240,7 @@ if (mine()) { // Eigene Adresse: App und Schnittstelle vom selben Server, Anmeld
   await step('Eigene Adresse: keine Server-Antwort im Cache, Start ohne Netz', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await settle(page); await page.evaluate(() => fetch('/v1/ping')); await page.evaluate(() => fetch('/test').catch(() => 0));
     const keys = await page.evaluate(async () => { const o = []; for (const k of await caches.keys()) for (const r of await (await caches.open(k)).keys()) o.push(new URL(r.url).pathname); return o; });
-    assert.equal(keys.length, 108); assert.ok(!keys.some(k => /v1|test/.test(k)));
+    assert.equal(keys.length, 109); assert.ok(!keys.some(k => /v1|test/.test(k)));
     down = true; await page.goto(home + 'index.html'); await settle(page); await has(page, /Offline/); await has(page, /Erholung/); down = false;
   });
   await page.goto(home); await settle(page); await page.click('#tabs [data-tab=more]');

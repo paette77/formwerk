@@ -165,7 +165,7 @@ await test('Konten: Passwort festlegen, Sperre, andere Geräte abmelden', async 
 });
 await test('Konten: Besitzer mit App-Passwort und E-Mail-Adresse', async () => {
   const s = setup(), b = browser(s); await b.login(); const act = body => b.call('POST', '/v1/account', body);
-  assert.deepEqual((await b.call('GET', '/v1/account')).data, { owner: true, mail: null, verified: false, password: false, created: null, mailReady: false });
+  assert.deepEqual((await b.call('GET', '/v1/account')).data, { owner: true, mail: null, verified: false, password: false, plus: false, created: null, mailReady: false });
   eq((await act({ action: 'password', password: GOOD, proof: PASSWORD })).status, 400); eq((await act({ action: 'mail', mail: 'quatsch', proof: PASSWORD })).status, 400); eq((await act({ action: 'mail', mail: 'ich@example.test', proof: 'falsch' })).status, 400); eq((await act({ action: 'mail', mail: 'ich@example.test' })).status, 400);
   let r = await act({ action: 'mail', mail: 'Ich@example.test', proof: PASSWORD }); eq(r.status, 200); eq(r.data.account.verified, false);
   eq((await act({ action: 'password', password: GOOD, proof: PASSWORD })).status, 200);
@@ -889,8 +889,8 @@ await test('KI-Plan in Blöcken: krank, frei und weniger Zeit nur nach Angabe', 
   await go({ action: 'apply' }); await go({ action: 'end' }); eq(await plan(), null); assert.ok([...s.storage.map.values()].some(x => x?.ai));
 });
 await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rückgängig', async () => {
-  const base = setup(); fakeAI(base); base.mailOn(); const store = await base.addAccount('anna@example.test'), anna = person(base, 'anna@example.test'); await anna.ask(); await settled(); eq((await anna.code(codeIn(base.mails[0]))).status, 200);
-  store.http = base.store.http; Object.defineProperty(store, 'aiKey', { get: () => 'erfunden-ki' }); // heute haben andere Konten noch keine KI
+  const base = setup(); fakeAI(base); base.mailOn(); const store = await base.addAccount('anna@example.test', { plus: true, data: { at: 1, v: 1 }, ai: { at: 1 } }), anna = person(base, 'anna@example.test'); await anna.ask(); await settled(); eq((await anna.code(codeIn(base.mails[0]))).status, 200);
+  store.http = base.store.http;
   const s = { ...base, storage: store.db, get: p => anna.call('GET', p), post: (p, b) => anna.call('POST', p, b), call: (m, p, b) => anna.call(m, p, b), alarm: async () => { store.db.alarm = null; await store.alarm(); } };
   const { go, plan, run } = await planOn(s), mine = () => [...s.storage.map.values()].filter(x => x?.ai); let p = await plan(); assert.deepEqual([p.state, p.direct, p.undo, p.until], ['on', true, true, '2026-04-12']); const first = mine().length; assert.ok(first > 4);
   await s.storage.put('p:alt', { id: 'alt', date: '2026-04-14', sport: 'run', name: 'alt', note: '', dur: 60, dist: 0, ai: true, created: 1 });
@@ -1017,6 +1017,56 @@ await test('Mitteilungen: Verschlüsselung wie im Beispiel von RFC 8291, Absende
   const keys = await Push.newKeys(), h = await Push.sender(keys, 'https://web.push.apple.com/abc', 'https://app.test', 1e12), [, t, k] = /^vapid t=([^,]+), k=(.+)$/.exec(h), [a, b, sig] = t.split('.'); eq(k, keys.pub);
   assert.deepEqual(JSON.parse(Buffer.from(b, 'base64url')), { aud: 'https://web.push.apple.com', exp: 1e9 + 43200, sub: 'https://app.test' });
   const key = await crypto.subtle.importKey('raw', Push.unb64(k), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']); eq(await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key, Push.unb64(sig), new TextEncoder().encode(`${a}.${b}`)), true);
+});
+// ---------- Stufe 2: Einladung, Einwilligung, KI-Grenzen ----------
+const tokenIn = m => /#einladung=([0-9a-f]{64})/.exec(m.text)[1], YES = { adult: true, data: true };
+await test('Einladung: nur vom Besitzer, erst mit Betreiber und E-Mail-Versand', async () => {
+  const s = setup(), own = browser(s); await own.login(); const inv = b => own.call('POST', '/v1/invites', b), add = { action: 'add', mail: 'Anna@example.test', plus: true };
+  eq((await inv(add)).status, 400); s.mailOn(); eq((await inv(add)).status, 400); s.operatorOn(); s.env.BETREIBER_ANSCHRIFT = ''; eq((await inv(add)).status, 400); s.operatorOn(); eq(s.mails.length, 0);
+  let r = await inv(add); eq(r.status, 200); eq(r.data.invites[0].mail, 'anna@example.test'); eq(s.mails[0].to, 'anna@example.test'); assert.match(s.mails[0].text, /https:\/\/server\.test\/#einladung=/); assert.match(s.mails[0].text, /Erika Beispiel/);
+  const first = tokenIn(s.mails[0]); assert.ok(!JSON.stringify([...s.book.db.map]).includes(first)); assert.ok(!JSON.stringify(r.data).includes(first));
+  const anna = browser(s), look = token => anna.call('POST', '/v1/invite-open', { token }), take = (token, b = {}) => anna.call('POST', '/v1/invite-accept', { token, ...YES, ...b });
+  eq((await look(first)).data.mail, 'anna@example.test'); await inv(add); eq((await look(first)).status, 400); const token = tokenIn(s.mails[1]); // die neue ersetzt die alte
+  for (const t of ['', 'x', '0'.repeat(64), { a: 1 }]) eq((await look(t)).status, 400);
+  eq((await anna.call('POST', '/v1/invite-accept', { token, ...YES }, { Origin: 'https://boese.test' })).status, 403);
+  eq((await take(token, { data: false })).status, 400); eq((await take(token, { adult: 'ja' })).status, 400); eq((await take(token, { password: 'kurz' })).status, 400);
+  const both = await Promise.all([take(token, { password: GOOD }), take(token, { password: GOOD })]); assert.deepEqual(both.map(x => x.status).sort(), [200, 400]); // nur einmal
+  const a = person(s, 'anna@example.test'); eq((await a.pass(GOOD)).status, 200); const acc = (await a.call('GET', '/v1/account')).data; assert.ok(acc.consent.data > 0); assert.deepEqual([acc.verified, acc.consent.plus, acc.consent.ai], [true, true, null]);
+  for (const m of ['GET', 'POST']) eq((await a.call(m, '/v1/invites', m === 'POST' ? add : undefined)).status, 404); for (const p of ['/plus', '/invite', '/v1/plus', '/cost']) eq((await a.call('POST', p, { plus: true })).status, 404, p);
+  r = await inv({}); assert.deepEqual(r.data.accounts.map(x => Object.keys(x)), [['mail', 'plus', 'created']]); eq(r.data.invites.length, 0); eq((await inv(add)).status, 400); eq((await inv({ action: 'weg' })).status, 400);
+  // zurückziehen, ablaufen, aufräumen, Fehler beim Versand
+  await inv({ ...add, mail: 'b@example.test' }); await inv({ action: 'drop', mail: 'b@example.test' }); eq((await look(tokenIn(s.mails.at(-1)))).status, 400);
+  await inv({ ...add, mail: 'c@example.test' }); s.later(7 * 1440 + 1); eq((await look(tokenIn(s.mails.at(-1)))).status, 400); await s.pushCron(); assert.ok(![...s.book.db.map.keys()].some(k => k.startsWith('i:')));
+  const o = browser(s); await o.login(); s.mailbox.fail = true; const lines = [], log = console.error; console.error = (...x) => lines.push(x.join(' ')); r = await o.call('POST', '/v1/invites', { ...add, mail: 'd@example.test' }); console.error = log; eq(r.status, 400); assert.ok(!lines.join().includes('@')); assert.ok(![...s.book.db.map.keys()].some(k => k.startsWith('i:')));
+  s.mailbox.fail = false; for (let i = 0; i < 25; i++) r = await o.call('POST', '/v1/invites', { ...add, mail: `n${i}@example.test` }); eq(r.status, 400); assert.match(r.data.message, /zu viele/);
+});
+await test('Einladung: Anmeldung mit Code statt Passwort', async () => {
+  const s = setup(); s.mailOn(); s.operatorOn(); await s.post('/v1/invites', { action: 'add', mail: 'anna@example.test' }); const a = person(s, 'anna@example.test');
+  eq((await a.call('POST', '/v1/invite-accept', { token: tokenIn(s.mails[0]), ...YES, ai: true })).status, 200); eq((await a.call('GET', '/v1/summary')).data.status.member.plus, false); // Plus lässt sich nicht selbst setzen
+  eq((await a.pass('')).status, 401); await a.ask(); await settled(); eq((await a.code(codeIn(s.mails[1]))).status, 200);
+});
+await test('Einwilligung: ohne sie nur Export, Löschen und Abmelden', async () => {
+  const s = setup(); s.mailOn(); const store = await s.addAccount('anna@example.test', null), a = person(s, 'anna@example.test'); await a.ask(); await settled(); await a.code(codeIn(s.mails[0]));
+  for (const [m, p] of [['GET', '/v1/summary'], ['POST', '/v1/weight'], ['POST', '/v1/ai-draft']]) { const r = await a.call(m, p, m === 'POST' ? { kg: 60 } : undefined); assert.deepEqual([r.status, r.data.error], [403, 'consent']); }
+  eq((await a.call('GET', '/v1/export')).status, 200); eq((await a.call('POST', '/v1/consent', { data: true })).status, 400); eq((await a.call('POST', '/v1/consent', YES)).status, 200);
+  eq((await a.call('POST', '/v1/weight', { kg: 60 })).status, 200); assert.ok((await a.call('GET', '/v1/export')).data.consent.data > 0); eq((await s.post('/v1/consent', YES)).status, 400);
+  store.member = { ...store.member, data: { at: 1, v: 0 } }; eq((await a.call('GET', '/v1/summary')).status, 403); // neue Fassung des Hinweises
+  eq((await a.call('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' })).status, 200); eq(store.db.map.size, 0);
+});
+await test('KI mit Plus: Zustimmung, vier Wochen, Grenzen und Kosten', async () => {
+  const s = setup(), ai = fakeAI(s); s.mailOn(); const store = await s.addAccount('anna@example.test'), a = person(s, 'anna@example.test'); store.http = s.store.http; await a.ask(); await settled(); await a.code(codeIn(s.mails[0]));
+  await a.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); const mon = '2026-03-16', draft = () => a.call('POST', '/v1/ai-draft', { monday: mon, hours: 5 }), err = async r => (await r).data.error;
+  eq(await err(draft()), 'noplus'); eq((await a.call('POST', '/v1/consent', { ai: true })).data.consent.ai > 0, true); eq(await err(draft()), 'noplus'); await a.call('POST', '/v1/consent', { ai: false });
+  await s.post('/v1/invites', { action: 'plus', mail: 'anna@example.test', plus: true }); eq(await err(draft()), 'noaiconsent'); eq((await a.call('GET', '/v1/summary')).data.status.aiKey, false); eq(ai.calls.length, 0);
+  await a.call('POST', '/v1/consent', { ai: true }); for (let i = 0; i < 4; i++) eq((await draft()).status, 200); const sum = (await a.call('GET', '/v1/summary')).data.status; assert.deepEqual([sum.aiKey, sum.member.weeks], [true, 0]); const n = ai.calls.length; eq(await err(draft()), 'aiweeks'); eq(ai.calls.length, n);
+  const cost = (await s.get('/v1/invites')).data.cost; assert.ok(cost.usd > 0); eq(cost.limit, 20); eq((await s.get('/v1/summary')).data.status.ai.usd, 0); assert.ok(Math.abs(cost.usd - sum.ai.usd) < 1e-4);
+  await store.db.delete('kiwochen'); await s.post('/v1/invites', { action: 'limit', usd: '0.01' }); eq(await err(draft()), 'aiall'); eq((await s.post('/v1/invites', { action: 'limit', usd: 'x' })).status, 400); await s.post('/v1/invites', { action: 'limit', usd: 20 });
+  await store.db.put('kikosten', { '2026-03': { n: 9, usd: 3 } }); eq(await err(draft()), 'aibudget'); await store.db.delete('kikosten');
+  // Ein Fehler der KI verbraucht keine Woche
+  store.http = async () => new Response('{}', { status: 400 }); eq((await draft()).status, 502); eq(await store.weeksLeft(), 4);
+  // Widerruf und Ende von Plus halten den Rennplan an
+  await store.db.put('rennplan', { id: 'x', state: 'on', auto: true, date: '2026-09-01', weeks: [] }); await a.call('POST', '/v1/consent', { ai: false }); eq(store.db.map.get('rennplan').auto, false);
+  await a.call('POST', '/v1/consent', { ai: true }); await store.db.put('rennplan', { id: 'x', state: 'run', auto: true, next: 9e15, date: '2026-09-01', weeks: [] }); await s.post('/v1/invites', { action: 'plus', mail: 'anna@example.test', plus: false }); eq(store.db.map.get('rennplan').state, 'stop'); eq(store.aiKey, undefined);
 });
 await test('Mitteilungen: anmelden, Uhrzeit, einmal am Tag, Fehler, abschalten', async () => {
   const s = setup({ iso: '2026-03-10T05:00:00Z' }), p = await fakePhone(s), go = (action, more = {}) => s.post('/v1/push', { action, endpoint: p.endpoint, ...more }); // 6:00 Uhr

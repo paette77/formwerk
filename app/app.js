@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.57.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.58.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -52,7 +52,7 @@ const ICON = {
   bolt: '<path d="M13 3L5 14h6l-1 7 8-11h-6z"/>',
   angle: '<path d="M5 20L15 4M5 20h15M12.500 20a8 8 0 0 0-3.300-6.500"/>', back: '<path d="M15 5l-7 7 7 7"/>', search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>', clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3 2"/>', pulse: '<path d="M2 12h5l2.500-7 5 14 2.500-7h5"/>',
   target: '<circle cx="12" cy="12" r="8.500"/><circle cx="12" cy="12" r="3.500"/>', bike: '<circle cx="6" cy="16" r="3.500"/><circle cx="18" cy="16" r="3.500"/><path d="M6 16l4-8h5l3 8M10 8l3.500 8H6M14 5h3"/>', cup: '<path d="M7 4h10v6a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.500 5M17 6h3c0 3-1 5-3.500 5M12 15v4M8 20h8"/>',
-  coin: '<circle cx="12" cy="12" r="8.500"/><path d="M15 9a3.500 3.500 0 1 0 0 6M8 11h5M8 13.500h5"/>', star: '<path d="M12 4l2.500 5 5.500.8-4 3.900 1 5.500-5-2.600-5 2.600 1-5.500-4-3.900 5.500-.8z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>', flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
+  mail: '<rect x="3.500" y="5.500" width="17" height="13" rx="2.500"/><path d="M4 7.500l8 6 8-6"/>', coin: '<circle cx="12" cy="12" r="8.500"/><path d="M15 9a3.500 3.500 0 1 0 0 6M8 11h5M8 13.500h5"/>', star: '<path d="M12 4l2.500 5 5.500.8-4 3.900 1 5.500-5-2.600-5 2.600 1-5.500-4-3.900 5.500-.8z"/>', user: '<circle cx="12" cy="8" r="4"/><path d="M4 20c1-4 4-6 8-6s7 2 8 6"/>', flag: '<path d="M6 21V4h12l-3 4 3 4H6"/>',
   link: '<path d="M10 14a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l1-1"/>', half: '<circle cx="12" cy="12" r="8.500"/><path d="M12 3.500a8.500 8.500 0 0 1 0 17z" fill="currentColor"/>', pin: '<path d="M12 21c5-6 7-8.500 7-11.500a7 7 0 0 0-14 0C5 12.500 7 15 12 21z"/><circle cx="12" cy="9.500" r="2.500"/>',
   shield: '<path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/>', out: '<path d="M12 15V4M8 8l4-4 4 4M5 13v7h14v-7"/>', in: '<path d="M12 4v11M8 11l4 4 4-4M5 13v7h14v-7"/>', bin: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>', info: '<circle cx="12" cy="12" r="8.500"/><path d="M12 11v5M12 7.500v.5"/>',
   reload: '<path d="M20 11a8 8 0 1 0-2.300 6.300M20 4v7h-7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
@@ -88,7 +88,7 @@ async function api(method, path, body, { url = S.url, pass = S.pass, wait = 9000
   } catch { throw Object.assign(new Error('Keine Verbindung zum Server.'), { offline: true }); }
   try { data = await res.json(); } catch { /* keine lesbare Antwort */ }
   if (OWN && res.status === 401 && !path.startsWith('/v1/login') && S.login) { forget(true); S.note = data?.message || 'Bitte melde dich neu an.'; $('#connect')?.remove(); render(); }
-  if (!res.ok || !data) throw Object.assign(new Error(data?.message || 'Der Server antwortet nicht richtig.'), { status: res.status });
+  if (!res.ok || !data) throw Object.assign(new Error(data?.message || 'Der Server antwortet nicht richtig.'), { status: res.status, code: data?.error });
   return data;
 }
 function take(summary) { S.data = summary; mem.set('last', JSON.stringify(summary)); }
@@ -101,11 +101,12 @@ async function load(force) {
     await sendKraft();
     const d = await api('GET', '/v1/summary' + (force ? '?force=1' : ''));
     if (run !== S.run) return; // inzwischen getrennt oder gelöscht
-    take(d); S.offline = false; S.auth = true; S.problem = null;
+    take(d); S.consent = false; S.offline = false; S.auth = true; S.problem = null;
     if (d.status.draft?.state === 'running') watchDraft();
     R?.watch();
   } catch (e) {
     if (run !== S.run) return;
+    if (e.code === 'consent') { await loadJoin().catch(() => {}); S.legal ||= (await api('GET', '/v1/login-options').catch(() => null))?.operator; S.consent = !!J; }
     S.offline = !!e.offline; S.auth = e.status !== 401; S.problem = e.offline || e.status === 401 ? null : e.message;
   } finally { if (run === S.run) { S.loading = false; render(); } }
 }
@@ -131,6 +132,21 @@ async function loadAccount() {
     return N;
   } catch { throw new Error('Diese Seite lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
+// Einladung annehmen, Einwilligungen, Einladungen verwalten (join.js), lädt erst, wenn es gebraucht wird.
+let J = null;
+async function loadJoin() {
+  if (J) return J;
+  try { const m = await import('./join.js'); if (!J) { m.init({ S, api, esc, num, card, usd, ERR, submit, toast, openSheet, closeSheet, dayText, load, enter, aiSheet, take, render: () => render() }); Object.assign(forms, m.forms); J = m; } return J; } catch { throw new Error('Diese Seite lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+}
+const member = () => S.data?.status.member; // nur bei eingeladenen Konten
+const operator = () => S.data?.status.operator || S.legal; // wer die App betreibt, null beim rein privaten Betrieb
+// Link aus der Einladung: Der Schlüssel verschwindet sofort aus der Adresszeile.
+function readInvite() {
+  const token = OWN && /^#einladung=([0-9a-f]{64})$/.exec(location.hash)?.[1]; if (!token) return;
+  history.replaceState(null, '', location.pathname);
+  if (signedIn()) return openSheet('Du bist schon angemeldet', '<p>Auf diesem Gerät ist schon ein Konto angemeldet. Um die Einladung anzunehmen, melde dich zuerst ab und öffne dann den Link noch einmal.</p><button class="btn main" data-act="close">Verstanden</button>');
+  S.invite = { token }; $('#connect')?.remove(); render(); loadJoin().then(m => m.open(), e => { S.invite = null; S.note = e.message; render(); });
+}
 // Baukasten und Bibliothek (builder.js), laden genauso im Hintergrund.
 let E = null;
 async function loadBuilder() {
@@ -151,7 +167,7 @@ async function loadAreas() {
 let L = null;
 async function loadLong() {
   if (L) return L;
-  try { const m = await import('./longterm.js'); if (!L) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, icon, forms, findUnit, today: isoToday, stamp: () => S.data?.status.now, balance: weekCard }); L = m; } return L; } catch { throw new Error('Der Fortschritt lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
+  try { const m = await import('./longterm.js'); if (!L) { m.init({ $, ERR, api, esc, num, dur, dayText, openSheet, icon, forms, findUnit, today: isoToday, stamp: () => S.data?.status.now, balance: weekCard, member: () => !!member() }); L = m; } return L; } catch { throw new Error('Der Fortschritt lässt sich gerade nicht laden. Öffne die App einmal mit Internet.'); }
 }
 // Steht im Reiter „Fortschritt“. Ohne Netz bleibt „Locker und intensiv“ zu sehen.
 function mountLong() {
@@ -306,6 +322,7 @@ function banner() {
   if (S.offline) return box('', `Offline.${S.data ? ` Du siehst die Werte von ${stamp(S.data.status.now)}.` : ''}`, 'reload', 'Noch einmal versuchen');
   if (S.problem) return box('bad', esc(S.problem), 'reload', 'Noch einmal versuchen');
   if (!st) return '';
+  if (!st.garminKey && st.member) return ''; // Garmin gibt es für Eingeladene noch nicht
   if (!st.garminKey) return box('bad', 'Auf dem Server fehlt der Garmin-Schlüssel.', 'keyhelp', 'So trägst du ihn ein');
   if (st.paused) return box('info', 'Alle Daten sind gelöscht. Der Garmin-Abruf ruht, bis du ihn wieder startest.', 'refetch', 'Garmin-Abruf starten');
   if (e?.kind === 'key') return box('bad', 'Dein Garmin-Schlüssel ist abgelaufen oder ungültig.', 'keyhelp', 'So erneuerst du ihn');
@@ -1111,6 +1128,7 @@ function planSwap(html) {
 }
 function aiSheet(monday) {
   aiWeek = monday;
+  if (!S.data.status.aiKey && member()) return loadJoin().then(m => m.aiSheet(monday, aiRemove()), e => toast(e.message));
   if (!S.data.status.aiKey) return openSheet('KI-Schlüssel fehlt', `<div class="text"><p>Für den KI-Plan braucht dein Server einen Schlüssel von Anthropic. Die Nutzung kostet Geld.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>platform.claude.com</b> und lege ein Konto an.</li><li>Lade unter „Billing“ ein kleines Guthaben auf.</li><li>Erstelle unter „API keys“ einen Schlüssel und kopiere ihn.</li><li>Öffne <b>dash.cloudflare.com</b>, deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Lege <b>ANTHROPIC_API_KEY</b> als Secret an und speichere.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>${aiRemove()}`);
   if (!S.data.goal) return goalSheet();
   const goal = S.data.season?.weeks.find(x => x.monday === monday)?.target;
@@ -1125,11 +1143,12 @@ const usd = v => `${num(v, 2)} US-Dollar`;
 function costLine() {
   const c = S.data.status.ai, limit = S.data.settings.aiBudget;
   if (!c) return '';
+  if (member()) return `<p class="soft small">Diesen Monat hast du noch ${member().weeks} von ${member().of} einzelnen Wochen.</p>`;
   return `<p class="soft small">KI-Kosten in diesem Monat: etwa ${usd(c.usd)}${limit === null || limit === undefined ? '' : ` von höchstens ${usd(limit)}`}.</p>`;
 }
 function costCard() {
   const c = S.data.status.ai;
-  if (!c || (!S.data.status.aiKey && !c.n)) return '';
+  if (!c || member() || (!S.data.status.aiKey && !c.n)) return '';
   const limit = S.data.settings.aiBudget, has = limit !== null && limit !== undefined;
   return card(`<div class="stack"><div><h2>KI-Kosten</h2><p class="soft small">Dieser Monat, geschätzt</p></div><p class="big">${usd(c.usd)}</p>${has ? bar(limit ? c.usd / limit * 100 : 100) : ''}<p class="soft small">${c.n === 1 ? '1 Anfrage' : `${c.n} Anfragen`} · ${has ? `Grenze ${usd(limit)}` : 'keine Grenze'}</p><button class="btn" data-act="budget">Grenze ${has ? 'ändern' : 'setzen'}</button></div>`);
 }
@@ -1366,10 +1385,12 @@ const MORE = {
   strength: { title: 'Krafttraining', view: () => (K ? K.moreCard() : card('<p class="soft">Krafttraining laden …</p>')) },
   cost: { title: 'KI-Kosten', view: costCard },
   theme: { title: 'Darstellung', view: () => card(`<div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${(mem.get('theme') || 'dark') === k}">${l}</button>`).join('')}</div>`) },
+  invites: { title: 'Einladungen', view: () => (J ? J.invitesView() : card('<p class="soft">Einen Moment …</p>')) },
+  aiplus: { title: 'KI-Coach', view: () => (J ? J.aiView() : card('<p class="soft">Einen Moment …</p>')) },
   account: { title: 'Konto und Anmeldung', view: () => (N ? N.view() : card('<p class="soft">Einen Moment …</p>')) },
   server: { title: 'Garmin und Server', view() {
     const st = S.data.status;
-    return card(`<div class="stack"><h2>Garmin</h2><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p>${filesInfo(st.files)}<button class="btn" data-act="refetch">Garmin neu laden</button></div>`)
+    return (st.member ? '' : card(`<div class="stack"><h2>Garmin</h2><p class="soft small">${st.lastOk ? `Garmin zuletzt geladen: ${stamp(st.lastOk)}` : 'Von Garmin wurde noch nichts geladen.'}</p>${filesInfo(st.files)}<button class="btn" data-act="refetch">Garmin neu laden</button></div>`))
       + card(`<div class="stack"><h2>Server</h2><p class="soft small names">${esc(S.url)}</p><p class="soft small">Speicherort der Datenbank: ${st.region === 'eu' ? 'EU' : 'nicht bestätigt'}</p>${OWN ? `<p class="soft small">Angemeldete Geräte: ${num(st.logins)}</p><button class="btn" data-act="logoutall">Alle Geräte abmelden</button>` : ''}</div>`);
   } },
   calc: { title: 'So wird gerechnet', view: () => card(CALC, 'wide') },
@@ -1381,6 +1402,8 @@ function openMore(key) {
   (key ? $('#main .head button') : $(`#main [data-more="${from}"]`))?.focus({ preventScroll: true });
   if (key === 'push') loadPush().then(m => { m.reset(); render(); }, e => toast(e.message));
   if (key === 'account') loadAccount().then(m => m.load(), e => toast(e.message));
+  if (key === 'invites') loadJoin().then(m => m.loadInvites(), e => toast(e.message));
+  if (key === 'aiplus') loadJoin().then(render, e => toast(e.message));
   if (key === 'bikefit' && !B) loadFit().then(render, e => toast(e.message));
   if (key === 'areas' && !Z) loadAreas().then(render, e => toast(e.message));
 }
@@ -1401,6 +1424,7 @@ function moreList() {
       row('bike', 'Meine Räder', 'data-act="bikes"', { value: bikes.length ? num(bikes.length) : '', words: `rad ${bikes.map(y => y.name).join(' ')}` }),
       row('angle', 'BikeFit Lab', 'data-more="bikefit"', { words: 'rad sitzposition sattelhöhe winkel video bikefitting knie aero kamera' }),
       row('flag', 'Wettkämpfe und Zielzeiten', 'data-act="seasonview"', { words: 'saison rennen' }),
+      st.member && row('star', 'KI-Coach', 'data-more="aiplus"', { value: st.member.plus ? (st.member.ai ? `${st.member.weeks} von ${st.member.of} Wochen` : 'Aus') : 'Nur mit Plus', words: 'ki plus zustimmung einwilligung anthropic' }),
       costCard() && row('coin', 'KI-Kosten', 'data-more="cost"', { value: usd(st.ai.usd), words: 'grenze anthropic' }),
     ])
     + (known ? group('Über mich', [
@@ -1409,15 +1433,16 @@ function moreList() {
     ], 'Alles ist freiwillig. Nichts davon geht an die KI.') : '')
     + group('App', [
       OWN && st.accounts && row('user', 'Konto und Anmeldung', 'data-more="account"', { words: 'e-mail passwort code anmelden login sicherheit' }),
+      OWN && st.owner && st.accounts && row('mail', 'Einladungen', 'data-more="invites"', { words: 'nutzer einladen konten plus ki grenze' }),
       st.push !== undefined && row('bell', 'Mitteilungen', 'data-more="push"', { value: st.push ? (st.push === 1 ? '1 Gerät' : `${num(st.push)} Geräte`) : 'Aus', words: 'push benachrichtigung erinnerung nachricht' }),
       row('half', 'Darstellung', 'data-more="theme"', { value: themeName(), words: 'dunkel hell design' }),
-      row('link', 'Garmin und Server', 'data-more="server"', { value: st.lastOk ? stamp(st.lastOk) : '', words: 'verbindung uhr neu laden geräte abmelden aufzeichnungen' }),
+      row('link', st.member ? 'Server und Geräte' : 'Garmin und Server', 'data-more="server"', { value: st.lastOk ? stamp(st.lastOk) : '', words: 'verbindung uhr neu laden geräte abmelden aufzeichnungen' }),
       row('info', 'So wird gerechnet', 'data-more="calc"', { words: 'hilfe erklärung erholung belastung quellen studien' }),
     ])
     + group('Daten und Datenschutz', [
-      row('pin', 'Strecken und private Orte', 'data-act="privat"', { words: 'gps karte zuhause' }), row('shield', 'Datenschutzhinweis', 'data-act="privacy"', { words: 'dsgvo' }),
+      row('pin', 'Strecken und private Orte', 'data-act="privat"', { words: 'gps karte zuhause' }), row('shield', 'Datenschutzhinweis', 'data-act="privacy"', { words: 'dsgvo' }), operator() && row('info', 'Impressum', 'data-act="legal"', { words: 'betreiber kontakt anschrift' }),
       row('in', 'Aus TrainingPeaks übernehmen', 'data-act="tpimport"', { words: 'import csv datei metriken körperwerte alte daten gewicht' }),
-      row('out', 'Daten exportieren', 'data-act="export"', { words: 'sichern datei' }), row('bin', 'Alles löschen', 'data-act="wipe"', { cls: 't-red' }),
+      row('out', 'Daten exportieren', 'data-act="export"', { words: 'sichern datei' }), row('bin', st.member ? 'Konto löschen' : 'Alles löschen', 'data-act="wipe"', { words: 'konto löschen alles löschen einwilligung widerrufen', cls: 't-red' }),
     ])
     + `<p id="nofind" class="soft wide center" role="status" hidden>Dazu gibt es keine Einstellung.</p><button class="btn line t-red wide" data-act="disconnect">${OWN ? 'Abmelden' : 'Von diesem Gerät trennen'}</button><p class="soft small wide center">TRI[A]HOLIC365 Coach ${VERSION}, Server ${esc(st.version)}</p>`;
 }
@@ -1490,7 +1515,7 @@ const views = {
   },
   more() {
     const page = MORE[S.more];
-    if (page) return `<header class="head sub"><button class="icon" data-more="" aria-label="Zurück zu Mehr">${icon('back')}</button><h1>${page.title}</h1></header>` + banner() + page.view();
+    if (page) return `<header class="head sub"><button class="icon" data-more="" aria-label="Zurück zu Mehr">${icon('back')}</button><h1>${S.more === 'server' && member() ? 'Server und Geräte' : page.title}</h1></header>` + banner() + page.view();
     return head('Mehr', stand()) + banner() + (!OWN && S.data.status.ownApp ? card('<div class="stack"><div><h2>Die App hat eine neue Adresse</h2><p class="soft">Dort ist deine Anmeldung besser geschützt.</p></div><button class="btn main" data-act="move">So wechselst du</button></div>', 'wide') : '') + moreList();
   },
 };
@@ -1501,8 +1526,10 @@ const side = (key, sym, label, off = false) => `<button class="side" data-side="
 
 const codeSent = () => { try { const c = JSON.parse(mem.get('code')); return c && Date.now() - c.at < 600000 && c.at <= Date.now() ? c : null; } catch { return null; } };
 function restart() { S.mail = $('#connect')?.mail?.value ?? S.mail; $('#connect')?.remove(); render(); } // Anmeldeseite neu zeichnen
-async function loadWays() { try { const { mail } = await api('GET', '/v1/login-options'); if (mail && !S.codes && !signedIn()) { S.codes = true; const f = $('#connect'); if (!f?.pass?.value) restart(); } } catch { /* dann nur mit Passwort */ } }
+async function loadWays() { try { const { mail, operator: who } = await api('GET', '/v1/login-options'); if (who && !S.legal) { S.legal = who; $('#legal')?.removeAttribute('hidden'); } if (mail && !S.codes && !signedIn()) { S.codes = true; const f = $('#connect'); if (!f?.pass?.value) restart(); } } catch { /* dann nur mit Passwort */ } }
+const legalLink = () => `<button class="link" id="legal" data-act="legal" ${operator() ? '' : 'hidden'}>Impressum</button>`;
 function startView() {
+  if (S.invite) return J ? J.view() : card('<p class="soft">Einen Moment …</p>');
   if (OWN) {
     // Code per E-Mail gibt es erst, wenn der Server ihn verschicken kann. Der Schritt bleibt zehn Minuten gemerkt, weil das iPhone die App beim Wechsel zur Mail schließen kann.
     const sent = codeSent(), code = S.codes && (sent || S.way === 'code'), mail = esc(sent?.mail ?? S.mail ?? '');
@@ -1514,7 +1541,7 @@ function startView() {
     return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     ${S.note ? `<div class="banner info" role="status"><p>${esc(S.note)}</p></div>` : ''}
     <form class="card stack" id="connect">${ways}${body}</form>
-    <p class="soft small">Das Passwort wird nicht auf diesem Gerät gespeichert. Du bleibst angemeldet, solange du die App mindestens alle 60 Tage öffnest, höchstens ein Jahr. Die App verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button>`;
+    <p class="soft small">Das Passwort wird nicht auf diesem Gerät gespeichert. Du bleibst angemeldet, solange du die App mindestens alle 60 Tage öffnest, höchstens ein Jahr. Die App verarbeitet Gesundheitsdaten von deiner Uhr.</p><button class="link" data-act="privacy">Datenschutzhinweis lesen</button> ${legalLink()}`;
   }
   return `<div style="padding:28px 4px 8px"><img src="icon.svg" alt="" width="72" height="72" style="border-radius:18px;display:block;margin-bottom:20px"><h1>${BRAND}</h1><p class="soft">Erholung und Triathlontraining mit den Daten deiner Garmin-Uhr.</p></div>
     <form class="card stack" id="connect"><label class="field">Server-Adresse<input name="url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="formwerk.name.workers.dev" value="${esc(S.url || '')}" required></label>
@@ -1529,17 +1556,18 @@ function emptyView() {
 function render() {
   if (drag) { drag.again = true; return; } // erst nach dem Loslassen, sonst verschwindet die Karte unter dem Finger
   const main = $('#main'), start = !signedIn();
-  if (start && $('#connect')) return; // Eingaben nicht überschreiben
+  if ((start && $('#connect, #join')) || (S.consent && $('#consent'))) return; // Eingaben nicht überschreiben
   const f = document.activeElement?.id === 'find' ? document.activeElement : null, typing = f && [f.selectionStart, f.selectionEnd]; // Suche unter „Mehr“ nicht unterbrechen
   const open = [...main.querySelectorAll('details')].map(d => d.open), at = $('#weeks') && !home ? anchor() : null;
-  main.className = start ? 'start' : 'v-' + (S.data ? S.tab : 'empty') + (endless() ? ' endless' : '');
-  main.innerHTML = start ? startView() : S.data ? views[S.tab]() : emptyView();
+  const plain = start || S.consent;
+  main.className = plain ? 'start' : 'v-' + (S.data ? S.tab : 'empty') + (!plain && endless() ? ' endless' : '');
+  main.innerHTML = start ? startView() : S.consent ? J.consentView() : S.data ? views[S.tab]() : emptyView();
   main.querySelectorAll('details').forEach((d, i) => { d.open = !!open[i]; });
-  if (endless()) { if (at) holdAt(at); else toToday(); calSeen(); }
+  if (!plain && endless()) { if (at) holdAt(at); else toToday(); calSeen(); }
   mountLong(); mountForm(); B?.mount();
   if ($('#find')) { findRows(); if (typing) { $('#find').focus({ preventScroll: true }); $('#find').setSelectionRange(typing[0], typing[1]); } }
   const nav = $('#tabs');
-  nav.hidden = start || !S.data;
+  nav.hidden = plain || !S.data;
   const tab = ([id, l, i]) => `<button data-tab="${id}" ${S.tab === id ? 'aria-current="page"' : ''}>${icon(i)}<span>${l}</span></button>`, now = !nav.hidden && S.data.calendar?.some(w => w.days.some(d => d.date === S.data.today));
   nav.innerHTML = nav.hidden ? '' : BRAND + side('find', 'search', 'Suchen') + TABS.slice(0, 3).map(tab).join('') + '<h2 class="side">Training</h2>' + (now ? side('ai', 'star', aiBusy() ? 'KI plant …' : 'KI-Coach', aiBusy()) : '') + side('session', 'lift', 'Krafteinheit') + side('quick', 'bolt', 'Quick Session') + tab(TABS[3]);
 }
@@ -1598,6 +1626,13 @@ function checkSheet() {
 const decimal = v => { const t = String(v).trim().replace(',', '.'); return /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN; };
 async function sendCheck(body) { const r = await api('POST', '/v1/checkin', { date: isoToday(), ...body }); take(r.summary); render(); toast('Gespeichert'); }
 
+function enter(r, f) { // nach Anmeldung oder Einladung
+  // Meldet sich jemand anderes an, verschwinden auch nicht gesendete Krafttrainings: Sie dürfen nie in ein fremdes Konto.
+  const before = mem.get('device'); if (r.device && (before ? before !== r.device : !r.owner)) { K?.reset(); ['kraft_offen', 'kraft_setup', 'kraft_lauf', 'last'].forEach(k => mem.del(k)); S.data = null; }
+  if (r.device) mem.set('device', r.device); mem.del('code'); S.mail = ''; S.way = null;
+  S.login = true; S.invite = null; S.consent = false; S.note = ''; S.auth = true; S.run++; S.loading = false; mem.set('login', '1');
+  f.remove(); S.tab = 'home'; scrollTo(0, 0); load();
+}
 const forms = {
   async rating(f, btn) {
     const rpe = +f.rpe.value || null, feel = +f.feel.value || null, err = f.querySelector('.error');
@@ -1609,11 +1644,7 @@ const forms = {
       const box = f.querySelector('.error'), mail = f.mail?.value.trim() || '';
       if (!f.pass && !f.code) { if (await submit(btn, box, () => api('POST', '/v1/login-code', { mail }))) { mem.set('code', JSON.stringify({ mail, at: Date.now() })); restart(); $('#connect [name=code]')?.focus(); } return; }
       let r; if (await submit(btn, box, async () => { r = await api('POST', '/v1/login', f.code ? { mail: codeSent()?.mail || S.mail, code: f.code.value } : mail ? { mail, password: f.pass.value } : { password: f.pass.value }); })) {
-        // Meldet sich jemand anderes an, verschwinden auch nicht gesendete Krafttrainings: Sie dürfen nie in ein fremdes Konto.
-        const before = mem.get('device'); if (r.device && (before ? before !== r.device : !r.owner)) { K?.reset(); ['kraft_offen', 'kraft_setup', 'kraft_lauf', 'last'].forEach(k => mem.del(k)); S.data = null; }
-        if (r.device) mem.set('device', r.device); mem.del('code'); S.mail = ''; S.way = null;
-        S.login = true; S.note = ''; S.auth = true; S.run++; S.loading = false; mem.set('login', '1');
-        f.remove(); S.tab = 'home'; scrollTo(0, 0); load();
+        enter(r, f);
       }
       return;
     }
@@ -1755,7 +1786,7 @@ const forms = {
 async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date: isoToday(), kg }); take(r.summary); render(); toast(kg === null ? 'Gelöscht' : 'Gespeichert'); }
 
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
-function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), device = mem.get('device'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); if (keepTheme && device) mem.set('device', device); N?.reset(); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); if (OWN && !S.codes) loadWays(); }
+function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), device = mem.get('device'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); if (keepTheme && device) mem.set('device', device); N?.reset(); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, consent: false, invite: null, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); if (OWN && !S.codes) loadWays(); }
 
 const PRIVACY = `<div class="text">
   <p>TRI[A]HOLIC365 Coach ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
@@ -1774,6 +1805,19 @@ const PRIVACY = `<div class="text">
   <h3>Deine Rechte</h3><p>Du kannst deine Daten ansehen, berichtigen, als Datei mitnehmen und löschen: unter „Mehr“ mit „Daten exportieren“ und „Alles löschen“. Außerdem kannst du dich bei einer Datenschutz-Aufsichtsbehörde beschweren.</p>
   <h3>Kein Medizinprodukt</h3><p>Die App stellt keine Diagnosen und ersetzt keinen Arztbesuch.</p></div>`;
 
+// Mit Betreiber: andere Verantwortung, eigener Abschnitt zu Einladung und Zugang, „der Server“ statt „dein Server“.
+function privacyText() {
+  const o = operator(), change = (t, a, b) => t.replace(a, () => b); if (!o) return PRIVACY;
+  const own = [['eigener Server', 'Server'], ['Dein Server', 'Der Server'], ['dein Server', 'der Server'], ['deinem Server', 'dem Server'], ['deinen Server', 'den Server']].reduce((t, [a, b]) => t.replaceAll(a, b), PRIVACY);
+  return [
+    ['TRI[A]HOLIC365 Coach ist eine private App für eine Person. Es', 'Den TRI[A]HOLIC365 Coach kann nur nutzen, wer eingeladen wurde. Es'],
+    ['<p>Du selbst. Die App wird nur privat und für dich betrieben.</p>', `<p class="names">${esc(o.name)}, ${esc(o.address)}. E-Mail: ${esc(o.mail)}</p>`],
+    ['<h3>Mitteilungen</h3>', `<h3>Einladung und Zugang</h3><p>Für die Einladung speichert der Server deine E-Mail-Adresse, ob du den KI-Coach nutzen darfst und wann die Einladung verschickt wurde. Nimmst du sie nicht an, wird sie nach sieben Tagen gelöscht. Garmin lässt sich für eingeladene Konten noch nicht verbinden. Alles, was hier zu Garmin steht, betrifft dich deshalb noch nicht. Die E-Mail verschickt Cloudflare. Mit deinem Konto speichert er, wann du welcher Einwilligung zugestimmt hast, und wie viele einzelne KI-Wochen du im Monat schon genutzt hast. Die KI-Kosten aller Eingeladenen zählt er als eine Summe im Monat, ohne Namen.</p><p>${esc(o.name)} sieht in der App deine E-Mail-Adresse, seit wann es dein Konto gibt und ob es Plus hat, aber keine Trainings- und Gesundheitsdaten. Weil der Server dort verwaltet wird, ist ein technischer Zugriff darauf möglich.</p><h3>Deine Einwilligungen</h3><p>Rechtsgrundlage für deine Trainings- und Gesundheitsdaten ist deine ausdrückliche Einwilligung (Art. 6 Abs. 1 Buchst. a und Art. 9 Abs. 2 Buchst. a DSGVO). Sie ist freiwillig. Ohne sie kann die App nicht für dich arbeiten. Du beendest sie, indem du unter „Mehr“ dein Konto löschst. Der KI-Coach braucht eine eigene Zustimmung, die du unter „Mehr“, „KI-Coach“ jederzeit ausschalten kannst. Ohne sie geht nichts an Anthropic. Ein Widerruf gilt ab dann, was vorher geschah, bleibt rechtmäßig. Konten gibt es erst ab 18 Jahren.</p><h3>Mitteilungen</h3>`],
+    ['Du kannst sie jederzeit widerrufen, indem du alles löschst und den Garmin-Schlüssel entfernst.', 'Du kannst sie jederzeit widerrufen, indem du dein Konto löschst.'],
+    ['mit „Daten exportieren“ und „Alles löschen“. Außerdem', `mit „Daten exportieren“ und „Konto löschen“. Du kannst auch verlangen, dass die Verarbeitung eingeschränkt wird. Schreib dafür an ${esc(o.mail)}. Außerdem`],
+    ['<h3>Wie lange</h3><p>Bis du löschst,', '<h3>Wie lange</h3><p>Bis du löschst oder dein Konto endet,'],
+  ].reduce((t, [a, b]) => change(t, a, b), own);
+}
 let exportFile = null;
 const lossNote = () => (unsent() || mem.get('kraft_lauf') ? '<p class="banner">Auf diesem Gerät liegt noch ein Krafttraining, das nicht gesendet ist. Öffne vorher einmal die Übersicht mit Internet, sonst geht es verloren.</p>' : '');
 const actions = {
@@ -1859,7 +1903,8 @@ const actions = {
     const t = track, { u, date, sport, d } = t, file = /^g\d+$/.test(u.id) && ['swim', 'ride', 'run', 'multi'].includes(sport);
     loadShare().then(m => m.open({ u, date, sport, d, name: u.plan?.name || u.name || SPORTS[sport], load: async () => (file ? readUnit(t) : null) }), e => toast(e.message));
   },
-  privacy: () => openSheet('Datenschutz', PRIVACY),
+  privacy: () => openSheet('Datenschutz', privacyText()),
+  legal: () => { const o = operator(); if (o) openSheet('Impressum', `<div class="text"><h3>Angaben zum Betreiber</h3><p class="names">${esc(o.name)}<br>${esc(o.address).replace(/\s*(\n|,)\s*/g, '<br>')}</p><h3>Kontakt</h3><p class="names">E-Mail: <a href="mailto:${esc(o.mail)}">${esc(o.mail)}</a></p></div>`); },
   keyhelp: () => openSheet('Garmin-Schlüssel', `<div class="text"><p>Der Schlüssel erlaubt der App, deine Garmin-Daten zu lesen. Er läuft irgendwann ab.</p><ol style="margin:0;padding-left:20px" class="stack"><li>Öffne <b>connect.garmin.com/app/settings/personalApiToken</b> im Browser und melde dich an.</li><li>Erstelle einen neuen Schlüssel mit der längsten Gültigkeit und kopiere ihn. Garmin zeigt ihn nur einmal.</li><li>Öffne <b>dash.cloudflare.com</b>, dann deinen Worker „formwerk“, Einstellungen, Variablen und Geheimnisse.</li><li>Trage den Schlüssel bei <b>GARMIN_API_KEY</b> als Secret ein und speichere.</li><li>Tippe hier unter „Mehr“ bei „Garmin und Server“ auf „Garmin neu laden“.</li></ol><p>Gib den Schlüssel nie weiter und schreib ihn in keinen Chat.</p></div>`),
   refetch: b => submit(b, null, async () => { const r = await api('POST', '/v1/refetch', {}); take(r.summary); render(); toast(r.summary.status.error ? 'Nicht alles geladen' : 'Neu geladen'); }),
   export: b => submit(b, null, async () => {
@@ -1875,13 +1920,13 @@ const actions = {
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   },
   planown: async b => { const p = findPlan(b.dataset.id); if (p && await submit(b, b.closest('.box').querySelector('.error'), () => savePlan({ ...p, steps: null }, 'Übernommen'))) { const q = findPlan(p.id); if (q) unitSheet(q); } },
-  wipe: () => openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken, private Orte, Mitteilungen sowie E-Mail-Adresse und eigenes Passwort.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
-  wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg. Der Garmin-Abruf ruht, bis du ihn neu startest.</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
+  wipe: () => member() || S.consent ? openSheet('Konto löschen?', `<p>Dein Konto und alle Werte darin werden gelöscht: Trainings, Krafteinheiten, Morgen-Checks, Gewicht, Profil, Ziele, Pläne, Wettkämpfe, Mitteilungen, deine Einwilligungen sowie E-Mail-Adresse und Passwort. Alle Geräte werden abgemeldet. Damit endet auch deine Einwilligung.</p><p>Das lässt sich nicht rückgängig machen. Ein neues Konto bekommst du nur mit einer neuen Einladung.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="export">Daten exportieren</button><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`) : openSheet('Alles löschen?', `<p>Gelöscht werden alle Werte auf dem Server und auf diesem Gerät: Garmin-Daten, aus TrainingPeaks übernommene Daten, Krafteinheiten mit Ausrüstung, Schwachstellen und Athletik-Tests, Morgen-Checks, Gewicht, Athletenprofil, Ziele, geplante Einheiten, Trainingsbibliothek, Wettkämpfe, Strecken, private Orte, Mitteilungen sowie E-Mail-Adresse und eigenes Passwort.${OWN ? ' Alle Geräte werden abgemeldet.' : ''}</p><p>Das lässt sich nicht rückgängig machen. Deine Daten bei Garmin bleiben erhalten.</p><p class="soft small">Tipp: Exportiere deine Daten vorher.</p><button class="btn" data-act="wipe2">Weiter</button><button class="btn main" data-act="close">Abbrechen</button>`),
+  wipe2: () => openSheet('Wirklich endgültig löschen?', `<p>Danach ist alles weg.${S.consent || member() ? '' : ' Der Garmin-Abruf ruht, bis du ihn neu startest.'}</p>${ERR}<button class="btn danger" data-act="wipe3">Endgültig löschen</button><button class="btn" data-act="close">Abbrechen</button>`),
   wipe3: b => submit(b, sheetErr(), async () => { await api('POST', '/v1/delete-all', { confirm: 'ALLES LÖSCHEN' }); exportFile = null; forget(); toast('Alles gelöscht'); }),
   disconnect: () => OWN ? openSheet('Abmelden?', `<p>Die Anmeldung und alle Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}${ERR}<button class="btn main" data-act="logout">Abmelden</button><button class="btn" data-act="close">Abbrechen</button>`) : openSheet('Gerät trennen?', `<p>Adresse, Passwort und Werte werden von diesem Gerät entfernt. Auf dem Server bleibt alles erhalten.</p>${lossNote()}<button class="btn main" data-act="disconnect2">Trennen</button><button class="btn" data-act="close">Abbrechen</button>`),
   disconnect2: () => forget(),
   logout: b => submit(b, sheetErr(), async () => { await sendKraft(); await api('POST', '/v1/logout', {}); forget(); toast('Abgemeldet'); }),
-  logoutall: () => openSheet('Alle Geräte abmelden?', `<p>Auf allen Geräten musst du dich danach neu anmelden, auch auf diesem. Auf anderen Geräten verschwinden die gespeicherten Werte, sobald die App dort mit Internet geöffnet wird. Nur ein noch nicht gesendetes Krafttraining bleibt dort liegen.</p><p>Hast du ein Gerät verloren? Dann ändere danach auch das Passwort bei Cloudflare (<b>APP_PASSWORD</b>). Erst damit endet der Zugang über die bisherige GitHub-Adresse.</p>${ERR}<button class="btn danger" data-act="logoutall2">Alle Geräte abmelden</button><button class="btn" data-act="close">Abbrechen</button>`),
+  logoutall: () => openSheet('Alle Geräte abmelden?', `<p>Auf allen Geräten musst du dich danach neu anmelden, auch auf diesem. Auf anderen Geräten verschwinden die gespeicherten Werte, sobald die App dort mit Internet geöffnet wird. Nur ein noch nicht gesendetes Krafttraining bleibt dort liegen.</p>${member() ? '' : '<p>Hast du ein Gerät verloren? Dann ändere danach auch das Passwort bei Cloudflare (<b>APP_PASSWORD</b>). Erst damit endet der Zugang über die bisherige GitHub-Adresse.</p>'}${ERR}<button class="btn danger" data-act="logoutall2">Alle Geräte abmelden</button><button class="btn" data-act="close">Abbrechen</button>`),
   logoutall2: b => submit(b, sheetErr(), async () => { await sendKraft(); await api('POST', '/v1/logout-all', {}); forget(); toast('Alle Geräte abgemeldet'); }),
   move: () => openSheet('Zur neuen Adresse wechseln', `<div class="text"><p>Dort liegt dein Passwort nicht mehr im Browser. Deine Daten bleiben auf dem Server, du musst nichts übertragen.</p><ol><li>Kopiere die Adresse und öffne sie im Browser, am iPhone in Safari.</li><li>Füge die App dort zum Home-Bildschirm hinzu.</li><li>Öffne das neue Symbol und melde dich mit deinem Passwort an.</li><li>Läuft alles, tippe hier unter „Mehr“ auf „Von diesem Gerät trennen“ und lösche das alte Symbol.</li></ol></div><p class="names"><b>${esc(S.url)}</b></p><button class="btn main" data-act="copyurl">Adresse kopieren</button><button class="btn" data-act="close">Schließen</button>`),
   copyurl: async () => { try { await navigator.clipboard.writeText(S.url); toast('Adresse kopiert'); } catch { toast('Bitte die Adresse von Hand kopieren.'); } },
@@ -1893,6 +1938,7 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.disabled) return;
   const d = b.dataset;
   if (d.account) return N?.click(b);
+  if (d.join) return J?.click(b);
   if (d.way) { if (d.way === 'again') { S.mail = codeSent()?.mail; mem.del('code'); S.way = 'code'; } else { if (d.way === 'pass') mem.del('code'); S.way = d.way; } return restart(); }
   if (d.side) SIDE[d.side]();
   else if (d.tab) { S.tab = d.tab; S.more = null; S.find = ''; render(); toTop(); }
@@ -2022,6 +2068,7 @@ loadAreas().then(render, () => { /* neuer Versuch beim Öffnen der Seite */ });
 loadKraft().then(render, () => { /* neuer Versuch beim nächsten Tippen */ });
 render();
 if (signedIn()) load(); else if (OWN) loadWays();
+readInvite(); addEventListener('hashchange', readInvite);
 const wish = new URLSearchParams(location.search).get('go'); if (wish) { history.replaceState(null, '', location.pathname); goTo(wish); }
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) goTo(e.data.go); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { /* ohne Offline-Modus geht es auch */ });

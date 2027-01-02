@@ -116,6 +116,20 @@ Den Schlüssel gibst du nie weiter und schreibst ihn in keinen Chat.
 
 Das gilt je Gerät. Nach dem Abmelden schaltest du sie neu ein.
 
+## Andere einladen
+
+Bis alles hier erledigt ist, kann niemand außer dir ein Konto bekommen. Die App zeigt den Stand unter „Mehr“, „Einladungen“.
+
+1. **Domain:** Sie muss bei Cloudflare liegen und dort für den E-Mail-Versand („Email Sending“) freigegeben sein. Danach wird der Versand in `worker/wrangler.jsonc` eingeschaltet.
+2. **Impressum:** Öffne **dash.cloudflare.com**, deinen Worker „formwerk“, „Einstellungen“, „Variablen und Geheimnisse“. Lege drei Einträge als Secret an. Sie stehen dann öffentlich in der App, aber nicht im Repository.
+   - `BETREIBER_NAME`: dein Vor- und Nachname
+   - `BETREIBER_ANSCHRIFT`: Straße und Hausnummer, Postleitzahl und Ort, mit Komma getrennt
+   - `BETREIBER_MAIL`: eine E-Mail-Adresse, die du regelmäßig liest
+3. **Verträge:** Schließe mit Cloudflare und Anthropic je einen Vertrag zur Auftragsverarbeitung ab.
+4. **Prüfen lassen:** Lass Impressum, Datenschutzhinweis und Einwilligung rechtlich prüfen, bevor du Fremde einlädst. Es geht um Gesundheitsdaten.
+
+Danach lädst du unter „Mehr“, „Einladungen“ Personen per E-Mail ein. Dort vergibst du auch Plus (KI-Coach) und legst fest, was die KI für alle Eingeladenen zusammen im Monat höchstens kosten darf. Lade bei Anthropic zusätzlich nur Guthaben ohne automatisches Aufladen auf. Mehr als das kann dann nie weg sein.
+
 ## Datenschutz
 
 - **Mitnehmen:** „Mehr“, dann „Daten exportieren“. Die Datei enthält Gesundheitsdaten, bewahre sie sicher auf.

@@ -134,7 +134,7 @@ function head() {
 function draw(focus = '') {
   const el = F.$('#longterm'); if (!el) return;
   const top = F.$('#ltop'), body = F.$('#lbody'); el.removeAttribute('aria-busy'); if (pick >= data.parts.length) pick = null;
-  if (data.empty) { body.innerHTML = F.balance(); top.innerHTML = '<p class="soft">Noch keine Daten. Nach dem ersten Abruf von Garmin siehst du hier deinen Fortschritt.</p>'; return; }
+  if (data.empty) { body.innerHTML = F.balance(); top.innerHTML = `<p class="soft">Noch keine Daten. ${F.member?.() ? 'Mit den ersten Trainings' : 'Nach dem ersten Abruf von Garmin'} siehst du hier deinen Fortschritt.</p>`; return; }
   top.innerHTML = `<p class="soft">${period(data.from, data.to, true)}</p>${head()}${data.since ? `<p class="banner info">Daten gibt es erst ab ${day(data.since, true)}.</p>` : !data.first || data.first > data.to ? '<p class="banner info">Für diesen Zeitraum gibt es noch keine Daten von der Uhr.</p>' : ''}`;
   body.innerHTML = `${training()}${recovery()}${F.balance()}<section class="card">${table()}</section><section class="card stack" id="lolder"></section>`;
   drawOlder(); poll();

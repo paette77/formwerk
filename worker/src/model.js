@@ -175,7 +175,7 @@ export function recovery(days, date, { checks = {}, tz = 'Europe/Berlin' } = {})
     partial: m.partial, missing: null, nights: base.nights, parts: m.parts,
   };
   const anyDay = Object.values(days).some(hasNight);
-  if (!anyDay) return { ...out, status: 'nodata', title: 'Noch keine Daten', text: 'Sobald Garmin die ersten Nächte liefert, geht es hier los.' };
+  if (!anyDay) return { ...out, status: 'nodata', title: 'Noch keine Daten', text: 'Mit den ersten gemessenen Nächten geht es hier los.' };
   if (!hasNight(days[date])) out.missing = missingReason(days[date], date, tz);
   if (base.nights < 5) {
     return { ...out, status: 'building', title: 'Basis wird aufgebaut', text: `${base.nights} von 5 Nächten gesammelt. Danach gibt es den ersten Wert.` };

@@ -142,7 +142,9 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
   e.STORE = stores; e.KONTEN = books;
   const store = stores.ns.get(stores.ns.idFromName('formwerk')), book = books.ns.get(books.ns.idFromName('konten'));
   const mailOn = () => { e.EMAIL = mailbox; e.MAIL_FROM = 'coach@example.test'; };
-  const addAccount = async mail => { const id = stores.ns.newUniqueId(), r = await book.fetch(new Request('https://intern/create', { method: 'POST', body: JSON.stringify({ id: id.toString(), mail }) })); if (!r.ok) throw new Error((await r.json()).message); return stores.ns.get(id); };
+  // Konto wie nach einer angenommenen Einladung, ohne den Weg über den Link
+  const addAccount = async (mail, zugang = { plus: false, data: { at: clock.now, v: 1 }, ai: null }) => { const id = stores.ns.newUniqueId(); await book.db.put({ ['k:' + id]: { id: id.toString(), owner: false, mail, verified: true, pass: null, plus: !!zugang?.plus, created: clock.now }, ['m:' + mail]: id.toString() }); const st = stores.ns.get(id); if (zugang) await st.db.put('zugang', zugang); return st; };
+  const operatorOn = () => Object.assign(e, { BETREIBER_NAME: 'Erika Beispiel', BETREIBER_ANSCHRIFT: 'Beispielweg 1, 12345 Musterstadt', BETREIBER_MAIL: 'hallo@example.test' });
   const call = async (method, path, body, headers = {}) => {
     const res = await worker.fetch(new Request('https://server.test' + path, {
       method, headers: { Authorization: 'Bearer ' + PASSWORD, ...headers }, ...(body === undefined ? {} : { body: typeof body === 'string' ? body : JSON.stringify(body) }),
@@ -152,7 +154,7 @@ export function setup({ iso = '2026-03-10T06:30:00Z', garmin = {}, env = {} } = 
     return { status: res.status, headers: res.headers, text, data };
   };
   const send = request => worker.fetch(request, e); // ganze Anfrage, z. B. mit Cookie statt Passwort
-  return { stores: stores.ns.made, book, mails, mailbox, mailOn, addAccount, send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), pushCron: () => worker.scheduled({ cron: '*/5 * * * *' }, e), later: min => { clock.now += min * 60000; } };
+  return { stores: stores.ns.made, book, mails, mailbox, mailOn, operatorOn, addAccount, send, clock, storage, garmin: g, store, env: e, seen, call, get: p => call('GET', p), post: (p, b) => call('POST', p, b), alarm: async () => { storage.alarm = null; await store.alarm(); }, cron: () => worker.scheduled({}, e), pushCron: () => worker.scheduled({ cron: '*/5 * * * *' }, e), later: min => { clock.now += min * 60000; } };
 }
 
 // Nachgebautes Gerät für Mitteilungen: eigene Schlüssel, liest wie ein echtes. box.got sind die gelesenen Nachrichten, box.status die Antwort des Dienstes.
