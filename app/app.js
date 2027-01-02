@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.56.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.56.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -1362,10 +1362,6 @@ const MORE = {
   areas: { title: 'Trainingsbereiche', view: () => (Z ? Z.view() : card('<p class="soft">Trainingsbereiche laden …</p>', 'wide')) },
   push: { title: 'Mitteilungen', view: () => (P ? P.view() : card('<p class="soft">Mitteilungen laden …</p>', 'wide')) },
   bikefit: { title: 'BikeFit Lab', view: () => (B ? B.view() : card('<p class="soft">BikeFit Lab laden …</p>', 'wide')) },
-  goals: { title: 'Wochenziele', view() {
-    const g = S.data.settings, step = (key, label, d) => `<div class="row"><span>${label}</span><span class="step"><button data-goal="${key}" data-d="${-d}" aria-label="${label} weniger">−</button><output>${num(g[key])}</output><button data-goal="${key}" data-d="${d}" aria-label="${label} mehr">+</button></span></div>`;
-    return card(`<div class="stack">${step('strengthGoal', 'Kraft pro Woche', 1)}${step('rideGoal', 'Rad pro Woche', 1)}${step('stepGoal', 'Schritte am Tag', 500)}</div>`);
-  } },
   strength: { title: 'Krafttraining', view: () => (K ? K.moreCard() : card('<p class="soft">Krafttraining laden …</p>')) },
   cost: { title: 'KI-Kosten', view: costCard },
   theme: { title: 'Darstellung', view: () => card(`<div class="seg" role="group" aria-label="Darstellung">${[['dark', 'Dunkel'], ['light', 'Hell'], ['auto', 'Automatisch']].map(([k, l]) => `<button data-theme-set="${k}" aria-pressed="${(mem.get('theme') || 'dark') === k}">${l}</button>`).join('')}</div>`) },
@@ -1388,7 +1384,7 @@ function openMore(key) {
   if (key === 'areas' && !Z) loadAreas().then(render, e => toast(e.message));
 }
 function moreList() {
-  const p = S.data.profile || {}, f = p.perf || {}, t = p.time, x = p.experience, b = p.body, n = p.results?.length || 0, st = S.data.status, g = S.data.settings, own = Object.keys(p.areas || {}).length, bikes = S.data.bikes || [];
+  const p = S.data.profile || {}, f = p.perf || {}, t = p.time, x = p.experience, b = p.body, n = p.results?.length || 0, st = S.data.status, own = Object.keys(p.areas || {}).length, bikes = S.data.bikes || [];
   const join = l => l.filter(Boolean).join(' · '), known = S.data.profile !== undefined; // älterer Server: ohne Profil
   // Zeile: Symbol, Name, Ziel, Wert rechts, zweite Zeile, weitere Suchwörter
   const row = (sym, label, to, { value = '', sub = '', words = '', cls = '' } = {}) => `<li data-find="${esc(`${label} ${words}`.toLowerCase())}"><button class="mrow ${cls}" ${to}>${icon(sym)}<span class="names">${label}${sub ? `<small class="soft">${esc(sub)}</small>` : ''}</span>${value ? `<span class="soft mval">${esc(value)}</span>` : ''}<i class="chev" aria-hidden="true"></i></button></li>`;
@@ -1400,8 +1396,7 @@ function moreList() {
       known && row('clock', 'Trainingszeit', 'data-profile="time"', { value: t ? join([t.normal ? `${plain(t.normal)} h` : t.max && `bis ${plain(t.max)} h`, free < 7 && `${free} Tage`]) : '', words: 'woche stunden ruhetag schwimmtag obergrenze verfügbar' }),
       known && row('bolt', 'Leistungswerte', 'data-profile="perf"', { value: PERF.some(([k]) => f[k]) ? dayText(f.date, { day: 'numeric', month: 'short', year: 'numeric' }) : '', words: 'schwelle ftp css puls maximalpuls laufschwelle test' }),
       known && row('pulse', 'Trainingsbereiche', 'data-more="areas"', { value: own ? (own === 1 ? '1 eigener' : `${own} eigene`) : 'Richtwerte', words: 'zonen herzfrequenz pulszonen watt pace ga1 ga2' }),
-      row('target', 'Wochenziele', 'data-more="goals"', { value: `${num(g.strengthGoal)} × Kraft, ${num(g.rideGoal)} × Rad`, words: 'ziele schritte' }),
-      row('lift', 'Krafttraining', 'data-more="strength"', { words: 'ausrüstung geräte erfahrung schwachstellen ergänzungen übungen athletik tests richtwert kraft und körper körperdaten größe alter geburtsjahr' }),
+      row('lift', 'Krafttraining', 'data-more="strength"', { words: 'anzahl wochenziel studio tage ausrüstung geräte erfahrung schwachstellen ergänzungen übungen athletik tests richtwert kraft und körper körperdaten größe alter geburtsjahr' }),
       row('bike', 'Meine Räder', 'data-act="bikes"', { value: bikes.length ? num(bikes.length) : '', words: `rad ${bikes.map(y => y.name).join(' ')}` }),
       row('angle', 'BikeFit Lab', 'data-more="bikefit"', { words: 'rad sitzposition sattelhöhe winkel video bikefitting knie aero kamera' }),
       row('flag', 'Wettkämpfe und Zielzeiten', 'data-act="seasonview"', { words: 'saison rennen' }),
@@ -1761,20 +1756,6 @@ async function saveWeight(kg) { const r = await api('POST', '/v1/weight', { date
 // Alles von diesem Gerät entfernen (Server bleibt unberührt). Läuft nur die Anmeldung ab (keepTheme), bleibt ein nicht gesendetes Krafttraining liegen.
 function forget(keepTheme) { endPush(); Object.assign(past, { weeks: [], done: false, error: '' }); ahead = 0; formReset(); L?.reset(); B?.reset(); const theme = mem.get('theme'), device = mem.get('device'), kraft = keepTheme ? ['kraft_offen', 'kraft_setup', 'kraft_lauf'].map(k => [k, mem.get(k)]).filter(([, v]) => v) : []; S.run++; K?.reset(); E?.reset(); mem.wipe(); if (keepTheme && theme) mem.set('theme', theme); if (keepTheme && device) mem.set('device', device); N?.reset(); kraft.forEach(([k, v]) => mem.set(k, v)); exportFile = null; Object.assign(S, { url: OWN ? S.url : null, pass: null, login: false, note: '', data: null, tab: 'home', loading: false, offline: false, auth: true, problem: null }); applyTheme(); closeSheet(); render(); scrollTo(0, 0); if (OWN && !S.codes) loadWays(); }
 
-let goalTimer, goalSent = null;
-function changeGoal(key, d) {
-  const max = key === 'stepGoal' ? 50000 : 14, g = S.data.settings;
-  goalSent ??= { ...g };
-  g[key] = Math.max(0, Math.min(max, g[key] + d)); render();
-  document.querySelector(`[data-goal="${key}"][data-d="${d}"]`)?.focus({ preventScroll: true });
-  clearTimeout(goalTimer);
-  goalTimer = setTimeout(async () => {
-    const before = goalSent, want = { ...S.data.settings }; goalSent = null;
-    try { const r = await api('PUT', '/v1/settings', want); take(r.summary); toast('Gespeichert'); } catch (e) { if (S.data) S.data.settings = before; toast(`Nicht gespeichert. ${e.message}`); }
-    render();
-  }, 700);
-}
-
 const PRIVACY = `<div class="text">
   <p>TRI[A]HOLIC365 Coach ist eine private App für eine Person. Es gibt keine Werbung, keine Besucherzählung und keine Schriften oder Programme von fremden Servern.</p>
   <h3>Verantwortlich</h3><p>Du selbst. Die App wird nur privat und für dich betrieben.</p>
@@ -1937,7 +1918,6 @@ document.addEventListener('click', e => {
   else if (d.themeSet) { mem.set('theme', d.themeSet); applyTheme(); render(); }
   else if (d.more !== undefined) openMore(d.more);
   else if (d.profile) profileSheets[d.profile]?.(d.nr);
-  else if (d.goal) changeGoal(d.goal, +d.d);
   else if (d.act) actions[d.act]?.(b);
 });
 document.addEventListener('submit', e => { e.preventDefault(); const b = e.target.querySelector('.btn.main') || e.target.querySelector('.btn.danger'); if (!b.disabled) forms[e.target.id]?.(e.target, b); });

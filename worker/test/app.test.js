@@ -120,7 +120,7 @@ for (const width of [390, 375]) for (const theme of ['dark', 'light']) {
       if (k !== 'strength') for (const r of [7, 90]) { await page.click(`[data-range="${r}"]`); await inspect(page, `${tag}-stats-${k}-${r}`); }
       if (k === 'strength') await step(`${tag}: alle Muskeln`, async () => assert.equal(await page.locator('#main .item').count(), 11));
     }
-    if (tab === 'more') for (const k of ['areas', 'goals', 'strength', 'push', 'theme', 'server', 'calc']) { await more(page, k); await inspect(page, `${tag}-more-${k}`); await page.click('.head [data-more=""]'); await step(`${tag}: zurück aus ${k}`, async () => assert.equal(await page.locator('#find').count(), 1)); }
+    if (tab === 'more') for (const k of ['areas', 'strength', 'push', 'theme', 'server', 'calc']) { await more(page, k); await inspect(page, `${tag}-more-${k}`); await page.click('.head [data-more=""]'); await step(`${tag}: zurück aus ${k}`, async () => assert.equal(await page.locator('#find').count(), 1)); }
   }
   await page.click('#tabs [data-tab=home]');
   await step(`${tag}: drei Ringe`, async () => { assert.deepEqual(await page.locator('.gauge strong').allInnerTexts(), ['Erholung', 'Schlaf', 'Belastung']); assert.equal(await page.locator('.dial .band').count(), 1); await has(page, /Bereich (bis )?\d+/); assert.doesNotMatch(await page.innerText('#main'), /Kraft heute/); });
@@ -919,8 +919,7 @@ if (mine()) {
   await page.fill('[name=kg]', '81,4'); await page.click('#weight .btn.main'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step('Gewicht mit Komma', () => has(page, /81,4\s?kg/));
 
   await area(page, 'recovery'); await page.locator('[data-chart=hrv]').tap(); await step('Wert antippen', async () => assert.match(await text(page), /\d+\. \S+: \d+ ms/)); await inspect(page, 'diagramm-wert');
-  await more(page, 'goals'); await page.click('[data-goal=strengthGoal][data-d="1"]'); await page.waitForTimeout(1000);
-  await step('Ziel gespeichert', async () => assert.equal((await s.get('/v1/settings')).data.settings.strengthGoal, 3));
+  await step('Keine Seite Wochenziele', async () => { await go(page, 'more'); assert.equal(await page.locator('[data-more=goals]').count(), 0); });
   await go(page, 'more'); await page.click('[data-act=export]'); await page.waitForSelector('[data-act=savefile]'); await page.waitForTimeout(320); await inspect(page, 'export');
   await step('Export-Datei', async () => {
     await page.evaluate(() => { navigator.canShare = undefined; });
