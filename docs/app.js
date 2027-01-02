@@ -1,6 +1,6 @@
 'use strict';
 // App: zeigt an und schickt Eingaben. Gerechnet wird nur im Server.
-const VERSION = '1.53.0'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
+const VERSION = '1.53.1'; // bei jedem Update erhöhen, zusammen mit CACHE in sw.js
 const PRE = 'formwerk_';
 // Unter der Adresse des eigenen Servers meldet man sich mit einem geschützten Cookie an (das Passwort wird nie gespeichert).
 // Unter GitHub Pages bleibt vorerst der bisherige Weg mit Server-Adresse und Passwort.
@@ -1211,7 +1211,9 @@ const pastText = () => (past.error ? `<p class="soft">${esc(past.error)}</p><but
 const monthText = monday => dayText(plusDays(monday, 3), { month: innerWidth < 480 ? 'short' : 'long', year: 'numeric' });
 const thisMonday = () => S.data.calendar.find(w => w.days.some(d => d.date === S.data.today))?.monday || S.data.calendar.at(-1).monday;
 // Kopfzeile bleibt beim Scrollen stehen: Monat, „Heute“, KI-Coach und Ansicht.
-const calHead = () => `<div class="calbar wide"><header class="head"><div>${BRAND}<p class="soft small">${stand()}</p><h1><button id="calpick" data-act="calpick" aria-haspopup="dialog" title="Datum auswählen"><span id="calmonth">${monthText(thisMonday())}</span>${icon('back')}</button></h1></div><button class="btn" id="caltoday" data-act="caltoday" hidden>Heute</button><button class="btn" id="calai" data-ai="${thisMonday()}">KI-Coach</button><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>${calSwitch()}${banner()}</div>`;
+// Solange die KI plant, ist der Knopf gesperrt. Ansehen und Anhalten geht über die Karte im Kalender.
+const aiBusy = () => S.data.status.draft?.state === 'running' || S.data.status.racePlan?.state === 'run';
+const calHead = () => `<div class="calbar wide"><header class="head"><div>${BRAND}<p class="soft small">${stand()}</p><h1><button id="calpick" data-act="calpick" aria-haspopup="dialog" title="Datum auswählen"><span id="calmonth">${monthText(thisMonday())}</span>${icon('back')}</button></h1></div><button class="btn" id="caltoday" data-act="caltoday" hidden>Heute</button><button class="btn" id="calai" data-ai="${thisMonday()}" ${aiBusy() ? 'disabled>KI plant …' : '>KI-Coach'}</button><button class="icon ${S.loading ? 'busy' : ''}" data-act="reload" aria-label="Aktualisieren">${icon('reload')}</button></header>${calSwitch()}${banner()}</div>`;
 function calendarView() {
   if (!S.data.calendar?.length) return card('<p class="soft">Der Kalender erscheint, sobald der Server aktualisiert ist.</p>', 'wide');
   return `<div id="older" class="wide stack center">${pastText()}</div><div id="weeks" class="wide">${calWeeks().map(weekView).join('')}</div>`;
