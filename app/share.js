@@ -1,10 +1,11 @@
 // Bild einer Einheit zum Teilen, zum Beispiel für Instagram. Entsteht nur auf dem Gerät, nichts davon geht an den Server.
 // Strecke: nur, was der Server liefert, also ohne Start, Ziel und private Orte. Puls ist anfangs aus.
 import { FIGURE, loadFigures, watermark } from './figures.js';
+import { lapRows, overlays, paint } from './overlays.js';
 let X = null;
 export const init = ctx => { X = ctx; };
 
-const SIZE = { story: [1080, 1920], post: [1080, 1350], sticker: [1080, 1350] };
+const SIZE = { story: [1080, 1920], post: [1080, 1350] };
 const SPORT = { swim: 'Schwimmen', ride: 'Rad', run: 'Laufen', multi: 'Koppeltraining', strength: 'Kraft' };
 let P = null; // offenes Bild { u, date, sport, name, d, look, format, on, photo, file }
 
@@ -34,6 +35,9 @@ const image = src => new Promise((ok, no) => { const i = new Image(); i.onload =
 let logo = null;
 const loadLogo = async () => (logo ||= await image('data:image/svg+xml,' + encodeURIComponent(X.LOGO.replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" width="1019" height="140" ').replace('currentColor', '#fff'))));
 
+let glyph = {};
+const loadGlyph = async sport => (glyph[sport] ||= await image('data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="130" height="130" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${X.glyph(sport)}</svg>`)));
+
 function wrap(c, text, width, lines) {
   const out = ['']; for (const word of text.split(/\s+/)) { const t = out.at(-1) ? `${out.at(-1)} ${word}` : word; if (c.measureText(t).width <= width || !out.at(-1)) out[out.length - 1] = t; else out.push(word); }
   const cut = out.slice(0, lines), last = i => { let s = cut[i], short = s; while (short && c.measureText(short + '…').width > width) short = short.slice(0, -1); return short.trim() + '…'; };
@@ -41,27 +45,42 @@ function wrap(c, text, width, lines) {
   return cut;
 }
 
+// Auswahl der durchsichtigen Vorlagen. Das gewählte Bild muss vor dem Tipp fertig sein, sonst lehnt iOS das Kopieren ab.
+async function drawOverlays() {
+  const mine = P, box = X.$('#share [data-sh=clear]'); if (!mine || !box) return;
+  const btn = [...X.$('#sheet').querySelectorAll('[data-sh-go]')]; btn.forEach(b => { b.disabled = true; }); mine.file = null;
+  const run = mine.run = (mine.run || 0) + 1, over = () => P !== mine || mine.run !== run;
+  const [, , , g] = await Promise.all([document.fonts.load('800 90px Inter'), document.fonts.load('600 36px Inter'), loadLogo(), loadGlyph(mine.sport)]); if (over()) return;
+  const day = X.dayText(mine.date, { day: 'numeric', month: 'long', year: 'numeric' });
+  const m = { logo, glyph: g, fit: fitRoute, wrap, route: (mine.d?.route || []).filter(p => p.length > 1), values: mine.values.filter(v => mine.on.has(v.k)), name: mine.name, date: day, sub: `${SPORT[mine.sport] || 'Training'} · ${day}`, start: /^\d\d:\d\d/.exec(mine.u.time || '')?.[0] || '', laps: lapRows(mine.d?.laps, mine.sport, (s, v) => X.shortSpeed(s, v), X.num) };
+  const list = overlays(m); if (!list.some(([k]) => k === mine.overlay)) mine.overlay = list[0][0];
+  const grid = box.querySelector('.overlays');
+  if (grid.children.length !== list.length) grid.innerHTML = list.map(([k, l]) => `<button type="button" data-overlay="${k}"><span class="chess"></span><span>${l}</span></button>`).join('');
+  for (const b of grid.children) { b.setAttribute('aria-pressed', b.dataset.overlay === mine.overlay); b.firstChild.replaceChildren(paint(b.dataset.overlay, m, 0.5)); }
+  const blob = await new Promise(r => paint(mine.overlay, m).toBlob(r, 'image/png')); if (over() || !blob) return;
+  mine.file = new File([blob], `training-${mine.date}.png`, { type: 'image/png' }); btn.forEach(b => { b.disabled = false; });
+}
+
 async function draw() {
+  if (P?.look === 'clear') return drawOverlays();
   const mine = P, canvas = X.$('#share-img'); if (!mine || !canvas) return;
   const btn = [...X.$('#sheet').querySelectorAll('[data-sh-go]')]; btn.forEach(b => { b.disabled = true; });
-  const run = mine.run = (mine.run || 0) + 1, clear = mine.look === 'clear', [W, H] = SIZE[clear ? 'sticker' : mine.format];
+  const run = mine.run = (mine.run || 0) + 1, [W, H] = SIZE[mine.format];
   const athletes = mine.look === 'dark' && mine.on.has('figure') ? await loadFigures() : null;
   await Promise.all([document.fonts.load('800 90px Inter'), document.fonts.load('600 36px Inter'), loadLogo()]);
   if (P !== mine || mine.run !== run) return;
-  canvas.width = W; canvas.height = H; canvas.classList.toggle('clear', clear);
+  canvas.width = W; canvas.height = H;
   const c = canvas.getContext('2d'), M = 90, font = (w, s) => { c.font = `${w} ${s}px Inter, system-ui, sans-serif`; };
-  if (!clear) {
-    if (mine.look === 'photo' && mine.photo) {
-      const i = mine.photo, s = Math.max(W / i.width, H / i.height); c.drawImage(i, (W - i.width * s) / 2, (H - i.height * s) / 2, i.width * s, i.height * s);
-      const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(5,9,19,.55)'); g.addColorStop(0.35, 'rgba(5,9,19,.15)'); g.addColorStop(0.6, 'rgba(5,9,19,.45)'); g.addColorStop(1, 'rgba(5,9,19,.88)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-    } else {
-      const g = c.createLinearGradient(0, 0, W * 0.4, H); g.addColorStop(0, '#14264f'); g.addColorStop(0.55, '#0a1330'); g.addColorStop(1, '#050913'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-      const l = c.createRadialGradient(W * 0.85, H * 0.12, 0, W * 0.85, H * 0.12, W * 0.9); l.addColorStop(0, 'rgba(46,123,255,.38)'); l.addColorStop(1, 'rgba(46,123,255,0)'); c.fillStyle = l; c.fillRect(0, 0, W, H);
-    }
+  if (mine.look === 'photo' && mine.photo) {
+    const i = mine.photo, s = Math.max(W / i.width, H / i.height); c.drawImage(i, (W - i.width * s) / 2, (H - i.height * s) / 2, i.width * s, i.height * s);
+    const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, 'rgba(5,9,19,.55)'); g.addColorStop(0.35, 'rgba(5,9,19,.15)'); g.addColorStop(0.6, 'rgba(5,9,19,.45)'); g.addColorStop(1, 'rgba(5,9,19,.88)'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+  } else {
+    const g = c.createLinearGradient(0, 0, W * 0.4, H); g.addColorStop(0, '#14264f'); g.addColorStop(0.55, '#0a1330'); g.addColorStop(1, '#050913'); c.fillStyle = g; c.fillRect(0, 0, W, H);
+    const l = c.createRadialGradient(W * 0.85, H * 0.12, 0, W * 0.85, H * 0.12, W * 0.9); l.addColorStop(0, 'rgba(46,123,255,.38)'); l.addColorStop(1, 'rgba(46,123,255,0)'); c.fillStyle = l; c.fillRect(0, 0, W, H);
   }
-  if (clear || mine.look === 'photo') { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 18; }
+  if (mine.look === 'photo') { c.shadowColor = 'rgba(0,0,0,.55)'; c.shadowBlur = 18; }
   // Ränder: In einer Story liegen oben und unten Bedienelemente von Instagram.
-  const story = !clear && mine.format === 'story', top = story ? 270 : 90, end = H - (story ? 330 : 90), list = mine.values.filter(v => mine.on.has(v.k)), parts = mine.on.has('route') ? mine.d?.route || [] : [];
+  const story = mine.format === 'story', top = story ? 270 : 90, end = H - (story ? 330 : 90), list = mine.values.filter(v => mine.on.has(v.k)), parts = mine.on.has('route') ? mine.d?.route || [] : [];
   c.textBaseline = 'alphabetic'; c.fillStyle = '#fff'; let y = top;
   if (mine.on.has('title')) {
     font(600, 36); c.globalAlpha = 0.8; c.fillText(`${SPORT[mine.sport] || 'Training'} · ${X.dayText(mine.date, { day: 'numeric', month: 'long', year: 'numeric' })}`, M, y + 36); c.globalAlpha = 1; y += 60;
@@ -82,11 +101,11 @@ async function draw() {
   if (parts.length && h > 120) {
     const lines = fitRoute(parts, M + 20, y + 40, W - 2 * M - 40, h); c.lineJoin = c.lineCap = 'round';
     const path = () => { c.beginPath(); for (const l of lines) l.forEach(([a, b], i) => (i ? c.lineTo(a, b) : c.moveTo(a, b))); c.stroke(); };
-    if (!clear) { c.strokeStyle = 'rgba(46,123,255,.35)'; c.lineWidth = 30; path(); } c.strokeStyle = clear || mine.look === 'photo' ? '#fff' : '#5c98ff'; c.lineWidth = 11; path();
+    c.strokeStyle = 'rgba(46,123,255,.35)'; c.lineWidth = 30; path(); c.strokeStyle = mine.look === 'photo' ? '#fff' : '#5c98ff'; c.lineWidth = 11; path();
   }
   c.shadowBlur = 0; c.shadowColor = 'transparent';
-  const blob = await new Promise(r => canvas.toBlob(r, clear ? 'image/png' : 'image/jpeg', 0.92)); if (P !== mine || mine.run !== run || !blob) return;
-  mine.file = new File([blob], `training-${mine.date}.${clear ? 'png' : 'jpg'}`, { type: blob.type }); btn.forEach(b => { b.disabled = false; });
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.92)); if (P !== mine || mine.run !== run || !blob) return;
+  mine.file = new File([blob], `training-${mine.date}.jpg`, { type: blob.type }); btn.forEach(b => { b.disabled = false; });
 }
 
 const seg = (name, label, now, list) => `<fieldset><legend>${label}</legend><div class="seg">${list.map(([k, l]) => `<label><input type="radio" name="${name}" value="${k}" ${k === now ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>`;
@@ -99,21 +118,21 @@ export async function open(t) {
   P = { ...t, d, values: vals, look: 'dark', format: 'story', on: new Set(['title', ...(FIGURE[t.sport] ? ['figure'] : []), ...(has ? ['route'] : []), ...vals.filter(v => !v.off).map(v => v.k)]), photo: null, file: null };
   const chips = [['title', 'Titel'], ...(FIGURE[t.sport] ? [['figure', 'Sportler']] : []), ...(has ? [['route', 'Strecke']] : []), ...vals.map(v => [v.k, v.name])];
   openSheet('Bild teilen', `<div id="share" class="stack"><canvas id="share-img" role="img" aria-label="Vorschau: ${esc(t.name)}${vals.length ? ', ' + vals.map(v => `${v.name} ${esc(v.text)}`).join(', ') : ''}"></canvas>
-    ${seg('look', 'Hintergrund', 'dark', [['dark', 'Dunkel'], ['photo', 'Foto'], ['clear', 'Ohne']])}
+    ${seg('look', 'Hintergrund', 'dark', [['dark', 'Dunkel'], ['photo', 'Foto'], ['clear', 'Overlay']])}
     <label class="stack" data-sh="photo" hidden><span class="small">Foto auswählen</span><input class="plainfield" type="file" accept="image/*"></label>
     <div data-sh="format">${seg('format', 'Format', 'story', [['story', 'Story'], ['post', 'Beitrag']])}</div>
-    <p class="soft small" data-sh="clear" hidden>So kannst du die Werte über dein eigenes Foto legen: Tippe auf „Kopieren“, öffne in Instagram deine Story mit Foto und füge das Bild dort ein.</p>
+    <div class="stack" data-sh="clear" hidden><p class="soft small">Wähle eine Vorlage und tippe auf „In Zwischenablage“. Öffne dann in Instagram deine Story mit Foto und füge sie dort ein. Der Hintergrund ist durchsichtig.</p><div class="overlays" role="group" aria-label="Vorlage"></div></div>
     <label class="stack"><span class="small">Titel</span><input class="plainfield" name="title" maxlength="60" value="${esc(t.name)}"></label>
-    <fieldset><legend>Was soll drauf?</legend><div class="chips">${chips.map(([k, l]) => `<label class="chip"><input type="checkbox" name="on" value="${k}" ${P.on.has(k) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
+    <fieldset><legend>Was soll drauf?</legend><div class="chips">${chips.map(([k, l]) => `<label class="chip" ${['title', 'figure', 'route'].includes(k) ? 'data-sh-full' : ''}><input type="checkbox" name="on" value="${k}" ${P.on.has(k) ? 'checked' : ''}>${l}</label>`).join('')}</div></fieldset>
     ${has ? `<p class="${ends ? 'soft small' : 'banner'}">${ends ? 'Start, Ziel und deine privaten Orte sind nicht auf dem Bild. Andere könnten die Strecke an ihrer Form trotzdem erkennen.' : 'Achtung: Start und Ziel sind bei dir sichtbar, auch auf diesem Bild. Ändern kannst du das unter „Mehr“.'}</p>` : ''}
-    <p class="error" role="alert"></p>
-    <button type="button" class="btn main" data-sh-go="send" disabled>${canShare() ? 'Teilen' : 'Bild speichern'}</button>
-    <button type="button" class="btn" data-sh-go="copy" hidden disabled>Kopieren</button>
     <button type="button" class="btn" data-unit="${esc(t.u.id)}">Zurück zur Einheit</button>
-    <p class="soft small">Das Bild entsteht auf deinem Gerät. Es verlässt dein Handy erst, wenn du es teilst.</p></div>`);
+    <p class="soft small">Das Bild entsteht auf deinem Gerät. Es verlässt dein Handy erst, wenn du es teilst.</p>
+    <div class="foot"><p class="error" role="alert"></p><button type="button" class="btn main" data-sh-go="copy" hidden disabled>In Zwischenablage</button>
+    <button type="button" class="btn main" data-sh-go="send" disabled>${canShare() ? 'Teilen' : 'Bild speichern'}</button></div></div>`);
   const root = $('#share'), err = root.querySelector('.error'), part = k => root.querySelector(`[data-sh=${k}]`), show = () => {
-    part('photo').hidden = P.look !== 'photo'; part('format').hidden = P.look === 'clear'; part('clear').hidden = P.look !== 'clear';
-    root.querySelector('[data-sh-go=copy]').hidden = P.look !== 'clear' || !window.ClipboardItem;
+    part('photo').hidden = P.look !== 'photo'; part('format').hidden = P.look === 'clear'; const clear = P.look === 'clear', copy = clear && !!window.ClipboardItem; part('clear').hidden = !clear; $('#share-img').hidden = clear;
+    root.querySelectorAll('[data-sh-full]').forEach(x => { x.hidden = clear; }); root.querySelector('[data-sh-go=copy]').hidden = !copy; root.querySelector('[data-sh-go=send]').classList.toggle('main', !copy);
+    root.querySelector('[data-sh-go=send]').textContent = canShare() ? (clear ? 'Speichern oder teilen' : 'Teilen') : 'Bild speichern';
   };
   root.addEventListener('input', e => { if (e.target.name === 'title') { P.name = e.target.value.trim(); draw().catch(() => {}); } });
   root.addEventListener('change', async e => {
@@ -126,8 +145,9 @@ export async function open(t) {
     draw().catch(() => { err.textContent = 'Das Bild ließ sich nicht erstellen.'; });
   });
   root.addEventListener('click', async e => {
+    const o = e.target.closest('[data-overlay]'); if (o) { P.overlay = o.dataset.overlay; err.textContent = ''; return draw().catch(() => { err.textContent = 'Das Bild ließ sich nicht erstellen.'; }); }
     const go = e.target.closest('[data-sh-go]')?.dataset.shGo; if (!go || !P?.file) return; err.textContent = '';
-    if (go === 'copy') { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': P.file })]); X.toast('Kopiert'); } catch { err.textContent = 'Kopieren geht hier nicht. Tippe stattdessen auf „Teilen“ und sichere das Bild.'; } return; }
+    if (go === 'copy') { try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': P.file })]); X.toast('In der Zwischenablage'); } catch { err.textContent = 'Kopieren geht hier nicht. Nimm stattdessen den Knopf darunter und sichere das Bild.'; } return; }
     if (navigator.canShare?.({ files: [P.file] })) { try { await navigator.share({ files: [P.file] }); return; } catch (x) { if (x.name === 'AbortError') return; } }
     const a = document.createElement('a'); a.href = URL.createObjectURL(P.file); a.download = P.file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   });
