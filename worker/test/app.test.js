@@ -500,6 +500,29 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   assert.deepEqual(page.errors, []); await page.context().close();
 }
 
+// ---------- KI-Plan in Blöcken: weiterplanen, Angaben, Vorschlag ----------
+for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
+  if (!mine()) continue;
+  const s = await normal(), tag = `${width}-bloecke`, ai = fakeAI(s); ai.full = true;
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.post('/v1/race', { name: 'Sommer <b> Tri', date: addDays(T, 110), type: 'olympic', prio: 'A' });
+  const page = await open(s, { width, theme }), sheet = () => page.innerText('#sheet'), on = () => page.waitForSelector('[data-rp=change]'), finish = async () => { for (let i = 0; i < 40 && s.storage.map.get('rennplan')?.state === 'run'; i++) { s.later(6); await s.alarm(); } };
+  const jump = async t => { s.clock.now = Date.parse(t); await page.clock.setFixedTime(s.clock.now); await s.pushCron(); await page.reload(); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); };
+  await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); await page.click('[data-ai]'); await page.click('[data-rp=start]'); await page.waitForSelector('#rpstart');
+  await step(`${tag}: Kosten`, async () => { assert.match(await sheet(), /Zuerst 4 von 16 Wochen, geschätzt etwa 0,80 US-Dollar/); assert.match(await sheet(), /stößt du später selbst an/); assert.equal(await page.isChecked('[name=auto]'), false); await page.check('[name=auto]'); assert.match(await sheet(), /Alle 16 Wochen zusammen kosten geschätzt etwa 2,00 US-Dollar/); });
+  await page.locator('[name=auto]').evaluate(e => e.scrollIntoView({ block: 'center' })); await inspect(page, `${tag}-start`); await page.click('#rpstart .btn.main'); await page.waitForSelector('#rplan'); await finish(); await page.waitForSelector('#rplan [data-rp=apply].main', { timeout: 30000 });
+  await step(`${tag}: Vorschlag`, async () => { const t = await sheet(); assert.match(t, /Der Vorschlag ist fertig/); assert.match(t, /Woche 5[^]*h, folgt/); }); await inspect(page, `${tag}-vorschlag`); await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await step(`${tag}: ruhig im Kalender`, async () => assert.equal(await page.locator('#main [data-rp=show]').count(), 0));
+  await page.click('[data-ai]'); await page.click('[data-rp=start]'); await on(); await page.waitForTimeout(320); await step(`${tag}: wartet`, async () => assert.match(await sheet(), /Im Kalender bis 5\. April\. Die nächsten Wochen kommen ab 30\. März als Vorschlag\.[^]*im Kalender[^]*folgt/)); await inspect(page, `${tag}-wartet`);
+  await page.click('[data-rp=change]'); await page.waitForSelector('#rpchange'); await page.click('#rpchange .btn.main'); await step(`${tag}: nichts angegeben`, async () => assert.match(await page.innerText('#sheet .error'), /was anders ist/)); await inspect(page, `${tag}-anders`);
+  await page.fill('#rpchange [name=from]', addDays(T, 2)); await page.click('#rpchange .btn.main'); await step(`${tag}: Ende fehlt`, async () => assert.match(await page.innerText('#sheet .error'), /Anfang und Ende/)); await page.fill('#rpchange [name=from]', '');
+  await page.locator('#rpchange .chip:has([value=short])').click(); await page.click('#rpchange .btn.main'); await page.waitForSelector('#rplan'); await finish(); await page.waitForSelector('#rplan [data-rp=apply].main', { timeout: 30000 }); await inspect(page, `${tag}-angepasst`); await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await jump('2026-03-27T10:00:00Z'); await step(`${tag}: Frage`, () => has(page, /Die nächsten Wochen kommen ab 30\. März\. Ist etwas anders, sag es vorher\./)); await inspect(page, `${tag}-frage`);
+  await jump('2026-03-30T10:00:00Z'); await step(`${tag}: plant`, () => has(page, /Die KI plant deine nächsten Wochen/)); await finish(); await page.reload(); await settle(page); await go(page, 'cal'); await step(`${tag}: nächste da`, () => has(page, /Deine nächsten Wochen sind geplant/)); await page.click('[data-rp=show]'); await page.waitForSelector('#rplan [data-rp=apply]'); await page.click('[data-rp=discard]'); await page.click('[data-rp=discard]'); await page.waitForSelector('#sheet', { state: 'hidden' });
+  await page.click('[data-rp=show]'); await on(); await page.waitForTimeout(320); await step(`${tag}: aus`, async () => assert.match(await sheet(), /Automatisch weiterplanen ist aus[^]*Automatisch weiterplanen einschalten[^]*Nächste Wochen planen/)); await inspect(page, `${tag}-aus`); await page.click('[data-rp=auto]'); await step(`${tag}: wieder an`, () => page.waitForFunction(() => /ausschalten/.test(document.querySelector('#sheet').innerText)));
+  await page.click('[data-rp=end]'); await page.click('[data-rp=end]'); await page.waitForSelector('#sheet', { state: 'hidden' }); await step(`${tag}: beendet`, () => { assert.equal(s.storage.map.has('rennplan'), false); assert.ok([...s.storage.map.values()].some(p => p?.ai)); });
+  assert.deepEqual(page.errors, []); await page.context().close();
+}
+
 // ---------- Uhr und Krafttraining zusammengefügt ----------
 if (mine()) {
   const y = addDays(T, -1), at = t => localToUtc(y, t, 'Europe/Berlin'), s = await normal({ garmin: { acts: [activity(77, y, '18:00', 'strength_training', 55, { name: 'Oberkörper' })] } });

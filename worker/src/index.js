@@ -19,11 +19,11 @@ import { cleanImport, overlay } from './imported.js';
 import { MAX_DAYS, progress, RANGES, spans } from './longterm.js';
 import { allLogs, mergeSetup, sessionExtras, strengthView } from './strength.js';
 import { addCustom, cleanExercise, cleanFocus, cleanNew, coachedMinutes, fitCoached, spotNames, spots, strengthFrame, strengthInput } from './coach.js';
-import { cleanMix, mixOf, planDates, planWeeks, raceInput, recap, unitSports } from './raceplan.js';
+import { blockDates, blockEnd, cleanChange, cleanMix, laterChange, mixOf, planDates, planWeeks, raceInput, recap, unitSports, withChange } from './raceplan.js';
 import { already, CHECK_TEXT, cleanDevice, cleanEndpoint, coachText, deviceId, isDue, localMinutes, MAX_DEVICES, newKeys, push, TEST_TEXT, todayText } from './push.js';
-import { AI_SPORTS, AiError, AIMS, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
+import { AI_SPORTS, AiError, AIMS, AiWait, physioCheck, UNIT_SPORTS, weekDraft } from './ai.js';
 
-const VERSION = '1.52.0';
+const VERSION = '1.53.0';
 const NORM_VERSION = 3; // erhöhen, wenn sich das Auslesen ändert: dann wird alles einmal neu geladen
 const MIN = 60000;
 const FIRST_DAYS = 120;
@@ -36,7 +36,7 @@ const DETAIL = 5, READABLE = 2; // erhöhen, wenn aus den Originaldateien mehr g
 const isRead = (file, type) => file?.v >= (sportOf(type) === 'swim' ? DETAIL : 4); // Stand 5 liest nur beim Schwimmen mehr
 const holdsUp = e => ['key', 'rate'].includes(e.kind) || (e.kind === 'other' && (!e.status || e.status >= 500)); // liegt an Garmin, nicht an der Datei
 const AI_PER_DAY = 10; // Kostenbremse
-const PLAN_TRIES = 3, PLAN_WAIT = 2 * MIN; // KI-Plan bis zum Rennen: Versuche je Woche und Pause dazwischen
+const PLAN_TRIES = 3, PLAN_WAIT = 2 * MIN, BATCH_WAIT = 5 * MIN; // KI-Plan bis zum Rennen: Versuche je Woche und Pause dazwischen
 const DAY = 1440 * MIN;
 const PUSH_CRON = '*/5 * * * *'; // genau wie in wrangler.jsonc
 const LOGIN_DAYS = 60, LOGIN_MAX_DAYS = 365, LOGINS = 20; // Anmeldung endet 60 Tage nach der letzten Nutzung, spätestens nach einem Jahr
@@ -260,7 +260,7 @@ export class Store {
     const url = new URL(request.url);
     try {
       if (url.pathname === '/cron') { await this.refresh('cron'); await this.filesSoon(); return json({ ok: true }); }
-      if (url.pathname === '/cron-push') { await this.pushDue(); return json({ ok: true }); }
+      if (url.pathname === '/cron-push') { await Promise.all([this.pushDue(), this.planDue().catch(e => console.error(e?.stack))]); return json({ ok: true }); }
       if (url.pathname === '/session') return await this.session(); // nur vom Worker, nachdem die Kontenliste zugestimmt hat
       if (url.pathname === '/v1/login' && request.method === 'POST') return await this.login(request);
       const access = await this.access(request, url);
@@ -1040,7 +1040,8 @@ export class Store {
     const used = await this.db.get('ki');
     const n = used?.date === today ? used.n : 0;
     if (n >= AI_PER_DAY) return fail(429, 'ailimit', `Für heute sind ${AI_PER_DAY} Entwürfe erreicht. Morgen geht es weiter.`);
-    if (this.job || (await this.db.get('rennplan'))?.state === 'run') return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+    const rp = await this.db.get('rennplan');
+    if (this.job || (rp?.state === 'run' && !rp.later)) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     if (goal !== old) await this.db.put('goal', goal); // Das Konzept gilt auch für die Auswertung und den nächsten Plan.
     const job = this.runDraft({ monday: b.monday, hours, dates, goal, focus, note, used: { date: today, n: n + 1 } }).finally(() => { this.job = null; });
     this.job = job;
@@ -1063,9 +1064,9 @@ export class Store {
   }
 
   // Eine Woche von der KI, geprüft. plan: Lage im Plan bis zum Rennen (seit 1.35), sonst null.
-  async draftWeek({ monday, hours, dates, goal, focus, note, epoch, plan = null }) {
+  async draftWeek({ monday, hours, dates, goal, focus, note, epoch, plan = null, later = null }) {
     const { input, own, phase, frame, first, sport, sports } = await this.aiInput({ monday, hours, dates, goal, focus, plan });
-    const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null), ask = { apiKey: this.aiKey, fetch: this.http, onCost };
+    const onCost = usd => (epoch === this.epoch ? this.addCost(usd) : null), ask = { apiKey: this.aiKey, fetch: this.http, onCost, ...(later && { later }) };
     const draft = await weekDraft({ ...ask, input, dates, ids: frame && frame.all.map(e => e.id), sport, plan: !!plan, sports });
     let units = this.cleanUnits(list(draft.units, 20).map(u => (isObj(u) ? { ...u, exercises: undefined, ex: u.exercises } : u)), dates, null, true).filter(u => sports.includes(u.sport)), check = {};
     units = units.map(({ steps, ...u }) => (u.sport === 'strength' || !steps ? u : { ...u, steps }));
@@ -1130,7 +1131,7 @@ export class Store {
       // Selbst geplante Einheiten bleiben beim Übernehmen stehen. Titel und Notizen werden nicht gesendet.
       bereits_geplant: own.map(p => ({ datum: p.date, sportart: p.sport, minuten: Math.round(p.dur / 60), meter: p.dist })),
       letzte_vier_wochen: past.map(perSport),
-      ...(plan ? { plan: { woche: plan.nr, wochen_gesamt: plan.total, 'wochen_bis_wettkampf': plan.left }, vorherige_planwochen: plan.before } : {}),
+      ...(plan ? { plan: { woche: plan.nr, wochen_gesamt: plan.total, 'wochen_bis_wettkampf': plan.left, ...(plan.back ? { wiedereinstieg: true } : {}) }, vorherige_planwochen: plan.before } : {}),
     };
     const base = { input, own, phase: input.phase, sport, sports };
     if (!focus || !sports.includes('strength')) return base;
@@ -1214,9 +1215,11 @@ export class Store {
     return d;
   }
   // ---------- KI-Plan bis zum Rennen (seit 1.35) ----------
-  // Die KI plant Woche für Woche bis zum gewählten Rennen, je Wecker eine. Stand unter „rennplan“, fertige Wochen unter „j:“ und dem Montag.
-  // Alles ist nur ein Entwurf: In den Kalender kommt er erst beim Übernehmen.
-  async dropRacePlan() { await this.db.delete('rennplan'); await this.deleteKeys(Object.keys(await this.listAll('j:')).map(k => 'j:' + k)); }
+  // Die KI plant Woche für Woche, je Wecker eine, seit 1.53 in Blöcken von vier Wochen. Stand unter „rennplan“, fertige Wochen unter „j:“ und dem Montag.
+  // weeks: alle Wochen bis zum Rennen, done = geplant, in = im Kalender. to: Ende des Blocks. redo: Montage, die nach einer Angabe des Nutzers neu entstehen.
+  // state: run, stop, ready (Entwurf) und on (übernommen, der nächste Block folgt). Beim Besitzer kommt jeder Block als Vorschlag, bei anderen Konten direkt in den Kalender.
+  async dropRacePlan() { await this.db.delete('rennplan'); await this.dropWeeks(); }
+  async dropWeeks() { await this.deleteKeys(Object.keys(await this.listAll('j:')).map(k => 'j:' + k)); }
   async racePlan() {
     const r = await this.db.get('rennplan');
     if (!r) return null;
@@ -1224,19 +1227,30 @@ export class Store {
     if (r.state === 'run' && (await this.db.getAlarm()) === null) await this.db.setAlarm(this.now() + 1000); // der Wecker darf nie fehlen
     return r;
   }
-  async racePlanState() { const r = await this.racePlan(); return r && { state: r.state, race: r.race, name: r.name, date: r.date, total: r.weeks.length, done: r.weeks.filter(w => w.done).length, message: r.message || null }; }
+  block(r) { return r.redo ? r.weeks.filter(w => r.redo.includes(w.monday)) : r.weeks.slice(0, r.to ?? r.weeks.length).filter(w => !w.in); }
+  // Wann der nächste Block dran ist. Sind Wochen schon verstrichen, zählt die laufende.
+  nextBlock(r) { const w = r.weeks.find(x => !x.in); return w ? { ...blockDates(w.monday), monday: w.monday } : null; }
+  async racePlanState() {
+    const r = await this.racePlan(); if (!r) return null;
+    const list = this.block(r), last = r.weeks.findLast(w => w.in), next = this.nextBlock(r), today = this.today();
+    return {
+      state: r.state, race: r.race, name: r.name, date: r.date, total: list.length, done: list.filter(w => w.done).length, all: r.weeks.length, message: r.message || null,
+      auto: !!r.auto, follow: !!last, redo: !!r.redo, direct: !this.owner, until: last ? addDays(last.monday, 6) : null, later: !!r.later,
+      ...(r.state === 'on' ? { due: next?.due || null, open: !!next && today >= next.ask, undo: !!r.undo && today <= r.undo.until } : {}),
+    };
+  }
   // Speichert nur, solange es noch derselbe Plan ist. week: Montag der fertigen Woche.
   async racePlanSave(id, more, week = null) {
     const r = await this.db.get('rennplan');
     if (r?.id !== id) return null;
     const v = { ...r, ...more, weeks: r.weeks.map(w => (w.monday === week ? { ...w, done: true } : w)) };
     if (r.state === 'stop' && more.state === undefined) v.next = null; // inzwischen angehalten
-    if (v.state === 'run' && v.weeks.every(w => w.done)) Object.assign(v, { state: 'ready', next: null });
-    else if (v.state === 'stop' && v.weeks.every(w => w.done)) Object.assign(v, { state: 'ready', message: null });
-    if (v.state === 'ready') delete v.note; // der Freitext wird nicht mehr gebraucht
+    if (['run', 'stop'].includes(v.state) && this.block(v).every(w => w.done)) Object.assign(v, { state: 'ready', next: null, message: null });
+    if (v.state === 'ready') { delete v.note; delete v.jobs; } // der Freitext wird nicht mehr gebraucht
     await this.db.put('rennplan', v);
+    if (r.state === 'run' && v.state === 'ready' && !this.owner) { await this.racePlanApply(v, true); await this.notify(coachText(v.redo ? 'Dein Plan ist angepasst und steht im Kalender.' : 'Deine nächsten Wochen stehen im Kalender.')); }
     // Nur was von selbst passiert ist. Anhalten von Hand hat keine Meldung.
-    if (r.state === 'run' && v.state === 'ready') await this.notify(coachText('Dein Plan bis zum Rennen ist fertig.'));
+    else if (r.state === 'run' && v.state === 'ready') await this.notify(coachText(v.redo ? 'Dein Plan ist angepasst. Sieh dir den Vorschlag an.' : v.to < v.weeks.length || v.weeks.some(w => w.in) ? 'Deine nächsten Wochen sind geplant. Sieh dir den Vorschlag an.' : 'Dein Plan bis zum Rennen ist fertig.'));
     else if (r.state === 'run' && v.state === 'stop' && v.message) await this.notify(coachText('Der Plan bis zum Rennen ist angehalten.'));
     return v;
   }
@@ -1244,25 +1258,97 @@ export class Store {
     const r = await this.db.get('rennplan'), epoch = this.epoch, today = this.today(), stop = message => this.racePlanSave(r.id, { state: 'stop', next: null, message });
     const races = Object.values(await this.listAll('r:')), race = races.find(x => x.id === r.race), goal = await this.db.get('goal');
     if (!race || !goal || race.date !== r.date || race.type !== r.type) return stop('Das Rennen wurde inzwischen geändert. Verwirf den Plan und erstelle ihn neu.');
-    const i = r.weeks.findIndex(w => !w.done), { monday } = r.weeks[i], dates = planDates(monday, { today, race, races });
-    if (!dates.length) return this.racePlanSave(r.id, { next: this.now() }, monday);
+    const first = this.block(r).find(w => !w.done); if (!first) return this.racePlanSave(r.id, {});
+    const i = r.weeks.indexOf(first), { monday } = first, all = planDates(monday, { today, race, races });
+    if (!all.length) return this.racePlanSave(r.id, { next: this.now() }, monday);
+    // Niemand wartet darauf: nachts nicht weiter, damit auch keine Mitteilung kommt.
+    const clock = localMinutes(this.now(), this.tz);
+    if (r.later && (clock < 7 * 60 || clock >= 21 * 60)) return this.racePlanSave(r.id, { next: this.now() + 30 * MIN });
     if (!this.aiKey) return stop('Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
     if (aiBudget !== null && usd >= aiBudget) return stop('Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern und dann weiterplanen.');
-    const target = (await this.summary(null, race.date)).season.weeks.find(w => w.monday === monday)?.target, hours = Math.max(0.5, Math.min(40, (target || 0) / 3600));
-    const before = Object.values(await this.listAll('j:')).filter(w => w.monday < monday).sort((a, b) => a.monday.localeCompare(b.monday));
-    try {
-      const { notes, focus, note, ...week } = await this.draftWeek({ monday, hours, dates, goal, focus: r.focus, note: r.note || '', epoch, plan: { nr: i + 1, total: r.weeks.length, left: r.weeks.length - 1 - i, before: recap(before) } });
+    // Die Stunden folgen immer der Phase. Weniger werden sie nur durch eine Angabe des Nutzers.
+    const target = (await this.summary(null, race.date)).season.weeks.find(w => w.monday === monday)?.target, plain = Math.max(0.5, Math.min(40, (target || 0) / 3600));
+    const { hours, dates, back } = withChange(r.change, { monday, hours: plain, dates: all });
+    const before = [...(r.before || []), ...Object.values(await this.listAll('j:'))].filter(w => w.monday < monday).sort((a, b) => a.monday.localeCompare(b.monday));
+    const keep = async week => {
       if (epoch !== this.epoch || (await this.db.get('rennplan'))?.id !== r.id) return null; // inzwischen verworfen oder gelöscht
-      await this.db.put('j:' + monday, { monday, hours, dates, notes: notes || [], style: goal.style || '', ...week });
-      return this.racePlanSave(r.id, { tries: 0, next: this.now() }, monday);
+      await this.db.put('j:' + monday, { monday, hours, dates: all, style: goal.style || '', ...week });
+      return this.racePlanSave(r.id, { tries: 0, next: this.now(), jobs: {}, straight: false }, monday);
+    };
+    if (!dates.length) return keep({ summary: 'In dieser Woche hast du frei.', units: [], own: [], notes: [], phase: null, swims: false });
+    const later = r.later && !r.straight ? { jobs: r.jobs || {}, now: this.now(), save: async (n, job) => { const cur = await this.db.get('rennplan'); if (epoch === this.epoch && cur?.id === r.id) await this.db.put('rennplan', { ...cur, jobs: { ...cur.jobs, [n]: job } }); } } : null;
+    try {
+      const { notes, focus, note, ...week } = await this.draftWeek({ monday, hours, dates, goal, focus: r.focus, note: r.note || '', epoch, later, plan: { nr: i + 1, total: r.weeks.length, left: r.weeks.length - 1 - i, before: recap(before), back } });
+      return await keep({ notes: notes || [], ...week });
     } catch (e) {
+      if (epoch !== this.epoch) return null;
+      if (e instanceof AiWait) return this.racePlanSave(r.id, e.direct ? { straight: true, jobs: {}, next: this.now() } : { next: this.now() + BATCH_WAIT });
       if (!(e instanceof AiError)) throw e;
       console.error('KI-Fehler: ' + e.kind); // ohne Inhalte
-      if (epoch !== this.epoch) return null;
       const tries = r.tries + 1;
       return ['busy', 'network', 'answer'].includes(e.kind) && tries < PLAN_TRIES ? this.racePlanSave(r.id, { tries, next: this.now() + PLAN_WAIT }) : stop(e.message);
     }
+  }
+  // Alle fünf Minuten, ohne KI: fragt drei Tage vorher nach und beginnt eine Woche vor dem Ende den nächsten Block.
+  async planDue() {
+    const r = await this.db.get('rennplan');
+    if (r?.state === 'run' && (await this.db.getAlarm()) === null) await this.db.setAlarm(this.now() + 1000);
+    if (r?.state !== 'on') return;
+    const today = this.today(), next = this.nextBlock(r), clock = localMinutes(this.now(), this.tz);
+    if (r.date <= today) return this.dropRacePlan();
+    if (!next || today < next.ask || clock < 9 * 60 || clock >= 21 * 60) return;
+    if (!r.asked) {
+      await this.db.put('rennplan', { ...r, asked: today });
+      return this.notify(coachText(r.auto ? 'Bald kommen deine nächsten Wochen. Ist etwas anders, sag es vorher in der App.' : 'Dein Plan endet bald. Plane die nächsten Wochen in der App.'));
+    }
+    if (r.auto && today >= next.due && r.asked < today && !this.job) await this.racePlanNext(r, true);
+  }
+  async racePlanNext(r, later) {
+    const race = Object.values(await this.listAll('r:')).find(x => x.id === r.race), today = this.today(), start = this.nextBlock(r)?.monday, from = start > mondayOf(today) ? start : mondayOf(today);
+    if (!race || race.date <= today) { await this.dropRacePlan(); await this.notify(coachText('Der Plan ist beendet, weil das Rennen nicht mehr eingetragen ist.')); return; }
+    const old = r.weeks.filter(w => w.in && w.monday < from), weeks = [...old, ...planWeeks(from, race.date)];
+    if (weeks.length === old.length) return; // das Rennen liegt jetzt früher, es fehlt nichts
+    const now = this.now(), { undo, redo, asked, jobs, straight, message, ...rest } = r;
+    await this.db.put('rennplan', { ...rest, name: race.name, date: race.date, type: race.type, weeks, to: blockEnd(weeks.length, old.length), state: 'run', later, tries: 0, next: now });
+    await this.db.setAlarm(now);
+  }
+  // Der Nutzer meldet: krank oder Pause, freie Tage, weniger Zeit, Beschwerden. Betroffene Wochen im Kalender entstehen neu, der nächste Block rechnet es mit ein.
+  async racePlanChange(r, b) {
+    if (r.state !== 'on') throw new BadRequest('Übernimm oder verwirf zuerst den offenen Vorschlag.');
+    if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
+    if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+    const today = this.today(), note = text(b.note, 500), change = cleanChange(b, today, r.change);
+    if (note && b.noteOk !== true) throw new BadRequest('Bitte stimme zu, dass dein Text an Anthropic geht.');
+    if (!note && !b.pause && !change.off && change.max === undefined) throw new BadRequest('Bitte gib an, was anders ist.');
+    const races = Object.values(await this.listAll('r:')), race = races.find(x => x.id === r.race);
+    if (!race || race.date !== r.date || race.type !== r.type) throw new BadRequest('Das Rennen wurde inzwischen geändert. Beende den Plan und erstelle ihn neu.');
+    const season = (await this.summary(null, race.date)).season.weeks;
+    const redo = r.weeks.filter(w => w.in && w.monday >= mondayOf(today)).filter(w => {
+      const dates = planDates(w.monday, { today, race, races });
+      return dates.length && (note || withChange(change, { monday: w.monday, hours: (season.find(x => x.monday === w.monday)?.target || 0) / 3600, dates }).changed);
+    }).map(w => w.monday);
+    const now = this.now(), { undo, jobs, straight, ...rest } = r, v = { ...rest, change };
+    if (!redo.length) { await this.db.put('rennplan', note ? { ...v, note } : v); return null; } // betrifft erst den nächsten Block
+    await this.db.put('rennplan', { ...v, ...(note ? { note } : {}), redo, weeks: r.weeks.map(w => (redo.includes(w.monday) ? { ...w, done: false } : w)), state: 'run', later: false, tries: 0, next: now });
+    await this.db.setAlarm(now);
+    return null;
+  }
+  // Zurück zu dem, was im Kalender steht. Die neue Kennung sorgt dafür, dass eine laufende Anfrage nichts mehr speichert.
+  async racePlanBack(r) {
+    const { redo, undo, note, jobs, straight, message, next, later, change, ...rest } = r, weeks = r.weeks.map(w => ({ ...w, done: !!w.in })), n = weeks.filter(w => w.in).length;
+    if (!n) return this.dropRacePlan();
+    await this.dropWeeks();
+    await this.db.put('rennplan', { ...rest, id: crypto.randomUUID(), weeks, to: n, state: 'on', ...(redo ? {} : { auto: false, asked: this.today(), ...(change ? { change } : {}) }) });
+  }
+  // Nur bei Konten, in deren Kalender ein Block direkt kommt. Von Hand Geändertes und Vergangenes bleibt.
+  async racePlanUndo(r) {
+    const today = this.today(), u = r.undo;
+    if (r.state !== 'on' || !u || today > u.until) throw new BadRequest('Das lässt sich nicht mehr zurücknehmen.');
+    const all = await this.listAll('p:');
+    await this.deleteKeys(u.ids.filter(id => all[id]?.ai && all[id].date >= today).map(id => 'p:' + id));
+    await this.putAll(Object.fromEntries(u.old.filter(p => p.date >= today).map(p => ['p:' + p.id, p])));
+    await this.racePlanBack({ ...r, weeks: u.redo ? r.weeks : r.weeks.map(w => (u.weeks.includes(w.monday) ? { ...w, in: false } : w)), ...(u.redo ? { redo: u.weeks } : {}) });
   }
   async racePlanStart(b) {
     if (!this.aiKey) return fail(409, 'noaikey', 'Auf dem Server fehlt der KI-Schlüssel (ANTHROPIC_API_KEY).');
@@ -1281,10 +1367,11 @@ export class Store {
     if (!weeks.length) throw new BadRequest('Bis zu diesem Rennen ist keine ganze Woche mehr. Beginne mit dieser Woche.');
     const { aiBudget } = await this.settings(), { usd } = await this.aiCost();
     if (aiBudget !== null && usd >= aiBudget) return fail(429, 'aibudget', 'Deine Kostengrenze für diesen Monat ist erreicht. Du kannst sie unter „Mehr“ ändern.');
-    if (this.job || (await this.db.get('rennplan'))?.state === 'run') return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+    const rp = await this.db.get('rennplan');
+    if (this.job || (rp?.state === 'run' && !rp.later)) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
     await this.dropRacePlan();
     const now = this.now();
-    await this.db.put({ ['r:' + race.id]: race, goal: { ...goal, style }, rennplan: { id: crypto.randomUUID(), state: 'run', race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], ...(note ? { note } : {}), weeks, at: now, tries: 0, next: now } });
+    await this.db.put({ ['r:' + race.id]: race, goal: { ...goal, style }, rennplan: { id: crypto.randomUUID(), state: 'run', auto: b.auto === true, to: blockEnd(weeks.length, 0), race: race.id, name: race.name, date: race.date, type: race.type, focus: cleanFocus(b.strength) || [], ...(note ? { note } : {}), weeks, at: now, tries: 0, next: now } });
     await this.db.setAlarm(now);
     return json({ ok: true, summary: await this.summary() });
   }
@@ -1297,31 +1384,49 @@ export class Store {
       if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
       if (r.state === 'stop') { await this.racePlanSave(r.id, { state: 'run', tries: 0, next: this.now(), message: null }); await this.db.setAlarm(this.now()); }
     }
-    else if (b.action === 'discard') await this.dropRacePlan();
+    else if (b.action === 'discard') await this.racePlanBack(r);
+    else if (b.action === 'end') await this.dropRacePlan(); // was im Kalender steht, bleibt
     else if (b.action === 'apply') await this.racePlanApply(r);
+    else if (b.action === 'auto') await this.db.put('rennplan', { ...r, auto: b.on === true });
+    else if (b.action === 'undo') await this.racePlanUndo(r);
+    else if (b.action === 'change') { const bad = await this.racePlanChange(r, b); if (bad) return bad; }
+    else if (b.action === 'next') {
+      const next = this.nextBlock(r);
+      if (r.state !== 'on' || !next || this.today() < next.ask) throw new BadRequest('Die nächsten Wochen sind noch nicht dran.');
+      if (this.job) return fail(409, 'aibusy', 'Es entsteht gerade schon ein Entwurf.');
+      await this.racePlanNext(r, false);
+    }
     else throw new BadRequest('Diese Aktion gibt es nicht.');
     return json({ ok: true, summary: await this.summary() });
   }
   // Ersetzt frühere KI-Einheiten nur in den fertigen Wochen und nur ab heute. Eigene bleiben.
-  async racePlanApply(r) {
+  async racePlanApply(r, direct = false) {
+    if (r.state === 'on') throw new BadRequest('Es gibt gerade keinen offenen Vorschlag.');
     if (r.state === 'run') throw new BadRequest('Der Plan ist noch nicht fertig. Halte ihn erst an.');
     const today = this.today(), find = this.finder(await this.custom()), z = await this.zones(), weeks = Object.values(await this.listAll('j:'));
     const dates = weeks.flatMap(w => w.dates).filter(d => d >= today), units = weeks.flatMap(w => this.cleanUnits(w.units, w.dates.filter(d => d >= today), find, false, z));
-    if (!units.length) throw new BadRequest('Der Plan ist leer.');
     const all = Object.values(await this.listAll('p:')), gone = all.filter(p => p.ai && dates.includes(p.date));
+    if (!units.length && !gone.length && !direct) throw new BadRequest('Der Plan ist leer.');
     if (all.length - gone.length + units.length > 1000) throw new BadRequest('Es sind schon zu viele Einheiten geplant.');
-    const now = this.now();
+    const now = this.now(), made = units.map((u, i) => ({ ...u, id: crypto.randomUUID(), ai: true, created: now + i }));
     await this.deleteKeys(gone.map(p => 'p:' + p.id));
-    await this.putAll(Object.fromEntries(units.map((u, i) => { const id = crypto.randomUUID(); return ['p:' + id, { ...u, id, ai: true, created: now + i }]; })));
-    await this.dropRacePlan();
+    await this.putAll(Object.fromEntries(made.map(p => ['p:' + p.id, p])));
+    await this.dropWeeks();
+    // Danach wartet der Plan auf den nächsten Block. Für die KI bleiben Titel und Dauer der letzten Wochen.
+    const { redo, undo, note, jobs, straight, message, later, change, asked, ...rest } = r, mine = this.block(r).filter(w => w.done).map(w => w.monday);
+    const list = r.weeks.map(w => (w.in || mine.includes(w.monday) ? { monday: w.monday, done: true, in: true } : { monday: w.monday, done: false })), to = list.filter(w => w.in).length, end = addDays(list[to - 1]?.monday || today, 6);
+    const before = [...(r.before || []).filter(w => !mine.includes(w.monday)), ...weeks.map(w => ({ monday: w.monday, phase: w.phase, units: w.units.map(u => ({ sport: u.sport, name: u.name, dur: u.dur })) }))].sort((a, b) => a.monday.localeCompare(b.monday)).slice(-6);
+    const left = redo ? change : laterChange(change, end), first = dates[0] || today, soon = addDays(today, 2);
+    if (to === list.length && !direct) return this.dropRacePlan(); // alles bis zum Rennen steht im Kalender
+    await this.db.put('rennplan', { ...rest, id: crypto.randomUUID(), state: 'on', next: null, weeks: list, to, before, ...(left ? { change: left } : {}), ...(redo && asked ? { asked } : {}), ...(direct ? { undo: { ids: made.map(p => p.id), old: gone, weeks: mine, redo: !!redo, until: first > soon ? first : soon } } : {}) });
   }
   async racePlanView() {
     const state = await this.racePlanState();
     if (!state) return null;
     const r = await this.db.get('rennplan'), done = await this.listAll('j:'), profile = await this.db.get('profile'), z = zones(profile?.perf, profile?.areas), season = (await this.summary(null, r.date)).season.weeks;
-    return { ...state, weeks: r.weeks.map(({ monday, done: ready }) => {
+    return { ...state, change: r.change ? { off: r.change.off || null, max: r.change.max ?? null } : null, weeks: r.weeks.map(({ monday, done: ready, in: placed }, nr) => {
       const w = done[monday], s = season.find(x => x.monday === monday), share = w && intensity(w.units);
-      if (!w) return { monday, done: ready, hours: (s?.target || 0) / 3600, phase: s ? (s.easy && s.phase !== 'recover' ? 'Entlastung' : s.phase) : null, units: [], hints: [] };
+      if (!w) return { monday, done: ready, placed: !!placed && ready, open: !placed && nr >= (r.to ?? r.weeks.length), hours: (s?.target || 0) / 3600, phase: s ? (s.easy && s.phase !== 'recover' ? 'Entlastung' : s.phase) : null, units: [], hints: [] };
       return { monday, done: true, hours: w.hours, phase: w.phase, summary: w.summary, check: w.check || '', intensity: share, units: w.units.map(u => withTargets(u, z)), hints: [...w.notes, ...draftHints({ units: w.units, own: w.own, time: w.swims ? profile?.time : noSwim(profile?.time), dates: w.dates }), ...styleHints(w.style, share, w.phase)] };
     }) };
   }
@@ -1382,6 +1487,7 @@ export class Store {
   async aiClear() {
     const units = openAi((await this.summary()).calendar, this.today());
     await this.deleteKeys(units.map(p => 'p:' + p.id));
+    if ((await this.db.get('rennplan'))?.weeks.some(w => w.in)) await this.dropRacePlan(); // sonst käme der nächste Block trotzdem
     return json({ ok: true, removed: units.length, summary: await this.summary() });
   }
 

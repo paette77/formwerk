@@ -26,6 +26,11 @@ export class AiError extends Error {
   constructor(kind, message) { super(message); this.kind = kind; }
 }
 
+// Die Antwort kommt erst später (Sammelauftrag). direct: lieber sofort und zum vollen Preis fragen.
+export class AiWait extends Error {
+  constructor(direct = false) { super('Sammelauftrag'); this.direct = direct; }
+}
+
 // Zusätzliche Regeln je Sportart des Wettkampfs (seit 1.35). Triathlon steht schon in den allgemeinen Regeln.
 const NO_ZERO = 'Eine Sportart mit 0 Prozent in "schwerpunkte_prozent" planst du nicht.';
 const COACHES = { tri: 'Triathlontrainer', run: 'Lauftrainer', road: 'Radtrainer für Rennradrennen und Radmarathons', gravel: 'Radtrainer für Gravelrennen' };
@@ -37,8 +42,10 @@ const RULES = {
 const PLAN = `
 
 Plan bis zum Wettkampf
-Diese Woche ist Teil eines Plans, der Woche für Woche entsteht. "plan" sagt, wo sie darin liegt. "vorherige_planwochen" sind die Wochen, die du direkt davor geplant hast. "letzte_vier_wochen" ist das, was vor dem Plan wirklich trainiert wurde.
+Diese Woche ist Teil eines Plans, der Woche für Woche entsteht. "plan" sagt, wo sie darin liegt. "vorherige_planwochen" sind die Wochen, die du direkt davor geplant hast. "letzte_vier_wochen" ist das, was zuletzt wirklich trainiert wurde.
 Baue auf den vorherigen Planwochen auf: Schlüsseleinheiten werden schrittweise länger oder anspruchsvoller, in Entlastung und Tapering leichter. Wiederhole nicht einfach dieselbe Woche, behalte aber ein erkennbares Muster der Tage.
+"stunden_diese_woche" folgt der Phase bis zum Wettkampf und ist verbindlich. Kürze sie nicht, weil zuletzt weniger trainiert wurde.
+Steht in "plan" "wiedereinstieg": true, kommt die Person nach einer Trainingspause zurück: fast alles in Zone 1 und 2, keine harten Intervalle, eher kurze Einheiten. Die Stunden sind dafür schon angepasst.
 Der Wettkampftag steht nicht unter den Tagen, plane ihn nicht. ${NO_ZERO}`;
 const system = (kraft, sport = 'tri', plan = false) => `Du bist ${COACHES[sport]} und erstellst den Trainingsplan für eine Woche, auf Deutsch.
 
@@ -132,8 +139,38 @@ async function readStream(body, msg) {
   }
 }
 
+const BATCHES = 'https://api.anthropic.com/v1/messages/batches', BATCH_MAX = 12 * 36e5; // so lange warten, dann direkt fragen
+// Sammelauftrag zum halben Preis für Wochen, auf die niemand wartet (seit 1.53). Ersatzmodelle gibt es dort nicht.
+// later: { jobs, save, now }. Je Aufruf ein Auftrag: erst { id, at }, mit der Antwort { text }. Bis sie da ist, endet der Durchgang mit AiWait und beginnt später von vorn.
+async function askLater({ apiKey, fetch, system, schema, input, onCost, later }) {
+  const n = later.n = (later.n ?? -1) + 1, job = later.jobs[n], headers = { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2026-10-21' };
+  if (job?.text) return JSON.parse(job.text);
+  const call = async (path, method = 'GET', body) => { try { return await fetch(BATCHES + path, { method, headers, signal: AbortSignal.timeout(60000), ...(body && { body: JSON.stringify(body) }) }); } catch { throw new AiWait(); } };
+  if (job && later.now - job.at > BATCH_MAX) { await call(`/${job.id}/cancel`, 'POST').catch(() => null); throw new AiWait(true); }
+  if (!job) {
+    const res = await call('', 'POST', { requests: [{ custom_id: 'woche', params: { model: AI_MODEL, max_tokens: 32000, system, output_config: { effort: 'medium', format: { type: 'json_schema', schema } }, messages: [{ role: 'user', content: JSON.stringify(input, null, 1) }] } }] });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !/^[\w-]+$/.test(data?.id || '')) throw new AiWait(true); // der direkte Weg nennt den Grund
+    await later.save(n, { id: data.id, at: later.now });
+    throw new AiWait();
+  }
+  const res = await call('/' + job.id), state = await res.json().catch(() => null);
+  if (!res.ok) throw new AiWait(res.status < 500 && res.status !== 429);
+  if (state?.processing_status !== 'ended') throw new AiWait();
+  const file = await call(`/${job.id}/results`);
+  if (!file.ok) throw new AiWait(file.status < 500 && file.status !== 429);
+  let msg = null, plan = null;
+  try { msg = JSON.parse((await file.text()).split('\n').find(l => l.trim())).result?.message; } catch { /* bleibt leer */ }
+  if (msg) await onCost?.(costOf(msg.usage, msg.model) / 2);
+  await call('/' + job.id, 'DELETE').then(r => r.body?.cancel()).catch(() => null); // bei Anthropic nicht länger liegen lassen als nötig
+  try { if (msg.stop_reason === 'end_turn') plan = JSON.parse(msg.content.filter(b => b.type === 'text').map(b => b.text).join('')); } catch { /* bleibt leer */ }
+  if (!Array.isArray(plan?.units)) throw new AiWait(true);
+  await later.save(n, { text: JSON.stringify(plan) });
+  return plan;
+}
 // onCost bekommt die geschätzten Kosten, auch wenn die Antwort danach nicht brauchbar ist.
-async function ask({ apiKey, fetch, system, schema, input, onCost }) {
+async function ask({ apiKey, fetch, system, schema, input, onCost, later }) {
+  if (later) return askLater({ apiKey, fetch, system, schema, input, onCost, later });
   let res;
   try {
     res = await fetch('https://api.anthropic.com/v1/messages', {

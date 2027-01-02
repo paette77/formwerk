@@ -815,7 +815,7 @@ await test('KI-Plan bis zum Rennen: Laufen, Woche für Woche, Übernehmen', asyn
   for (const bad of [{ race: 'x' }, { race: id, type: 'golf' }, { race: id, type: 'run_10', focus: { run: 90 } }]) eq((await go({ action: 'start', ...bad })).status, 400);
   eq((await go({ action: 'quatsch' })).status, 400); eq(ai.calls.length, 0); assert.equal(await plan(), null);
   r = await go({ action: 'start', race: id, type: 'run_marathon', peak: 9, start: 'next', style: 'mix', focus: { swim: 0, ride: 10, run: 75, strength: 15 }, time: 'unter 4 h', strength: ['rumpf'] }); eq(r.status, 200);
-  const race = r.data.summary.season.races[0], total = r.data.summary.status.racePlan.total; assert.deepEqual([race.type, race.prio, race.main, race.pace.run.perKm, race.start !== undefined], ['run_marathon', 'A', true, 299, true]); eq(total, 15);
+  const race = r.data.summary.season.races[0], total = r.data.summary.status.racePlan.total; assert.deepEqual([race.type, race.prio, race.main, race.pace.run.perKm, race.start !== undefined], ['run_marathon', 'A', true, 299, true]); eq(total, 4); eq(r.data.summary.status.racePlan.all, 15);
   eq((await go({ action: 'start', race: id })).status, 409); eq((await s.post('/v1/ai-draft', { monday: '2026-03-16', hours: 6 })).status, 409); eq((await go({ action: 'apply' })).status, 400);
   await s.alarm(); await s.alarm(); eq(ai.calls.length, 2); eq((await plan()).done, 2); eq(stored('p:').length, 0);
   // Was an die KI geht: Lauf statt Triathlon, kein Name, keine Leistungswerte, die Woche davor nur mit Titel und Dauer.
@@ -829,15 +829,78 @@ await test('KI-Plan bis zum Rennen: Laufen, Woche für Woche, Übernehmen', asyn
   await s.call('PUT', '/v1/settings', { aiBudget: 0.1 }); await go({ action: 'go' }); await s.alarm(); assert.match((await plan()).message, /Kostengrenze/); eq(ai.calls.length, 2); await s.call('PUT', '/v1/settings', { aiBudget: null });
   ai.status = 529; await go({ action: 'go' }); await s.alarm(); eq((await plan()).state, 'run'); await s.alarm(); eq(ai.calls.length, 3); s.later(3); await s.alarm(); s.later(3); await s.alarm(); assert.match((await plan()).message, /ausgelastet/); eq((await plan()).state, 'stop'); eq(ai.calls.length, 5); ai.status = 200;
   await go({ action: 'go' }); for (let i = 0; i < 20 && (await plan()).state === 'run'; i++) await s.alarm();
-  const p = await plan(); assert.deepEqual([p.state, p.done, p.weeks.length], ['ready', 15, 15]); eq(p.weeks.at(-1).monday <= D && p.weeks.at(-1).units.every(u => u.date < D), true); eq(p.weeks.at(-1).phase, 'race'); eq(input(-1).plan.wochen_bis_wettkampf, 0); eq(input(-1).zu_planende_tage.some(d => d.datum >= D), false); eq(input(-1).vorherige_planwochen.length, 3);
-  const konzept = [...new Set(ai.calls.map(c => JSON.parse(c.body.messages[0].content).trainingskonzept))]; assert.deepEqual(konzept, ['pyramidal', 'polarisiert 80:20']); eq((await s.get('/v1/summary')).data.goal.style, 'mix'); // Grundlage pyramidal, ab dem Aufbau polarisiert
-  const x = (await s.get('/v1/export')).data; eq(x.racePlan.state, 'ready'); eq(x.racePlanWeeks.length, 15);
+  const p = await plan(); assert.deepEqual([p.state, p.done, p.weeks.length], ['ready', 4, 15]); eq(p.weeks[4].open, true); assert.ok(p.weeks[4].hours > 0);
+  const x = (await s.get('/v1/export')).data; eq(x.racePlan.state, 'ready'); eq(x.racePlanWeeks.length, 4);
   // Übernehmen: eigene Einheit bleibt, alte der KI im Zeitraum geht, davor bleibt sie. Der Kalender reicht bis zum Rennen.
   await s.storage.put('p:own', { id: 'own', date: '2026-03-18', sport: 'run', name: 'Eigen', note: '', dur: 60, dist: 0, created: 1 }); for (const [k, date] of [['alt', '2026-03-18'], ['vor', T]]) await s.storage.put('p:' + k, { id: k, date, sport: 'run', name: k, note: '', dur: 60, dist: 0, ai: true, created: 1 });
-  const wide = (await s.get('/v1/summary')).data.calendar.length; r = await go({ action: 'apply' }); eq(r.status, 200); eq(r.data.summary.status.racePlan, null); eq(stored('j:').length, 0);
-  const ids = stored('p:'); eq(ids.includes('p:own') && ids.includes('p:vor') && !ids.includes('p:alt'), true); const cal = r.data.summary.calendar; eq(wide, 25); eq(cal.at(-1).days.some(d => d.planned.length), true); eq(cal.at(-1).monday, p.weeks.findLast(w => w.units.length).monday); eq(r.data.summary.status.aiPlan.to > addDays(T, 90), true);
+  r = await go({ action: 'apply' }); eq(r.status, 200); { const st = r.data.summary.status.racePlan; assert.deepEqual([st.state, st.until, st.due, st.open, st.auto, st.undo], ['on', '2026-04-12', '2026-04-06', false, false, false]); } eq((await go({ action: 'apply' })).status, 400); eq((await go({ action: 'next' })).status, 400); eq(stored('j:').length, 0);
+  const ids = stored('p:'); eq(ids.includes('p:own') && ids.includes('p:vor') && !ids.includes('p:alt'), true); 
+  // Block für Block bis zum Rennen, von Hand angestoßen. Jeder kommt als Vorschlag.
+  const sizes = []; for (let n = 0; n < 9 && (await plan())?.state === 'on'; n++) {
+    s.clock.now = Date.parse((await plan()).due + 'T10:00:00Z'); await s.pushCron(); await s.pushCron(); eq((await plan()).state, 'on'); // ohne Zustimmung nie von selbst
+    eq((await go({ action: 'next' })).status, 200); for (let i = 0; i < 20 && (await plan()).state === 'run'; i++) await s.alarm(); sizes.push((await plan()).total); const last = await plan(); r = await go({ action: 'apply' }); eq(r.status, 200);
+    if (last.weeks.at(-1).done) { eq(last.weeks.at(-1).phase, 'race'); eq(last.weeks.at(-1).units.every(u => u.date < D), true); }
+  }
+  assert.deepEqual(sizes, [4, 4, 3]); eq(r.data.summary.status.racePlan, null); eq(input(-1).plan.wochen_bis_wettkampf, 0); eq(input(-1).zu_planende_tage.some(d => d.datum >= D), false); eq(input(-1).vorherige_planwochen.length, 3); eq(ai.batches.size, 0);
+  const konzept = [...new Set(ai.calls.map(c => JSON.parse(c.body.messages[0].content).trainingskonzept))]; assert.deepEqual(konzept, ['pyramidal', 'polarisiert 80:20']); eq((await s.get('/v1/summary')).data.goal.style, 'mix'); // Grundlage pyramidal, ab dem Aufbau polarisiert
+  const cal = r.data.summary.calendar;
   // Eine späte Woche lässt sich danach einzeln neu planen, mit den Schwerpunkten des Rennens.
-  const late = cal.at(-2).monday; eq((await s.post('/v1/ai-draft', { monday: late, hours: 6, focus: [] })).status, 200); eq(input(-1).schwerpunkte_prozent.run, 75); eq('plan' in input(-1), false); eq((await s.post('/v1/ai-clear', {})).data.summary.status.aiPlan.n, 0); eq(stored('p:').length, 1);
+  const late = cal.at(-2).monday; eq((await s.post('/v1/ai-draft', { monday: late, hours: 6, focus: [] })).status, 200); eq(input(-1).schwerpunkte_prozent.run, 75); eq('plan' in input(-1), false); eq((await s.post('/v1/ai-clear', {})).data.summary.status.aiPlan.n, 0); { const day = new Date(s.clock.now).toISOString().slice(0, 10); eq([...s.storage.map.values()].some(x => x?.ai && x.date >= day), false); eq(ids.includes('p:own') && s.storage.map.has('p:own'), true); }
+});
+const planOn = async (s, { days = 110, ...more } = {}) => {
+  const go = b => s.post('/v1/ai-race', b), plan = async () => (await s.get('/v1/ai-race')).data.plan, run = async () => { for (let i = 0; i < 60 && (await plan()).state === 'run'; i++) { s.later(6); await s.alarm(); } return plan(); };
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); const race = (await s.post('/v1/race', { name: 'Geheimlauf', date: addDays(T, days), type: 'olympic', prio: 'A' })).data.summary.season.races[0];
+  eq((await go({ action: 'start', race: race.id, start: 'next', auto: true, ...more })).status, 200); await run(); return { go, plan, run, race };
+};
+const at = (s, date, time = '10:00') => { s.clock.now = Date.parse(`${date}T${time}:00Z`); };
+await test('KI-Plan in Blöcken: fragt nach, plant eine Woche vorher weiter, halber Preis, beim Besitzer als Vorschlag', async () => {
+  const s = setup(), ai = fakeAI(s), phone = await fakePhone(s), { go, plan } = await planOn(s), said = () => phone.got.map(m => m.body), input = i => JSON.parse(ai.calls.at(i).body.messages[0].content);
+  await s.post('/v1/push', { action: 'save', endpoint: phone.endpoint, keys: phone.keys, topics: { coach: true }, times: { today: '07:00', check: '08:00' } });
+  eq((await plan()).state, 'ready'); await go({ action: 'apply' }); const before = (await s.get('/v1/summary')).data.status.ai.usd, n = ai.calls.length, hours = (await plan()).weeks.slice(4, 8).map(w => w.hours), kept = [...s.storage.map.values()].filter(x => x?.ai).length;
+  at(s, '2026-04-02'); await s.pushCron(); eq(said().length, 0); at(s, '2026-04-03', '05:00'); await s.pushCron(); eq(said().length, 0); at(s, '2026-04-03'); await s.pushCron(); await s.pushCron(); assert.deepEqual(said(), ['Bald kommen deine nächsten Wochen. Ist etwas anders, sag es vorher in der App.']); eq((await plan()).open, true);
+  at(s, '2026-04-05'); await s.pushCron(); eq((await plan()).state, 'on'); at(s, '2026-04-06', '05:00'); await s.pushCron(); eq((await plan()).state, 'on'); at(s, '2026-04-06', '08:00'); await s.pushCron(); let p = await plan(); assert.deepEqual([p.state, p.later, p.total], ['run', true, 4]);
+  // Sammelauftrag: ohne Ersatzmodell und Datenstrom, wartet, wird danach gelöscht
+  ai.batchOpen = true; await s.alarm(); await s.alarm(); s.later(6); await s.alarm(); eq(ai.calls.length, n); const q = ai.batches.get('msgbatch_1'); assert.ok(!('stream' in q.params) && !('fallbacks' in q.params) && !q.headers['anthropic-beta']); eq((await s.post('/v1/ai-draft', { monday: '2026-04-06', hours: 5 })).status, 200);
+  const one = ai.calls.length; ai.batchOpen = false; const spent = (await s.get('/v1/summary')).data.status.ai.usd; for (let i = 0; i < 30 && (await plan()).state === 'run'; i++) { s.later(6); await s.alarm(); } p = await plan(); eq(p.state, 'ready'); eq(ai.calls.length, one + 4); assert.ok([...ai.batches.values()].every(b => b.gone)); eq(ai.batchCalls.filter(c => c === 'DELETE id').length, 4);
+  const cost = (await s.get('/v1/summary')).data.status.ai.usd - spent; assert.ok(Math.abs(cost - 4 * (3000 * 4 + 8000 * 20) / 1e6 / 2) < 1e-6, String(cost)); assert.ok(before > 0);
+  // Umfang nach Phase, obwohl zuletzt nichts trainiert wurde. Die KI kennt die Wochen davor.
+  assert.deepEqual(p.weeks.slice(4, 8).map(w => w.hours), hours); eq(input(-4).stunden_diese_woche, hours[0]); eq(input(-4).plan.woche, 5); eq(input(-4).vorherige_planwochen.length, 3); eq('wiedereinstieg' in input(-4).plan, false);
+  eq(said().at(-1), 'Deine nächsten Wochen sind geplant. Sieh dir den Vorschlag an.'); eq([...s.storage.map.values()].filter(x => x?.ai).length, kept); eq(p.direct, false);
+  // Verwerfen: Der Kalender bleibt, es kommt nichts mehr von selbst. Einschalten geht wieder.
+  await go({ action: 'discard' }); p = await plan(); assert.deepEqual([p.state, p.auto, p.until], ['on', false, '2026-04-12']); at(s, '2026-04-08'); await s.pushCron(); eq((await plan()).state, 'on'); await go({ action: 'auto', on: true }); await s.pushCron(); eq((await plan()).state, 'run');
+  // Nachts ruht es, nach zwölf Stunden ohne Antwort fragt der Server direkt
+  ai.batchOpen = true; at(s, '2026-04-08', '12:00'); await s.alarm(); const calls = ai.batchCalls.length; at(s, '2026-04-08', '23:00'); await s.alarm(); eq(ai.batchCalls.length, calls); at(s, '2026-04-09', '09:00'); await s.alarm(); eq(ai.batchCalls.at(-1), 'POST cancel'); const direct = ai.calls.length; await s.alarm(); eq(ai.calls.length, direct + 1); eq(ai.calls.at(-1).body.stream, true); eq((await plan()).done, 1);
+  ai.batchOpen = false; ai.batchFails = true; for (let i = 0; i < 30 && (await plan()).state === 'run'; i++) { s.later(6); await s.alarm(); } eq((await plan()).state, 'ready'); // fehlgeschlagene Aufträge gehen direkt
+  // „KI-Plan entfernen“ beendet auch das Weiterplanen
+  await go({ action: 'apply' }); await s.post('/v1/ai-clear', {}); eq(await plan(), null); eq([...s.storage.map.keys()].some(k => k.startsWith('j:')), false);
+});
+await test('KI-Plan in Blöcken: krank, frei und weniger Zeit nur nach Angabe', async () => {
+  const s = setup(), ai = fakeAI(s), { go, plan, run } = await planOn(s), input = i => JSON.parse(ai.calls.at(i).body.messages[0].content); await go({ action: 'apply' }); at(s, '2026-03-24');
+  for (const bad of [{}, { pause: 'x' }, { pause: 'constructor' }, { from: '2026-03-30' }, { from: '2026-03-30', to: '2026-03-29' }, { from: '2026-02-01', to: '2026-02-02' }, { from: '2026-02-31', to: '2026-04-01' }, { max: 0 }, { note: 'Knie' }]) eq((await go({ action: 'change', ...bad })).status, 400, JSON.stringify(bad));
+  const full = (await plan()).weeks.map(w => w.hours), n = ai.calls.length, old = [...s.storage.map.values()].filter(x => x?.ai).map(x => x.id);
+  eq((await go({ action: 'change', pause: 'mid' })).status, 200); let p = await plan(); assert.deepEqual([p.state, p.redo, p.total, p.later], ['run', true, 2, false]); p = await run(); eq(p.state, 'ready'); eq(ai.calls.length, n + 2);
+  const close = (a, b) => assert.ok(Math.abs(a - b) < 0.01, `${a} ${b}`); close(p.weeks[1].hours, full[1] * 0.5); close(p.weeks[2].hours, full[2] * 0.75); eq(input(-1).plan.wiedereinstieg, true); assert.doesNotMatch(JSON.stringify(ai.calls.map(c => c.body.messages)), /krank|pause"/i);
+  await go({ action: 'discard' }); p = await plan(); assert.deepEqual([p.state, p.auto, p.change], ['on', true, null]); assert.deepEqual([...s.storage.map.values()].filter(x => x?.ai).map(x => x.id), old); // verworfen: alles wie vorher
+  await go({ action: 'change', from: '2026-03-30', to: '2026-04-05', max: null }); p = await run(); eq(p.total, 1); eq(p.weeks[2].units.length, 0); await go({ action: 'apply' }); assert.ok(![...s.storage.map.values()].some(x => x?.ai && x.date >= '2026-03-30' && x.date <= '2026-04-05')); assert.ok([...s.storage.map.values()].some(x => x?.ai && x.date > '2026-04-05'));
+  // Frei erst im nächsten Block: keine Anfrage jetzt, aber dann
+  const m = ai.calls.length; await go({ action: 'change', from: '2026-04-15', to: '2026-05-20' }); eq((await plan()).state, 'on'); eq(ai.calls.length, m); at(s, '2026-04-03'); await s.pushCron(); at(s, '2026-04-06'); await s.pushCron(); p = await run(); eq(p.weeks[4].units.every(u => u.date < '2026-04-15'), true); eq(p.weeks[5].units.length, 0); close(p.weeks[4].hours, full[4] * 2 / 7); await go({ action: 'apply' }); eq((await plan()).change.off.to, '2026-05-20');
+  await go({ action: 'change', max: 1, note: 'Knie zwickt', noteOk: true }); eq((await plan()).state, 'run'); assert.match(JSON.stringify(s.storage.map.get('rennplan')), /zwickt/); p = await run(); assert.ok(p.weeks.slice(3, 8).every(w => !w.done || w.placed || w.hours <= 1)); assert.doesNotMatch(JSON.stringify([...s.storage.map]), /zwickt/);
+  await go({ action: 'apply' }); await go({ action: 'end' }); eq(await plan(), null); assert.ok([...s.storage.map.values()].some(x => x?.ai));
+});
+await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rückgängig', async () => {
+  const base = setup(); fakeAI(base); base.mailOn(); const store = await base.addAccount('anna@example.test'), anna = person(base, 'anna@example.test'); await anna.ask(); await settled(); eq((await anna.code(codeIn(base.mails[0]))).status, 200);
+  store.http = base.store.http; Object.defineProperty(store, 'aiKey', { get: () => 'erfunden-ki' }); // heute haben andere Konten noch keine KI
+  const s = { ...base, storage: store.db, get: p => anna.call('GET', p), post: (p, b) => anna.call('POST', p, b), call: (m, p, b) => anna.call(m, p, b), alarm: async () => { store.db.alarm = null; await store.alarm(); } };
+  const { go, plan, run } = await planOn(s), mine = () => [...s.storage.map.values()].filter(x => x?.ai); let p = await plan(); assert.deepEqual([p.state, p.direct, p.undo, p.until], ['on', true, true, '2026-04-12']); const first = mine().length; assert.ok(first > 4);
+  await s.storage.put('p:alt', { id: 'alt', date: '2026-04-14', sport: 'run', name: 'alt', note: '', dur: 60, dist: 0, ai: true, created: 1 });
+  at(s, '2026-04-03'); await s.pushCron(); at(s, '2026-04-06'); await s.pushCron(); p = await run(); assert.deepEqual([p.state, p.until, p.undo], ['on', '2026-05-10', true]); assert.ok(mine().length > first); eq(s.storage.map.has('p:alt'), false);
+  eq((await go({ action: 'undo' })).status, 200); p = await plan(); assert.deepEqual([p.until, p.auto, p.undo], ['2026-04-12', false, false]); eq(s.storage.map.has('p:alt'), true); eq(mine().length, first + 1); eq((await go({ action: 'undo' })).status, 400);
+  await go({ action: 'next' }); await run(); at(s, '2026-04-14'); eq((await go({ action: 'undo' })).status, 400); // der Block läuft schon
+  // Anpassen und zurücknehmen: dieselben Einheiten wie vorher
+  const ids = mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(); await go({ action: 'change', pause: 'short' }); p = await run(); eq(p.undo, true); assert.notDeepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); await go({ action: 'undo' }); assert.deepEqual(mine().filter(x => x.date >= '2026-04-14').map(x => x.id).sort(), ids); eq((await plan()).until, '2026-05-10');
+  // Rennen verschoben oder gelöscht
+  await go({ action: 'auto', on: true }); const race = (await s.get('/v1/summary')).data.season.races[0]; await s.post('/v1/race', { ...race, date: '2026-05-31' }); at(s, '2026-05-02'); await s.pushCron(); at(s, '2026-05-04'); await s.pushCron(); p = await run(); assert.deepEqual([p.all, p.date, p.until], [11, '2026-05-31', '2026-05-31']);
+  eq(p.due, null); at(s, '2026-05-31'); await s.pushCron(); eq(s.storage.map.has('rennplan'), false);
 });
 await test('KI-Plan bis zum Rennen: Freitext nur mit Zustimmung, nur in der Prüfung', async () => {
   const s = setup(), ai = fakeAI(s), go = b => s.post('/v1/ai-race', b), plan = async () => (await s.get('/v1/ai-race')).data.plan, note = 'zieht beim Treppensteigen', stored = k => JSON.stringify([...s.storage.map].filter(([x]) => x.startsWith(k)));

@@ -96,6 +96,8 @@ Früher lief die App unter `https://dein-github-name.github.io/formwerk/`. Dort 
 
 Nur nötig, wenn die KI dir Wochenpläne erstellen soll. Grob 10 bis 30 US-Cent je Entwurf, mit Text unter „Weitere Infos zum Krafttraining“ etwas mehr (geschätzt). Unter „Mehr“ bei „KI-Kosten“ siehst du die ungefähren Kosten des Monats und kannst eine Grenze setzen.
 
+Der Plan bis zum Rennen entsteht in Blöcken von vier Wochen. Schaltest du „Automatisch weiterplanen“ ein, kommt der nächste Block eine Woche vor dem Ende, zum halben Preis und erst als Vorschlag.
+
 1. Öffne **platform.claude.com** und lege ein Konto an. Es ist getrennt von einem Konto bei claude.ai.
 2. Lade unter **Billing** ein kleines Guthaben auf, zum Beispiel 5 US-Dollar. Schalte automatisches Aufladen nicht ein, dann kann nie mehr als das Guthaben weg sein.
 3. Erstelle unter **API keys** einen Schlüssel und kopiere ihn.

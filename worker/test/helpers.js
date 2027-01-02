@@ -175,9 +175,22 @@ export async function fakePhone(s, host = 'web.push.apple.com', name = 'geraet-1
 const step = (part, sport, o) => ({ part, sport, repeat: 1, seconds: 0, meters: 0, zone: 1, rest: 0, text: '', ...o });
 export function fakeAI(s, { status = 200, stop = 'end_turn', error = '' } = {}) {
   s.env.ANTHROPIC_API_KEY = 'erfunden-ki';
-  const ai = { calls: [], status, stop, error, wait: null, cut: false, usage: { input_tokens: 3000, output_tokens: 8000 } }, garmin = s.store.http;
+  const ai = { batches: new Map(), batchCalls: [], batchStatus: 200, batchOpen: false, batchFails: false, calls: [], status, stop, error, wait: null, cut: false, usage: { input_tokens: 3000, output_tokens: 8000 } }, garmin = s.store.http;
   s.store.http = async (url, init) => {
     if (!url.startsWith('https://api.anthropic.com/')) return garmin(url, init);
+    // Sammelaufträge: anlegen, Stand, Antwort, abbrechen, löschen
+    const batch = /\/batches(?:\/([\w-]+))?(?:\/(results|cancel))?$/.exec(url), J = (x, status = 200) => new Response(JSON.stringify(x), { status });
+    if (batch) {
+      const [, id, what] = batch, job = ai.batches.get(id); ai.batchCalls.push(`${init.method} ${what || (id ? 'id' : 'neu')}`);
+      if (ai.batchStatus !== 200) return J({ error: { message: 'x' } }, ai.batchStatus);
+      if (!id) { const n = 'msgbatch_' + (ai.batches.size + 1), { requests: [q] } = JSON.parse(init.body); ai.batches.set(n, { params: q.params, headers: init.headers }); return J({ id: n, processing_status: 'in_progress' }); }
+      if (what === 'results') {
+        const res = await s.store.http('https://api.anthropic.com/v1/messages', { headers: job.headers, body: JSON.stringify(job.params) }), all = (await res.text()).split('\n').filter(l => l.startsWith('data:')).map(l => JSON.parse(l.slice(5)));
+        return new Response(JSON.stringify({ custom_id: 'woche', result: ai.batchFails ? { type: 'errored', error: {} } : { type: 'succeeded', message: { model: job.params.model, stop_reason: 'end_turn', usage: ai.usage, content: [{ type: 'text', text: all.filter(e => e.delta?.type === 'text_delta').map(e => e.delta.text).join('') }] } } }) + '\n');
+      }
+      if (init.method === 'DELETE') { ai.batches.set(id, { gone: true }); return J({ id, type: 'message_batch_deleted' }); }
+      return J({ id, processing_status: ai.batchOpen ? 'in_progress' : 'ended' });
+    }
     const body = JSON.parse(init.body);
     ai.calls.push({ headers: init.headers, body });
     if (ai.wait) await ai.wait;

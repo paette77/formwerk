@@ -363,7 +363,7 @@ body.training { overflow: hidden; } #workout { position: fixed; inset: 0; z-inde
 .past .chip { white-space: normal; max-width: 100%; min-width: 0; text-align: left; line-height: 1.3; padding-top: 10px; padding-bottom: 10px; } .past { min-width: 0; }
 /* KI-Plan bis zum Rennen */
 .racepick { display: grid; gap: 8px; } .racepick .chip { display: grid; gap: 2px; white-space: normal; min-width: 0; } .racepick b { overflow-wrap: anywhere; }
-.rpweeks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } .rpweek { border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px; min-width: 0; } .rpweek > .row { min-height: 44px; } .rpweek > details[open] { padding-bottom: 12px; }
+.rpweeks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; } .rpweek { border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px; min-width: 0; } .rpweek > .row { min-height: 44px; } .rpweek .nowrap { flex: none; } .rpweek > details[open] { padding-bottom: 12px; }
 #rpcost { text-align: center; font-weight: 650; margin: 0; }
 /* Trainingskonzepte */
 .mixbar { display: flex; gap: 2px; height: 8px; margin-top: 6px; border-radius: 4px; overflow: hidden; } .mixbar i { display: block; } .m0 { background: #3fae6a; } .m1 { background: #f0b429; } .m2 { background: #e5484d; }

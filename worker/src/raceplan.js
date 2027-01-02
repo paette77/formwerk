@@ -28,5 +28,33 @@ export function planWeeks(from, raceDate) {
 }
 // Tage einer Woche, die der Plan füllt: ab heute, vor dem Rennen und nie an einem Wettkampftag.
 export const planDates = (monday, { today, race, races }) => Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter(d => d >= today && d < race.date && !races.some(r => r.date === d));
+
+// ---------- Blöcke (seit 1.53) ----------
+// Geplant wird in Blöcken von vier Wochen. Bleibt danach nur noch eine Woche bis zum Rennen, gehört sie dazu.
+export const blockEnd = (total, from) => (total - from <= 5 ? total : from + 4);
+// Eine Woche vor dem Ende kommt der nächste Block, drei Tage davor die Frage, ob etwas anders ist.
+export const blockDates = monday => ({ due: addDays(monday, -7), ask: addDays(monday, -10) });
+// Nach einer Pause: Anteil der geplanten Stunden in den ersten Wochen (Annahmen). Ohne Angabe des Nutzers wird nie gesenkt.
+const BACK = { short: [0.7], mid: [0.5, 0.75], long: [0.4, 0.6, 0.8] };
+export function cleanChange(b, today, old = null) {
+  const c = {}, day = v => { if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v) || !Number.isFinite(Date.parse(v + 'T12:00:00Z')) || new Date(v + 'T12:00:00Z').toISOString().slice(0, 10) !== v) throw new BadRequest('Bitte gib für die freien Tage Anfang und Ende an.'); return v; };
+  if (b.pause) { if (!(typeof b.pause === 'string' && Object.hasOwn(BACK, b.pause))) throw new BadRequest('Bitte wähle, wie lange die Pause war.'); Object.assign(c, { pause: b.pause, since: today }); }
+  else if (old?.pause) Object.assign(c, { pause: old.pause, since: old.since });
+  if (b.from || b.to) {
+    const from = day(b.from), to = day(b.to);
+    if (to < from || to < today || diffDays(to, from) > 60) throw new BadRequest('Die freien Tage müssen ab heute liegen, höchstens 60 Tage lang, das Ende nach dem Anfang.');
+    c.off = { from, to };
+  }
+  if (b.max !== undefined && b.max !== null) { const n = numIn(b.max, 0.5, 40); if (n === null) throw new BadRequest('Bitte zwischen 0,5 und 40 Stunden angeben.'); c.max = n; }
+  return c;
+}
+// Was die Angaben für eine Woche bedeuten. back: Wiedereinstieg, für die KI ohne Grund.
+export function withChange(c, { monday, hours, dates }) {
+  const i = c?.pause ? diffDays(monday, mondayOf(c.since)) / 7 : -1, share = (i >= 0 && BACK[c.pause][i]) || 1, free = c?.off ? dates.filter(d => d < c.off.from || d > c.off.to) : dates;
+  const h = Math.min(c?.max ?? Infinity, hours * share * (dates.length ? free.length / dates.length : 1));
+  return { hours: Math.max(0.5, h), dates: free, back: share < 1, changed: share < 1 || free.length < dates.length || h < hours };
+}
+// Nach einem Block bleibt nur, was noch kommt: freie Tage nach seinem Ende.
+export const laterChange = (c, end) => (c?.off?.to > end ? { off: c.off } : null);
 // Was die KI in den letzten Wochen des Plans selbst geplant hat, damit die nächste darauf aufbaut.
 export const recap = weeks => weeks.slice(-3).map(w => ({ phase: w.phase, einheiten: w.units.map(u => ({ sportart: u.sport, titel: u.name, minuten: Math.round(u.dur / 60) })) }));
