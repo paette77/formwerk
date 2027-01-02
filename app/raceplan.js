@@ -91,7 +91,7 @@ async function send(f, btn) {
   const note = d.get('note').trim();
   if (note && !d.has('noteok')) return say('Bitte stimme zu, dass dein Text an Anthropic geht, oder lösche ihn.');
   const body = { action: 'start', race: d.get('rprace'), type: d.get('type'), peak, start: d.get('rpfrom'), style: d.get('style') || '', strength: d.getAll('focus'), note, noteOk: !!note, auto: d.has('auto'), ...(own ? { km: km ? F.decimal(km) : null, focus: mix, time: d.get('rptime') } : {}) };
-  if (await F.submit(btn, err, () => F.post('/v1/ai-race', body, 'Die KI plant'))) { plan = null; draw(); watch(); refresh().catch(() => { /* der nächste Durchgang versucht es wieder */ }); }
+  if (await F.submit(btn, err, async () => { await F.saveShare(f); return F.post('/v1/ai-race', body, 'Die KI plant'); })) { plan = null; draw(); watch(); refresh().catch(() => { /* der nächste Durchgang versucht es wieder */ }); }
 }
 
 // ---------- Fortschritt und Entwurf ----------
@@ -149,7 +149,7 @@ async function sendChange(f, btn) {
   if (!d.get('pause') && !d.get('from') && !max && !note) return say('Bitte gib an, was anders ist.');
   if (note && !d.has('noteok')) return say('Bitte stimme zu, dass dein Text an Anthropic geht, oder lösche ihn.');
   const body = { action: 'change', pause: d.get('pause'), from: d.get('from'), to: d.get('to'), max: max ? F.decimal(max) : null, note, noteOk: !!note };
-  if (!await F.submit(btn, err, () => F.post('/v1/ai-race', body, 'Gespeichert'))) return;
+  if (!await F.submit(btn, err, async () => { await F.saveShare(f); return F.post('/v1/ai-race', body, 'Gespeichert'); })) return;
   plan = null; await refresh().catch(() => { /* der nächste Durchgang versucht es wieder */ }); draw(true); watch();
 }
 // Übernommen: Der Plan steht im Kalender und wartet auf den nächsten Block.

@@ -60,7 +60,9 @@ const cleaners = {
   }).sort((a, b2) => (b2.year || 0) - (a.year || 0)),
   perf: (b, today) => ({ ...Object.fromEntries(Object.entries(PERF).map(([k, [lo, hi, label]]) => [k, whole(b[k], lo, hi, label)])), date: today }),
   areas: (b, today, old) => cleanAreas(b, old),
-  body: (b, today) => ({ born: whole(b.born, 1920, +today.slice(0, 4) - 10, 'Geburtsjahr'), height: whole(b.height, 120, 230, 'Größe'), strength: STRENGTH.includes(b.strength) ? b.strength : '', gear: text(b.gear, 300) }),
+  // Seit 1.55 auf zwei Fenster verteilt: Was fehlt, bleibt, wie es war. gear sind die Ergänzungen zum Krafttraining.
+  body: (given, today, old) => { const b = { ...old, ...given }; return { born: whole(b.born, 1920, +today.slice(0, 4) - 10, 'Geburtsjahr'), height: whole(b.height, 120, 230, 'Größe'), strength: STRENGTH.includes(b.strength) ? b.strength : '', gear: text(b.gear, 500),
+    ai: given.ai === true ? old?.ai || today : given.ai === false ? '' : old?.ai || '' }; }, // Tag der Zustimmung: Angaben unter „Krafttraining“ an die KI
 };
 // Nur die mitgeschickten Abschnitte ändern sich.
 export function mergeProfile(old, b, today) {

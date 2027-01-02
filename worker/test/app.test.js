@@ -301,8 +301,15 @@ for (const [width, theme] of [[375, 'dark'], [375, 'light'], [1280, 'light']]) {
     await page.click('#sheet [data-nr="0"]'); await page.click('#sheet [data-act=resultdel]'); await page.waitForSelector('#sheet', { state: 'hidden' });
     assert.equal((await s.get('/v1/export')).data.profile.results.length, 0);
   });
+  await step('Kraft und Körper ist weg', async () => assert.doesNotMatch(await page.innerText('#main'), /Kraft und Körper/));
+  await page.click('[data-more=strength]'); await page.waitForSelector('[data-profile=extra]');
+  await sheet('[data-profile=extra]', 'ergaenzungen');
+  await step('Ergänzungen', async () => { await fill({ gear: 'Kettlebell <b> 10 kg' }); await ok(); await has(page, /Ergänzungen\s+Kettlebell <b> 10 kg/); });
   await sheet('[data-profile=body]', 'koerper');
-  await step('Kraft und Körper', async () => { await page.click('#sheet .chip:has-text("Viel")'); await fill({ gear: 'Hantel', born: '1980', height: '180' }); await ok(); await has(page, /Viel Erfahrung · Hantel · Jahrgang 1980 · 180 cm/); });
+  await step('Körperdaten', async () => { await fill({ born: '1980', height: '180' }); await ok(); await has(page, /Körperdaten\s+Jahrgang 1980 · 180 cm/); await has(page, /Kettlebell <b> 10 kg/); });
+  await sheet('[data-profile=share]', 'ki-angaben');
+  await step('Angaben für die KI', async () => { assert.equal(await page.isChecked('#sheet [name=share]'), false); await page.check('#sheet [name=share]'); await ok(); await has(page, /Schwachstellen und Ergänzungen werden genutzt/); assert.equal(s.storage.map.get('profile').body.ai, T); await page.click('[data-profile=share]'); await page.uncheck('#sheet [name=share]'); await ok(); await has(page, /werden nicht genutzt/); assert.equal(s.storage.map.get('profile').body.gear, 'Kettlebell <b> 10 kg'); });
+  await inspect(page, `${tag}-kraftseite`); await page.click('.head [data-more=""]'); await page.waitForSelector('[data-act=seasonview]');
   await inspect(page, `${tag}-voll`);
   await page.click('[data-act=seasonview]');
   const race = async (name, days, times) => {
@@ -505,16 +512,20 @@ for (const [width, theme] of [[375, 'dark'], [320, 'light'], [1280, 'light']]) {
   if (!mine()) continue;
   const s = await normal(), tag = `${width}-bloecke`, ai = fakeAI(s); ai.full = true;
   await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } }); await s.post('/v1/race', { name: 'Sommer <b> Tri', date: addDays(T, 110), type: 'olympic', prio: 'A' });
+  await s.call('PUT', '/v1/profile', { body: { gear: 'TRX und Kettlebell <b>' } });
   const page = await open(s, { width, theme }), sheet = () => page.innerText('#sheet'), on = () => page.waitForSelector('[data-rp=change]'), finish = async () => { for (let i = 0; i < 40 && s.storage.map.get('rennplan')?.state === 'run'; i++) { s.later(6); await s.alarm(); } };
   const jump = async t => { s.clock.now = Date.parse(t); await page.clock.setFixedTime(s.clock.now); await s.pushCron(); await page.reload(); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); };
   await page.goto(HOME); await settle(page); await go(page, 'cal'); await page.waitForSelector('[data-ai]'); await page.click('[data-ai]'); await page.click('[data-rp=start]'); await page.waitForSelector('#rpstart');
   await step(`${tag}: Kosten`, async () => { assert.match(await sheet(), /Zuerst 4 von 16 Wochen, geschätzt etwa 0,80 US-Dollar/); assert.match(await sheet(), /stößt du später selbst an/); assert.equal(await page.isChecked('[name=auto]'), false); await page.check('[name=auto]'); assert.match(await sheet(), /Alle 16 Wochen zusammen kosten geschätzt etwa 2,00 US-Dollar/); });
+  await step(`${tag}: Zustimmung`, async () => { assert.equal(await page.isChecked('#rpstart [name=share]'), false); await page.locator('#rpstart [name=share]').scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.argv[2]}/${tag}-zustimmung.png` }); await page.check('#rpstart [name=share]'); });
   await page.locator('[name=auto]').evaluate(e => e.scrollIntoView({ block: 'center' })); await inspect(page, `${tag}-start`); await page.click('#rpstart .btn.main'); await page.waitForSelector('#rplan'); await finish(); await page.waitForSelector('#rplan [data-rp=apply].main', { timeout: 30000 });
+  await step(`${tag}: Ergänzungen an die KI`, () => { assert.equal(s.storage.map.get('profile').body.ai, T); assert.equal(JSON.parse(ai.calls[0].body.messages[0].content).krafttraining.ergänzungen, 'TRX und Kettlebell <b>'); });
   await step(`${tag}: Vorschlag`, async () => { const t = await sheet(); assert.match(t, /Der Vorschlag ist fertig/); assert.match(t, /Woche 5[^]*h, folgt/); }); await inspect(page, `${tag}-vorschlag`); await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await step(`${tag}: Idee der Woche`, async () => { assert.equal(await page.locator('.wknote').count(), 4); await page.locator('.wknote').first().scrollIntoViewIfNeeded(); await page.screenshot({ path: `${process.argv[2]}/${tag}-notiz.png` }); await page.locator('.wknote').nth(1).click(); await page.waitForSelector('[data-act=weeknotedel]'); assert.match(await sheet(), /Ruhige Woche[^]*Warum dieses Krafttraining[^]*Kraft für den Rumpf <i>/); await page.waitForTimeout(320); await inspect(page, `${tag}-notiz-ganz`); await page.click('[data-act=weeknotedel]'); await page.waitForSelector('#sheet', { state: 'hidden' }); assert.equal(await page.locator('.wknote').count(), 3); });
   await step(`${tag}: ruhig im Kalender`, async () => assert.equal(await page.locator('#main [data-rp=show]').count(), 0));
   await page.click('[data-ai]'); await page.click('[data-rp=start]'); await on(); await page.waitForTimeout(320); await step(`${tag}: wartet`, async () => assert.match(await sheet(), /Im Kalender bis 5\. April\. Die nächsten Wochen kommen ab 30\. März als Vorschlag\.[^]*im Kalender[^]*folgt/)); await inspect(page, `${tag}-wartet`);
   await page.click('[data-rp=change]'); await page.waitForSelector('#rpchange'); await page.click('#rpchange .btn.main'); await step(`${tag}: nichts angegeben`, async () => assert.match(await page.innerText('#sheet .error'), /was anders ist/)); await inspect(page, `${tag}-anders`);
+  await step(`${tag}: Freitext mit Häkchen`, async () => { assert.equal(await page.isChecked('#rpchange [name=share]'), true); await page.fill('#rpchange [name=note]', 'Knie'); await page.waitForSelector('#hurts:not([hidden])'); await page.fill('#rpchange [name=note]', ''); });
   await page.fill('#rpchange [name=from]', addDays(T, 2)); await page.click('#rpchange .btn.main'); await step(`${tag}: Ende fehlt`, async () => assert.match(await page.innerText('#sheet .error'), /Anfang und Ende/)); await page.fill('#rpchange [name=from]', '');
   await page.locator('#rpchange .chip:has([value=short])').click(); await page.click('#rpchange .btn.main'); await page.waitForSelector('#rplan'); await finish(); await page.waitForSelector('#rplan [data-rp=apply].main', { timeout: 30000 }); await inspect(page, `${tag}-angepasst`); await page.click('[data-rp=apply]'); await page.waitForSelector('#sheet', { state: 'hidden' });
   await jump('2026-03-27T10:00:00Z'); await step(`${tag}: Frage`, () => has(page, /Die nächsten Wochen kommen ab 30\. März\. Ist etwas anders, sag es vorher\./)); await inspect(page, `${tag}-frage`);

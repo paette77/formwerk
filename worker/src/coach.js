@@ -1,7 +1,7 @@
 // Kraft im KI-Plan: Übungsliste für die KI, Beschwerden, Prüfen der Antworten, neue Übungen. Reine Funktionen.
 // Die Übungen stehen nur einmal im Projekt, in app/kraft/data.js. Alle Grenzen hier sind Annahmen.
 import { EQUIPMENT, EXERCISES, LEVELS, PATTERNS, WEAK_SPOTS, byId } from '../../app/kraft/data.js';
-import { eqSet, PHASES, phaseFor } from '../../app/kraft/plan.js';
+import { eqSet, PHASES, phaseFor, weakSpots } from '../../app/kraft/plan.js';
 import { athlete, dateOf } from '../../app/kraft/logic.js';
 import { BadRequest, isObj, list, numIn, text } from './input.js';
 
@@ -36,7 +36,9 @@ export function strengthFrame({ setup, season, profile, custom = [], today, mond
   const a = athlete({ setup, season, today, perWeek: 3, experience: profile?.body?.strength }), key = phaseFor(a, dateOf(monday > today ? monday : today)).key;
   const gear = [0, 1, 2].map(i => (setup?.own || [])[i] || a.equipment), all = [...EXERCISES, ...custom];
   const fits = (ex, i) => eqSet(gear[Math.min(i, 2)]).has(ex.eq) && ex.level <= a.level + 1;
-  return { level: a.level, phase: PHASES[key], gear, same: gear.every(g => String(g) === String(gear[0])), fits, all: all.filter(e => gear.some((_, i) => fits(e, i))), find: id => byId[id] || custom.find(e => e.id === id) || null };
+  // Schwachstellen, schwächste Disziplin und Ergänzungen nur mit Zustimmung (profile.body.ai, seit 1.55). Testwerte selbst gehen nie mit.
+  const weak = profile?.body?.ai ? weakSpots(a) : [], extra = profile?.body?.ai ? { weak: weak.map(w => w.key), weakness: { schwimmen: 'Schwimmen', rad: 'Rad', lauf: 'Laufen' }[a.weakness] || '', text: text(profile.body.gear, 500) } : null;
+  return { extra, level: a.level, phase: PHASES[key], gear, same: gear.every(g => String(g) === String(gear[0])), fits, all: all.filter(e => gear.some((_, i) => fits(e, i))), find: id => byId[id] || custom.find(e => e.id === id) || null };
 }
 const row = e => ({ id: e.id, name: e.name, muster: PATTERNS[e.pattern], gerät: EQUIPMENT[e.eq], angabe: e.type === 'time' ? 'Sekunden' : 'Wiederholungen', ...(e.perSide ? { je_seite: true } : {}), ...(e.act ? { aktivieren: true } : {}) });
 const gearNames = g => (g.length ? g.map(k => EQUIPMENT[k]) : ['keine, nur Körpergewicht']);
@@ -45,7 +47,8 @@ export function strengthInput(f, first = 0, focus = []) {
   return {
     ...(focus.length ? { schwerpunkte: spotNames(focus) } : {}), erfahrung: LEVELS[f.level], ...(f.same ? { geräte: gearNames(f.gear[0]) } : { geräte_je_krafteinheit: f.gear.slice(Math.min(first, 2)).map(gearNames) }),
     kraftphase: { name: p.name, art: p.intensity, sätze: p.sets, wiederholungen: p.reps, halten_sekunden: p.hold, pause_sekunden: p.rest, 'höchstens_einheiten': p.maxSessions },
-    übungen: f.all.map(row),
+    ...(f.extra?.weak.length ? { schwachstellen: f.extra.weak.map(k => WEAK_SPOTS[k]) } : {}), ...(f.extra?.weakness ? { 'schwächste_disziplin': f.extra.weakness } : {}), ...(f.extra?.text ? { 'ergänzungen': f.extra.text } : {}),
+    übungen: f.all.map(e => { const good = (f.extra?.weak || []).filter(k => (e.targets || []).includes(k)); return { ...row(e), ...(good.length ? { 'gut_für': good.map(k => WEAK_SPOTS[k]) } : {}) }; }),
   };
 }
 

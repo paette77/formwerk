@@ -620,6 +620,7 @@ await test('Athletenprofil', async () => {
   r = await put({ results: [{ name: 'Alt', year: 2020, type: 'middle', times: { total: 19000 } }, { name: 'Neu', year: 2024, type: 'x' }] });
   const p = r.data.summary.profile; assert.deepEqual(p.results.map(x => [x.name, x.type]), [['Neu', 'other'], ['Alt', 'middle']]);
   eq(p.experience.good.length, 300); eq(p.body.strength, '');
+  { const b = async () => (await s.get('/v1/summary')).data.profile.body, old = await b(); await put({ body: { gear: 'TRX' } }); assert.deepEqual(await b(), { ...old, gear: 'TRX' }); await put({ body: { born: '', height: 181 } }); assert.deepEqual(await b(), { ...old, born: null, height: 181, gear: 'TRX' }); await put({ body: old }); assert.deepEqual(await b(), old); }
   for (const bad of [{}, { perf: { ftp: 5 } }, { perf: { ftp: 'abc' } }, { time: [] }, { results: {} }, { results: [{ name: '' }] }, { time: { normal: 21, max: 20 } }, { body: { born: 2025 } }]) eq((await put(bad)).status, 400);
   assert.deepEqual((await s.get('/v1/export')).data.profile, p);
   // Obergrenze gilt für Wochenziel und KI.
@@ -901,6 +902,16 @@ await test('KI-Plan in Blöcken: bei anderen Konten direkt im Kalender, mit Rüc
   // Rennen verschoben oder gelöscht
   await go({ action: 'auto', on: true }); const race = (await s.get('/v1/summary')).data.season.races[0]; await s.post('/v1/race', { ...race, date: '2026-05-31' }); at(s, '2026-05-02'); await s.pushCron(); at(s, '2026-05-04'); await s.pushCron(); p = await run(); assert.deepEqual([p.all, p.date, p.until], [11, '2026-05-31', '2026-05-31']);
   eq(p.due, null); at(s, '2026-05-31'); await s.pushCron(); eq(s.storage.map.has('rennplan'), false);
+});
+await test('KI: Schwachstellen und Ergänzungen nur mit Zustimmung, widerrufbar', async () => {
+  const s = setup(), ai = fakeAI(s), put = body => s.call('PUT', '/v1/profile', { body }), ask = async (more = {}) => { eq((await s.post('/v1/ai-draft', { monday: T.slice(0, 8) + '16', hours: 5, focus: [], ...more })).status, 200); return JSON.parse(ai.calls.at(more.note ? -2 : -1).body.messages[0].content).krafttraining; };
+  await s.call('PUT', '/v1/goal', { aim: 'finish', focus: { swim: 30, ride: 30, run: 30, strength: 10 } });
+  eq((await s.call('PUT', '/v1/strength', { level: 2, equipment: ['kh'], weak: ['knie'], weakness: 'lauf' })).status, 200); await put({ gear: 'Kettlebell 10 kg', born: 1977, height: 186 });
+  let k = await ask(); for (const x of ['schwachstellen', 'schwächste_disziplin', 'ergänzungen']) eq(x in k, false); eq(k.übungen.some(u => 'gut_für' in u), false); assert.doesNotMatch(JSON.stringify(ai.calls.at(-1).body.messages), /Kettlebell 10|1977|186/);
+  await put({ ai: 'ja' }); eq('ergänzungen' in await ask(), false); // nur ein echtes Ja zählt
+  await put({ ai: true }); k = await ask(); assert.deepEqual([k.schwachstellen, k.schwächste_disziplin, k.ergänzungen], [['Knie'], 'Laufen', 'Kettlebell 10 kg']); assert.ok(k.übungen.some(u => u.gut_für?.[0] === 'Knie')); assert.doesNotMatch(JSON.stringify(ai.calls.at(-1).body.messages), /1977|186/); eq((await s.get('/v1/export')).data.profile.body.ai, T);
+  ai.full = true; await ask({ note: 'Knie zwickt', noteOk: true }); eq(JSON.parse(ai.calls.at(-1).body.messages[0].content).ergänzungen, 'Kettlebell 10 kg');
+  await put({ gear: 'TRX' }); ai.full = false; eq((await ask()).ergänzungen, 'TRX'); await put({ ai: false }); eq('ergänzungen' in await ask(), false);
 });
 await test('Idee der Woche: kommt beim Übernehmen mit dem Warum zur Kraft in den Kalender, lässt sich entfernen', async () => {
   const s = setup(), ai = fakeAI(s); ai.full = true; const { go, plan, run } = await planOn(s), notes = async () => (await s.get('/v1/summary')).data.weekNotes; assert.deepEqual(await notes(), {});
